@@ -4,6 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { CoreController } from './core.controller';
 import { CoreService } from './core.service';
 import { AuditService } from './audit.service';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { RolesGuard } from './guards/roles.guard';
 
 @Module({
   imports: [
@@ -16,7 +18,7 @@ import { AuditService } from './audit.service';
     }),
   ],
   controllers: [CoreController],
-  providers: [CoreService, AuditService],
-  exports: [CoreService, AuditService, JwtModule],
+  providers: [CoreService, AuditService, JwtAuthGuard, RolesGuard],
+  exports: [CoreService, AuditService, JwtAuthGuard, RolesGuard, JwtModule],
 })
 export class CoreModule {}

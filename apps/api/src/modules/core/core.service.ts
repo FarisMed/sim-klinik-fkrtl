@@ -1,8 +1,10 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from './audit.service';
+import { CreateClinicUnitDto } from './dto/create-clinic-unit.dto';
 
 @Injectable()
 export class CoreService {
@@ -89,10 +91,92 @@ export class CoreService {
     };
   }
 
+  async getCurrentUser(userId: string) {
+    const user = await this.prisma.coreUser.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        isActive: true,
+        isDummy: true,
+        lastLoginAt: true,
+        role: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Sesi pengguna tidak aktif');
+    }
+
+    return user;
+  }
+
   async listClinicUnits() {
     return this.prisma.coreClinicUnit.findMany({
       where: { isActive: true },
       orderBy: { code: 'asc' },
+    });
+  }
+
+  async createClinicUnit(dto: CreateClinicUnitDto, actorId: string, ip?: string) {
+    const normalizedCode = dto.code.trim().toUpperCase();
+    const existing = await this.prisma.coreClinicUnit.findUnique({
+      where: { code: normalizedCode },
+    });
+
+    if (existing) {
+      throw new ConflictException(`Kode unit ${normalizedCode} sudah digunakan`);
+    }
+
+    const created = await this.prisma.coreClinicUnit.create({
+      data: {
+        code: normalizedCode,
+        name: dto.name.trim(),
+        unitType: dto.unitType,
+        bpjsCode: dto.bpjsCode ?? null,
+        isActive: dto.isActive ?? true,
+      },
+    });
+
+    await this.auditService.record({
+      actorId,
+      moduleCode: 'CORE',
+      action: 'CREATE',
+      entityType: 'CoreClinicUnit',
+      entityId: created.id,
+      metadata: {
+        code: created.code,
+        name: created.name,
+        unitType: created.unitType,
+      } as Prisma.InputJsonValue,
+      ipAddress: ip,
+    });
+
+    return created;
+  }
+
+  async listAuditLogs(limit = 50) {
+    const safeLimit = Math.min(Math.max(limit, 1), 200);
+    return this.prisma.coreAuditLog.findMany({
+      take: safeLimit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        actor: {
+          select: {
+            id: true,
+            username: true,
+            fullName: true,
+          },
+        },
+      },
     });
   }
 }
