@@ -1,0 +1,18 @@
+{
+  "name": "sim-klinik-fkrtl",
+  "version": "0.2.0",
+  "private": true,
+  "description": "SIM Klinik Utama FKRTL - Modular Monolith (NestJS + Next.js + PostgreSQL)",
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:logs": "docker compose logs -f postgres",
+    "api:dev": "npm --prefix apps/api run start:dev",
+    "api:build": "npm --prefix apps/api run build",
+    "web:dev": "npm --prefix apps/web run dev",
+    "web:build": "npm --prefix apps/web run build",
+    "prisma:generate": "npm --prefix apps/api run prisma:generate",
+    "prisma:migrate": "npm --prefix apps/api run prisma:migrate",
+    "prisma:seed": "npm --prefix apps/api run prisma:seed"
+  }
+}
