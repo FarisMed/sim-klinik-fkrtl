@@ -116,6 +116,19 @@ export class ClnService {
   }
 
   async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string) {
+    const includesDoctorOwnedFields =
+      dto.subjective !== undefined ||
+      dto.objective !== undefined ||
+      dto.assessment !== undefined ||
+      dto.plan !== undefined ||
+      dto.clinicalInstruction !== undefined ||
+      dto.followUpPlan !== undefined ||
+      dto.diagnoses !== undefined ||
+      dto.procedures !== undefined;
+    if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
+      throw new ForbiddenException('Perawat hanya dapat mencatat TTV; SOAP, diagnosis, dan tindakan merupakan kewenangan dokter');
+    }
+
     const registration = await this.prisma.regRegistration.findUnique({
       where: { id: dto.registrationId },
       include: { queue: true, encounter: true },
@@ -304,8 +317,8 @@ export class ClnService {
     if (encounter.status !== 'IN_PROGRESS') {
       throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
     }
-    if (encounter.diagnoses.length === 0) {
-      throw new BadRequestException('Minimal 1 diagnosis ICD-10 wajib diisi sebelum Final Sign RME');
+    if (!encounter.diagnoses.some((diagnosis) => diagnosis.diagnosisType === 'PRIMARY')) {
+      throw new BadRequestException('Diagnosis ICD-10 bertipe PRIMARY wajib diisi sebelum Final Sign RME');
     }
 
     const now = new Date();

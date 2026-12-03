@@ -38,18 +38,20 @@ export class PatController {
 
   @Get()
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
-  search(@Query('q') q?: string) {
-    return this.patService.searchPatients(q);
+  search(@Query('q') q: string | undefined, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user?.sub || !req.user.role) throw new UnauthorizedException('Token tidak valid');
+    return this.patService.searchPatients(q, req.user.sub, req.user.role, ip);
   }
 
   @Get(':id')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
-  detail(@Param('id') id: string) {
-    return this.patService.getPatientById(id);
+  detail(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user?.sub || !req.user.role) throw new UnauthorizedException('Token tidak valid');
+    return this.patService.getPatientById(id, req.user.sub, req.user.role, ip);
   }
 
   @Patch(':id')
-  @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE')
+  @Roles('ADMIN', 'REGISTRATION')
   update(
     @Param('id') id: string,
     @Body() dto: UpdatePatientDto,
@@ -59,6 +61,6 @@ export class PatController {
     if (!req.user?.sub) {
       throw new UnauthorizedException('Token tidak valid');
     }
-    return this.patService.updatePatient(id, dto, req.user.sub, ip);
+    return this.patService.updatePatient(id, dto, req.user.sub, req.user.role, ip);
   }
 }

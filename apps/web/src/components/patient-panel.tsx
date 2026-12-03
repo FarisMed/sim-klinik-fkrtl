@@ -24,6 +24,7 @@ export function PatientPanel({ token, roleCode }: PatientPanelProps) {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const canCreate = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
+  const canSearchByIdentity = canCreate;
 
   const loadPatients = useCallback(
     async (q?: string) => {
@@ -104,7 +105,11 @@ export function PatientPanel({ token, roleCode }: PatientPanelProps) {
       <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
         <input
           type="text"
-          placeholder="Cari No. RM (RM-...), NIK, No. BPJS, Nama, atau No. HP..."
+          placeholder={
+            canSearchByIdentity
+              ? 'Cari No. RM, NIK, No. BPJS, Nama, atau No. HP...'
+              : 'Cari No. RM, nama, atau No. HP...'
+          }
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           style={{ flex: 1, padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
