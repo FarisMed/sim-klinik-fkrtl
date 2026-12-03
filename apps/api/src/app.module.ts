@@ -5,6 +5,11 @@ import { CoreModule } from './modules/core/core.module';
 import { PatModule } from './modules/pat/pat.module';
 import { RegModule } from './modules/reg/reg.module';
 import { ClnModule } from './modules/cln/cln.module';
+import { PhaModule } from './modules/pha/pha.module';
+import { BilModule } from './modules/bil/bil.module';
+import { IntBpjsModule } from './modules/int-bpjs/int-bpjs.module';
+import { IntSsModule } from './modules/int-ss/int-ss.module';
+import { BiModule } from './modules/bi/bi.module';
 
 @Module({
   imports: [
@@ -14,8 +19,11 @@ import { ClnModule } from './modules/cln/cln.module';
     PatModule,
     RegModule,
     ClnModule,
-    // Future Phase 3-5 modules:
-    // PhaModule, BilModule, IntBpjsModule, IntSsModule, BiModule
+    PhaModule,
+    BilModule,
+    IntBpjsModule,
+    IntSsModule,
+    BiModule,
   ],
 })
 export class AppModule {}

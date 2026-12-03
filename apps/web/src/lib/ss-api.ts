@@ -14,12 +14,14 @@ export interface ResolveIhsResponse {
   nik: string;
   fhirResource: unknown;
   syncRecord: SatuSehatSyncItem;
+  metaData?: { code: string; message: string };
 }
 
 export interface SyncFhirResponse {
   syncRecord: SatuSehatSyncItem;
   fhirBundle?: unknown;
   fhirResource?: unknown;
+  metaData?: { code: string; message: string };
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
