@@ -69,7 +69,7 @@ export class BilService {
   }
 
   private async nextInvoiceNumber(tx: Prisma.TransactionClient, prefix: string): Promise<string> {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))::text AS lock_status`;
     let sequence = (await tx.bilInvoice.count({ where: { invoiceNumber: { startsWith: prefix } } })) + 1;
     while (true) {
       const candidate = `${prefix}${String(sequence).padStart(4, '0')}`;
@@ -80,7 +80,7 @@ export class BilService {
   }
 
   private async nextReceiptNumber(tx: Prisma.TransactionClient, prefix: string): Promise<string> {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))::text AS lock_status`;
     let sequence = (await tx.bilPayment.count({ where: { receiptNumber: { startsWith: prefix } } })) + 1;
     while (true) {
       const candidate = `${prefix}${String(sequence).padStart(4, '0')}`;

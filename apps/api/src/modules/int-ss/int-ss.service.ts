@@ -24,7 +24,7 @@ export class IntSsService {
     input: { eventType: string; aggregateType: string; aggregateId: string; payload: Prisma.InputJsonValue },
   ) {
     const lockKey = `INT-SS:${input.eventType}:${input.aggregateId}`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))::text AS lock_status`;
     const existing = await tx.intOutboxEvent.findFirst({
       where: {
         targetSystem: 'SATUSEHAT',

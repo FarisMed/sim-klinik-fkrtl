@@ -7,10 +7,10 @@ CREATE TABLE IF NOT EXISTS "int_outbox_events" (
   "payload" JSONB NOT NULL,
   "status" TEXT NOT NULL DEFAULT 'PENDING',
   "retry_count" INTEGER NOT NULL DEFAULT 0,
-  "next_retry_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "next_retry_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "last_error" TEXT,
-  "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  "processed_at" TIMESTAMPTZ,
+  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "processed_at" TIMESTAMP(3),
   CONSTRAINT "int_outbox_events_pkey" PRIMARY KEY ("id")
 );
 
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS "int_ss_mappings" (
   "local_resource_id" TEXT NOT NULL,
   "fhir_resource_type" TEXT NOT NULL,
   "satusehat_resource_id" TEXT NOT NULL,
-  "synced_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "int_ss_mappings_pkey" PRIMARY KEY ("id")
 );
 

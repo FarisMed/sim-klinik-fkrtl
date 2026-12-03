@@ -104,7 +104,7 @@ export class PhaService {
 
   private async generatePrescriptionNumber(tx: Prisma.TransactionClient, yyyymmdd: string): Promise<string> {
     const prefix = `RX-${yyyymmdd}-`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`PHA:${prefix}`}))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`PHA:${prefix}`}))::text AS lock_status`;
     const count = await tx.phaPrescription.count({
       where: { prescriptionNumber: { startsWith: prefix } },
     });

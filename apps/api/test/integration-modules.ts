@@ -1,0 +1,165 @@
+import * as assert from 'node:assert/strict';
+import { PrismaClient } from '@prisma/client';
+import { BilService } from '../src/modules/bil/bil.service';
+import { PhaService } from '../src/modules/pha/pha.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error('DATABASE_URL wajib menunjuk database integration test lokal.');
+const parsedDatabaseUrl = new URL(databaseUrl);
+const databaseName = parsedDatabaseUrl.pathname.replace(/^\//, '');
+if (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !databaseName.endsWith('_test')) {
+  throw new Error('PENGAMAN: integration test hanya boleh dijalankan pada PostgreSQL lokal dengan nama database berakhiran _test.');
+}
+
+const prisma = new PrismaClient();
+const pha = new PhaService(prisma as unknown as PrismaService);
+const bil = new BilService(prisma as unknown as PrismaService);
+const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+const today = new Date();
+const utcToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+const futureDate = (days: number) => new Date(utcToday.getTime() + days * 86400000).toISOString().slice(0, 10);
+
+let roleId: string | undefined;
+let actorId: string | undefined;
+let clinicId: string | undefined;
+let patientId: string | undefined;
+let medicineId: string | undefined;
+let encounterId: string | undefined;
+const registrationIds: string[] = [];
+
+async function createRegistration(registrationNumber: string) {
+  const registration = await prisma.regRegistration.create({
+    data: {
+      registrationNumber,
+      patientId: patientId!,
+      polyclinicId: clinicId!,
+      registrationDate: utcToday,
+      payerType: 'SELF_PAY',
+      status: 'REGISTERED',
+      isDummy: true,
+    },
+  });
+  registrationIds.push(registration.id);
+  return registration;
+}
+
+async function cleanup() {
+  if (actorId) await prisma.coreAuditLog.deleteMany({ where: { actorId } });
+  if (medicineId) {
+    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
+    if (encounterId) await prisma.phaPrescription.deleteMany({ where: { encounterId } });
+    await prisma.phaStockBatch.deleteMany({ where: { medicineId } });
+    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
+  }
+  if (registrationIds.length) {
+    await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
+  }
+  if (patientId) await prisma.patPatient.deleteMany({ where: { id: patientId } });
+  if (clinicId) await prisma.coreClinicUnit.deleteMany({ where: { id: clinicId } });
+  if (actorId) await prisma.coreUser.deleteMany({ where: { id: actorId } });
+  if (roleId) await prisma.coreRole.deleteMany({ where: { id: roleId } });
+}
+
+async function run() {
+  await prisma.$connect();
+  try {
+    const role = await prisma.coreRole.create({ data: { code: `IT_${suffix}`, name: 'Integration Test', permissions: [] } });
+    roleId = role.id;
+    const actor = await prisma.coreUser.create({
+      data: { username: `it_${suffix}`, fullName: 'Dummy Integration Actor', passwordHash: 'test-only', roleId: role.id },
+    });
+    actorId = actor.id;
+    const clinic = await prisma.coreClinicUnit.create({ data: { code: `IT${suffix.slice(-8)}`, name: 'Dummy Test Clinic', unitType: 'POLYCLINIC' } });
+    clinicId = clinic.id;
+    const patient = await prisma.patPatient.create({
+      data: { mrn: `IT-${suffix}`, fullName: 'Dummy Integration Patient', gender: 'UNKNOWN', birthDate: new Date('2000-01-01T00:00:00.000Z'), isDummy: true },
+    });
+    patientId = patient.id;
+
+    const registration = await createRegistration(`IT-REG-${suffix}-1`);
+    const encounter = await prisma.clnEncounter.create({
+      data: { encounterNumber: `IT-ENC-${suffix}`, registrationId: registration.id, status: 'IN_PROGRESS', isDummy: true },
+    });
+    encounterId = encounter.id;
+
+    const medicine = await pha.createMedicine({
+      code: `IT-${suffix.slice(-12)}`,
+      name: 'Dummy FEFO Test Medicine',
+      genericName: 'Integration Test',
+      unitPrice: 5,
+      minStock: 0,
+      initialBatchNumber: `LATE-${suffix}`,
+      initialExpiredDate: futureDate(60),
+      initialQty: 2,
+      purchasePrice: 1,
+    }, actor.id);
+    medicineId = medicine.id;
+    await pha.receiveStock(medicine.id, {
+      batchNumber: `EARLY-${suffix}`,
+      expiredDate: futureDate(30),
+      quantity: 5,
+      purchasePrice: 1,
+    }, actor.id);
+
+    const prescription = await pha.createPrescription({
+      encounterId: encounter.id,
+      items: [{ medicineId: medicine.id, quantity: 4, dosageSigna: '1 tablet, dummy test' }],
+    }, actor.id);
+    await pha.verifyPrescription(prescription.id, actor.id);
+    const dispensed = await pha.dispensePrescription(prescription.id, actor.id);
+    assert.equal(dispensed.status, 'DISPENSED', 'resep harus berubah menjadi DISPENSED');
+
+    const batches = await prisma.phaStockBatch.findMany({ where: { medicineId: medicine.id }, orderBy: { expiredDate: 'asc' } });
+    assert.equal(batches.length, 2, 'harus ada dua batch uji');
+    assert.equal(batches[0].remainingQty, 1, 'FEFO harus memakai batch yang kedaluwarsa paling awal');
+    assert.equal(batches[1].remainingQty, 2, 'batch dengan kedaluwarsa lebih lama tidak boleh dipakai sebelum batch awal habis');
+    const dispenseMovements = await prisma.phaStockMovement.findMany({ where: { medicineId: medicine.id, movementType: 'OUT_DISPENSE' } });
+    assert.equal(dispenseMovements.reduce((sum, movement) => sum + Math.abs(movement.quantity), 0), 4, 'mutasi stok harus mencatat jumlah yang diserahkan');
+
+    const invoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 100 }, actor.id);
+    assert.equal(Number(invoice.totalAmount), 120, 'invoice harus menggabungkan biaya pendaftaran dan obat yang diserahkan');
+    const duplicateInvoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 999 }, actor.id);
+    assert.equal(duplicateInvoice.id, invoice.id, 'pembuatan invoice berulang harus idempotent per registrasi');
+    const partial = await bil.recordPayment(invoice.id, { paymentMethod: 'CASH', amount: 45 }, actor.id);
+    assert.equal(partial.status, 'PARTIAL', 'pembayaran sebagian harus menghasilkan status PARTIAL');
+    assert.equal(Number(partial.remainingAmount), 75, 'sisa tagihan setelah pembayaran sebagian harus akurat');
+    const paid = await bil.recordPayment(invoice.id, { paymentMethod: 'QRIS', amount: 75, referenceNumber: `IT-REF-${suffix}` }, actor.id);
+    assert.equal(paid.status, 'PAID', 'pelunasan harus menghasilkan status PAID');
+    assert.equal(Number(paid.remainingAmount), 0, 'sisa tagihan lunas harus nol');
+
+    const voidRegistration = await createRegistration(`IT-REG-${suffix}-2`);
+    await assert.rejects(
+      bil.generateInvoice({ registrationId: voidRegistration.id, registrationFee: 25, discountAmount: 26 }, actor.id),
+      'diskon melebihi subtotal harus ditolak',
+    );
+    const voidable = await bil.generateInvoice({ registrationId: voidRegistration.id, registrationFee: 25 }, actor.id);
+    const voided = await bil.voidInvoice(voidable.id, 'Dummy integration test void', actor.id);
+    assert.equal(voided.status, 'VOID', 'invoice tanpa pembayaran harus dapat di-void');
+
+    const concurrentRegistration = await createRegistration(`IT-REG-${suffix}-3`);
+    const concurrentInvoice = await bil.generateInvoice({ registrationId: concurrentRegistration.id, registrationFee: 100 }, actor.id);
+    const concurrentPayments = await Promise.allSettled([
+      bil.recordPayment(concurrentInvoice.id, { paymentMethod: 'CASH', amount: 60 }, actor.id),
+      bil.recordPayment(concurrentInvoice.id, { paymentMethod: 'CASH', amount: 60 }, actor.id),
+    ]);
+    const concurrentlyPaid = await prisma.bilInvoice.findUniqueOrThrow({ where: { id: concurrentInvoice.id } });
+    assert.ok(Number(concurrentlyPaid.paidAmount) <= Number(concurrentlyPaid.totalAmount), 'pembayaran bersamaan tidak boleh melampaui total invoice');
+    assert.equal(concurrentPayments.filter((result) => result.status === 'fulfilled').length, 1, 'hanya satu pembayaran 60 dari dua permintaan bersamaan yang boleh diterima');
+
+    const auditCount = await prisma.coreAuditLog.count({ where: { actorId: actor.id, moduleCode: { in: ['PHA', 'BIL'] } } });
+    assert.ok(auditCount >= 8, 'aksi farmasi dan billing harus tercatat pada audit log');
+    console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi/pembayaran parsial-lunas/void/konkurensi.');
+  } finally {
+    try {
+      await cleanup();
+    } finally {
+      await prisma.$disconnect();
+    }
+  }
+}
+
+run().catch((error) => {
+  console.error('FAIL: integration test PHA/BIL', error);
+  process.exitCode = 1;
+});
