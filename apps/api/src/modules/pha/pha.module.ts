@@ -1,0 +1,13 @@
+import { Module } from '@nestjs/common';
+import { CoreModule } from '../core/core.module';
+import { ClnModule } from '../cln/cln.module';
+import { PhaController } from './pha.controller';
+import { PhaService } from './pha.service';
+
+@Module({
+  imports: [CoreModule, ClnModule],
+  controllers: [PhaController],
+  providers: [PhaService],
+  exports: [PhaService],
+})
+export class PhaModule {}

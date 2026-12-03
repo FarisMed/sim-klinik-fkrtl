@@ -1,0 +1,111 @@
+export interface MedicineItem {
+  id: string;
+  code: string;
+  kfaCode: string | null;
+  name: string;
+  genericName: string | null;
+  dosageForm: string;
+  strength: string | null;
+  unit: string;
+  unitPrice: string | number;
+  minStock: number;
+  totalStock: number;
+  isLowStock: boolean;
+}
+
+export interface PrescriptionItemDetail {
+  id: string;
+  quantity: number;
+  dispensedQty: number;
+  dosageSigna: string;
+  route: string;
+  unitPrice: string | number;
+  subtotal: string | number;
+  medicine: {
+    id: string;
+    code: string;
+    name: string;
+    unit: string;
+  };
+}
+
+export interface PrescriptionItem {
+  id: string;
+  prescriptionNumber: string;
+  status: 'ORDERED' | 'VERIFIED' | 'DISPENSED' | 'CANCELLED';
+  notes: string | null;
+  dispensedAt: string | null;
+  encounter: {
+    id: string;
+    encounterNumber: string;
+    registration: {
+      id: string;
+      registrationNumber: string;
+      payerType: string;
+      patient: {
+        id: string;
+        mrn: string;
+        fullName: string;
+        allergiesNote: string | null;
+      };
+      polyclinic: {
+        code: string;
+        name: string;
+      };
+    };
+  };
+  items: PrescriptionItemDetail[];
+}
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+
+export async function fetchMedicines(token: string): Promise<MedicineItem[]> {
+  const res = await fetch(`${API_BASE}/pha/medicines`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error('Gagal memuat katalog obat');
+  return res.json() as Promise<MedicineItem[]>;
+}
+
+export async function fetchPrescriptions(token: string): Promise<PrescriptionItem[]> {
+  const res = await fetch(`${API_BASE}/pha/prescriptions`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error('Gagal memuat daftar e-Resep');
+  return res.json() as Promise<PrescriptionItem[]>;
+}
+
+export async function createPrescription(
+  token: string,
+  payload: {
+    encounterId: string;
+    notes?: string;
+    items: Array<{ medicineId: string; quantity: number; dosageSigna: string }>;
+  },
+): Promise<PrescriptionItem> {
+  const res = await fetch(`${API_BASE}/pha/prescriptions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Gagal menerbitkan e-Resep');
+  }
+  return res.json() as Promise<PrescriptionItem>;
+}
+
+export async function dispensePrescription(token: string, prescriptionId: string): Promise<PrescriptionItem> {
+  const res = await fetch(`${API_BASE}/pha/prescriptions/${prescriptionId}/dispense`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Gagal menyerahkan obat (dispense)');
+  }
+  return res.json() as Promise<PrescriptionItem>;
+}
