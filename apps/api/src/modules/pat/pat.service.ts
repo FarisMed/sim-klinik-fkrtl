@@ -5,12 +5,36 @@ import { AuditService } from '../core/audit.service';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
 
+type PatientWithIdentities = Prisma.PatPatientGetPayload<{ include: { identities: true } }>;
+
 @Injectable()
 export class PatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
+
+  private maskIdentityNumber(value: string): string {
+    if (value.length <= 4) return '•'.repeat(Math.max(value.length, 4));
+    return `${'•'.repeat(value.length - 4)}${value.slice(-4)}`;
+  }
+
+  private presentPatient(patient: PatientWithIdentities, roleCode: string): PatientWithIdentities {
+    if (roleCode === 'ADMIN' || roleCode === 'REGISTRATION') return patient;
+    return {
+      ...patient,
+      identities: patient.identities.map((identity) => ({
+        ...identity,
+        identityNumber: this.maskIdentityNumber(identity.identityNumber),
+      })),
+    };
+  }
+
+  private async findPatientById(id: string): Promise<PatientWithIdentities> {
+    const patient = await this.prisma.patPatient.findUnique({ where: { id }, include: { identities: true } });
+    if (!patient) throw new NotFoundException('Data pasien tidak ditemukan');
+    return patient;
+  }
 
   private async generateNextMrn(tx: Prisma.TransactionClient): Promise<string> {
     const count = await tx.patPatient.count();
@@ -125,50 +149,73 @@ export class PatService {
     return created;
   }
 
-  async searchPatients(query?: string) {
+  async searchPatients(query: string | undefined, actorId: string, roleCode: string, ip?: string) {
     const trimmed = query?.trim();
-    if (!trimmed) {
-      return this.prisma.patPatient.findMany({
-        take: 30,
-        orderBy: { createdAt: 'desc' },
-        include: { identities: true },
-      });
-    }
-
-    return this.prisma.patPatient.findMany({
+    const canSearchByIdentity = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
+    const patients = await this.prisma.patPatient.findMany({
       take: 30,
       orderBy: { createdAt: 'desc' },
-      where: {
-        OR: [
-          { mrn: { contains: trimmed, mode: 'insensitive' } },
-          { fullName: { contains: trimmed, mode: 'insensitive' } },
-          { phone: { contains: trimmed, mode: 'insensitive' } },
-          {
-            identities: {
-              some: {
-                identityNumber: { contains: trimmed, mode: 'insensitive' },
-              },
+      ...(trimmed
+        ? {
+            where: {
+              OR: [
+                { mrn: { contains: trimmed, mode: 'insensitive' as const } },
+                { fullName: { contains: trimmed, mode: 'insensitive' as const } },
+                { phone: { contains: trimmed, mode: 'insensitive' as const } },
+                ...(canSearchByIdentity
+                  ? [
+                      {
+                        identities: {
+                          some: {
+                            identityNumber: { contains: trimmed, mode: 'insensitive' as const },
+                          },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
             },
-          },
-        ],
-      },
+          }
+        : {}),
       include: { identities: true },
     });
-  }
 
-  async getPatientById(id: string) {
-    const patient = await this.prisma.patPatient.findUnique({
-      where: { id },
-      include: { identities: true },
+    await this.auditService.record({
+      actorId,
+      moduleCode: 'PAT',
+      action: 'READ_SEARCH',
+      entityType: 'PatPatientSearch',
+      metadata: {
+        queryProvided: Boolean(trimmed),
+        resultCount: patients.length,
+        patientIds: patients.map((patient) => patient.id),
+        identitySearchAllowed: canSearchByIdentity,
+      } as Prisma.InputJsonValue,
+      ipAddress: ip,
     });
-    if (!patient) {
-      throw new NotFoundException('Data pasien tidak ditemukan');
-    }
-    return patient;
+
+    return patients.map((patient) => this.presentPatient(patient, roleCode));
   }
 
-  async updatePatient(id: string, dto: UpdatePatientDto, actorId: string, ip?: string) {
-    const existing = await this.getPatientById(id);
+  async getPatientById(id: string, actorId: string, roleCode: string, ip?: string) {
+    const patient = await this.findPatientById(id);
+    await this.auditService.record({
+      actorId,
+      moduleCode: 'PAT',
+      action: 'READ',
+      entityType: 'PatPatient',
+      entityId: patient.id,
+      metadata: {
+        identityCount: patient.identities.length,
+        fullIdentityReturned: roleCode === 'ADMIN' || roleCode === 'REGISTRATION',
+      } as Prisma.InputJsonValue,
+      ipAddress: ip,
+    });
+    return this.presentPatient(patient, roleCode);
+  }
+
+  async updatePatient(id: string, dto: UpdatePatientDto, actorId: string, roleCode: string, ip?: string) {
+    const existing = await this.findPatientById(id);
 
     if (dto.isActive === false && !dto.deactivatedReason?.trim()) {
       throw new BadRequestException('Alasan penonaktifan pasien wajib diisi');
@@ -220,6 +267,6 @@ export class PatService {
       ipAddress: ip,
     });
 
-    return updated;
+    return this.presentPatient(updated, roleCode);
   }
 }

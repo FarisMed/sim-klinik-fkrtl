@@ -67,6 +67,10 @@ Karena pengembangan dilakukan secara *AI-assisted* dengan persetujuan manusia pa
 * **Perlindungan Kredensial:** Jangan pernah men-*commit* *password*, *secret key*, token, atau file `.env` berisi rahasia ke GitHub; gunakan kredensial *sandbox* saat pengujian integrasi.
 * **Kontrol Akses & Audit:** Terapkan *least-privilege* (`RBAC`), validasi input ketat, dan *append-only audit log* (`core_audit_logs`) untuk aktivitas kritis.
 
+### Konfigurasi API
+
+Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu buat secret JWT acak dengan `openssl rand -base64 48` dan tetapkan nilainya sebagai `JWT_SECRET`. API menolak untuk start jika secret kosong atau lebih pendek dari 32 byte. Jangan pernah menambahkan file `.env` ke Git.
+
 ---
 
 ## 7. Status Proyek Saat Ini

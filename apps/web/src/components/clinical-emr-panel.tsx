@@ -7,6 +7,7 @@ import {
   EncounterItem,
   fetchEncounterByRegistration,
   signEncounter,
+  UpsertEncounterPayload,
   upsertEncounter,
 } from '../lib/cln-api';
 
@@ -18,6 +19,7 @@ interface ClinicalEmrPanelProps {
 export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const canEditClinical = roleCode === 'ADMIN' || roleCode === 'DOCTOR' || roleCode === 'NURSE';
+  const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
   const canSign = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
 
   const [queues, setQueues] = useState<QueueItem[]>([]);
@@ -126,12 +128,8 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
     setSuccessMsg(null);
 
     try {
-      const saved = await upsertEncounter(token, {
+      const payload: UpsertEncounterPayload = {
         registrationId: selectedRegId,
-        subjective,
-        objective,
-        assessment,
-        plan,
         vitalSign: {
           systolicBp: systolicBp ? Number(systolicBp) : undefined,
           diastolicBp: diastolicBp ? Number(diastolicBp) : undefined,
@@ -142,21 +140,31 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
           weightKg: weightKg ? Number(weightKg) : undefined,
           heightCm: heightCm ? Number(heightCm) : undefined,
         },
-        diagnoses:
-          icd10Code.trim() && icd10Name.trim()
-            ? [{ icd10Code: icd10Code.trim(), icd10Name: icd10Name.trim(), diagnosisType: 'PRIMARY' }]
+      };
+      if (canEditDoctorSections) {
+        Object.assign(payload, {
+          subjective,
+          objective,
+          assessment,
+          plan,
+          diagnoses:
+            icd10Code.trim() && icd10Name.trim()
+              ? [{ icd10Code: icd10Code.trim(), icd10Name: icd10Name.trim(), diagnosisType: 'PRIMARY' as const }]
+              : [],
+          procedures: procedureName.trim()
+            ? [
+                {
+                  icd9cmCode: '89.03',
+                  procedureName: procedureName.trim(),
+                  quantity: 1,
+                  unitPrice: Number(procedurePrice || 0),
+                },
+              ]
             : [],
-        procedures: procedureName.trim()
-          ? [
-              {
-                icd9cmCode: '89.03',
-                procedureName: procedureName.trim(),
-                quantity: 1,
-                unitPrice: Number(procedurePrice || 0),
-              },
-            ]
-          : [],
-      });
+        });
+      }
+
+      const saved = await upsertEncounter(token, payload);
 
       setEncounter(saved);
       setSuccessMsg(`Catatan RME ${saved.encounterNumber} tersimpan (${saved.status})`);
@@ -383,8 +391,10 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                 </div>
               </div>
 
-              <div>
-                <strong>2. Catatan Klinis Terstruktur (SOAP)</strong>
+              {canEditDoctorSections && (
+                <>
+                  <div>
+                    <strong>2. Catatan Klinis Terstruktur (SOAP)</strong>
                 <div
                   style={{
                     display: 'grid',
@@ -440,8 +450,8 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                 </div>
               </div>
 
-              <div>
-                <strong>3. Diagnosis ICD-10 &amp; Tindakan Layanan</strong>
+                  <div>
+                    <strong>3. Diagnosis ICD-10 &amp; Tindakan Layanan</strong>
                 <div
                   style={{
                     display: 'grid',
@@ -493,7 +503,9 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                     />
                   </label>
                 </div>
-              </div>
+                  </div>
+                </>
+              )}
 
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 {!isLocked && canEditClinical && (
@@ -509,7 +521,11 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                       cursor: 'pointer',
                     }}
                   >
-                    {saving ? 'Menyimpan...' : 'Simpan Draft RME (TTV + SOAP)'}
+                    {saving
+                      ? 'Menyimpan...'
+                      : canEditDoctorSections
+                        ? 'Simpan Draft RME (TTV + SOAP)'
+                        : 'Simpan TTV Perawat'}
                   </button>
                 )}
                 {encounter && encounter.status === 'IN_PROGRESS' && canSign && (
