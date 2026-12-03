@@ -51,7 +51,7 @@ export class ClnController {
     @Ip() ip: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.roleCode, ip);
+    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip);
   }
 
   @Post('encounters/:id/sign')
@@ -62,7 +62,7 @@ export class ClnController {
     @Ip() ip: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.clnService.signEncounter(id, req.user.sub, req.user.roleCode, ip);
+    return this.clnService.signEncounter(id, req.user.sub, req.user.role, ip);
   }
 
   @Post('encounters/:id/addendums')
