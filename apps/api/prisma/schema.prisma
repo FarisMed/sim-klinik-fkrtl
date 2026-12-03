@@ -8,7 +8,7 @@ datasource db {
 }
 
 // ============================================================================
-// CORE MODULE TABLES (Fase 2 - Langkah Awal)
+// CORE MODULE TABLES (01-CORE)
 // ============================================================================
 
 model CoreRole {
@@ -25,46 +25,50 @@ model CoreRole {
 }
 
 model CoreClinicUnit {
-  id        String   @id @default(uuid())
-  code      String   @unique // POLI-UM, POLI-IG, POLI-PD, FAR-UTAMA, KASIR-UTAMA
-  name      String
-  unitType  String   @map("unit_type") // POLYCLINIC, SUPPORT, ADMIN
-  bpjsCode  String?  @map("bpjs_code")
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id            String            @id @default(uuid())
+  code          String            @unique // POLI-UM, POLI-IG, POLI-PD, FAR-UTAMA, KASIR-UTAMA
+  name          String
+  unitType      String            @map("unit_type") // POLYCLINIC, SUPPORT, ADMIN
+  bpjsCode      String?           @map("bpjs_code")
+  isActive      Boolean           @default(true) @map("is_active")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+  appointments  RegAppointment[]
+  registrations RegRegistration[]
+  queues        RegQueue[]
 
   @@map("core_clinic_units")
 }
 
 model CoreUser {
-  id                String         @id @default(uuid())
-  username          String         @unique
-  email             String?        @unique
-  fullName          String         @map("full_name")
-  passwordHash      String         @map("password_hash")
-  roleId            String         @map("role_id")
-  role              CoreRole       @relation(fields: [roleId], references: [id])
-  sipNumber         String?        @map("sip_number")
-  ihsPractitionerId String?        @map("ihs_practitioner_id")
-  bpjsDoctorCode    String?        @map("bpjs_doctor_code")
-  isActive          Boolean        @default(true) @map("is_active")
-  isDummy           Boolean        @default(true) @map("is_dummy")
-  lastLoginAt       DateTime?      @map("last_login_at")
-  createdAt         DateTime       @default(now()) @map("created_at")
-  updatedAt         DateTime       @updatedAt @map("updated_at")
-  auditLogs         CoreAuditLog[]
+  id                    String            @id @default(uuid())
+  username              String            @unique
+  email                 String?           @unique
+  fullName              String            @map("full_name")
+  passwordHash          String            @map("password_hash")
+  roleId                String            @map("role_id")
+  role                  CoreRole          @relation(fields: [roleId], references: [id])
+  sipNumber             String?           @map("sip_number")
+  ihsPractitionerId     String?           @map("ihs_practitioner_id")
+  bpjsDoctorCode        String?           @map("bpjs_doctor_code")
+  isActive              Boolean           @default(true) @map("is_active")
+  isDummy               Boolean           @default(true) @map("is_dummy")
+  lastLoginAt           DateTime?         @map("last_login_at")
+  createdAt             DateTime          @default(now()) @map("created_at")
+  updatedAt             DateTime          @updatedAt @map("updated_at")
+  auditLogs             CoreAuditLog[]
+  doctorAppointments    RegAppointment[]  @relation("DoctorAppointments")
+  doctorRegistrations   RegRegistration[] @relation("DoctorRegistrations")
 
   @@map("core_users")
 }
 
-// Append-only audit trail: UPDATE/DELETE should be restricted at application & DB privilege level
 model CoreAuditLog {
   id         String    @id @default(uuid())
   actorId    String?   @map("actor_id")
   actor      CoreUser? @relation(fields: [actorId], references: [id])
   moduleCode String    @map("module_code") // CORE, PAT, REG, CLN, PHA, BIL, INT-BPJS, INT-SS, BI
-  action     String    // LOGIN_SUCCESS, LOGIN_FAILED, CREATE, UPDATE, VOID, EXPORT
+  action     String
   entityType String    @map("entity_type")
   entityId   String?   @map("entity_id")
   metadata   Json?
@@ -78,7 +82,7 @@ model CoreAuditLog {
 }
 
 // ============================================================================
-// PAT MODULE TABLES (02-PAT - Patient Master & Identity Management)
+// PAT MODULE TABLES (02-PAT)
 // ============================================================================
 
 model PatPatient {
@@ -91,8 +95,8 @@ model PatPatient {
   email             String?
   addressLine       String?              @map("address_line")
   city              String?
-  bloodType         String?              @map("blood_type") // A, B, AB, O, UNKNOWN
-  rhesus            String?              // POSITIVE, NEGATIVE, UNKNOWN
+  bloodType         String?              @map("blood_type")
+  rhesus            String?
   allergiesNote     String?              @map("allergies_note")
   isActive          Boolean              @default(true) @map("is_active")
   deactivatedReason String?              @map("deactivated_reason")
@@ -102,6 +106,8 @@ model PatPatient {
   createdAt         DateTime             @default(now()) @map("created_at")
   updatedAt         DateTime             @updatedAt @map("updated_at")
   identities        PatPatientIdentity[]
+  appointments      RegAppointment[]
+  registrations     RegRegistration[]
 
   @@index([fullName, birthDate])
   @@index([phone])
@@ -122,4 +128,87 @@ model PatPatientIdentity {
   @@unique([identityType, identityNumber])
   @@index([patientId])
   @@map("pat_patient_identities")
+}
+
+// ============================================================================
+// REG MODULE TABLES (03-REG - Registration, Appointment & Queue)
+// ============================================================================
+
+model RegAppointment {
+  id              String           @id @default(uuid())
+  appointmentCode String           @unique @map("appointment_code") // APT-YYYYMMDD-XXXX
+  patientId       String           @map("patient_id")
+  patient         PatPatient       @relation(fields: [patientId], references: [id])
+  polyclinicId    String           @map("polyclinic_id")
+  polyclinic      CoreClinicUnit   @relation(fields: [polyclinicId], references: [id])
+  practitionerId  String?          @map("practitioner_id")
+  practitioner    CoreUser?        @relation("DoctorAppointments", fields: [practitionerId], references: [id])
+  scheduledDate   DateTime         @db.Date @map("scheduled_date")
+  scheduledTime   String?          @map("scheduled_time") // HH:mm
+  payerType       String           @default("SELF_PAY") @map("payer_type") // SELF_PAY, BPJS, INSURANCE
+  bookingSource   String           @default("WALK_IN") @map("booking_source") // WALK_IN, PHONE, ONLINE, MOBILE_JKN
+  status          String           @default("BOOKED") // BOOKED, CHECKED_IN, CANCELLED, NO_SHOW
+  notes           String?
+  cancelReason    String?          @map("cancel_reason")
+  registration    RegRegistration?
+  createdBy       String?          @map("created_by")
+  updatedBy       String?          @map("updated_by")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  @@index([scheduledDate, polyclinicId])
+  @@index([patientId])
+  @@map("reg_appointments")
+}
+
+model RegRegistration {
+  id                 String          @id @default(uuid())
+  registrationNumber String          @unique @map("registration_number") // REG-YYYYMMDD-XXXX
+  appointmentId      String?         @unique @map("appointment_id")
+  appointment        RegAppointment? @relation(fields: [appointmentId], references: [id])
+  patientId          String          @map("patient_id")
+  patient            PatPatient      @relation(fields: [patientId], references: [id])
+  polyclinicId       String          @map("polyclinic_id")
+  polyclinic         CoreClinicUnit  @relation(fields: [polyclinicId], references: [id])
+  practitionerId     String?         @map("practitioner_id")
+  practitioner       CoreUser?       @relation("DoctorRegistrations", fields: [practitionerId], references: [id])
+  registrationDate   DateTime        @db.Date @map("registration_date")
+  visitType          String          @default("NEW_VISIT") @map("visit_type") // NEW_VISIT, FOLLOW_UP, REFERRAL
+  careType           String          @default("OUTPATIENT") @map("care_type") // OUTPATIENT, INPATIENT
+  payerType          String          @default("SELF_PAY") @map("payer_type") // SELF_PAY, BPJS, INSURANCE
+  bpjsSepNumber      String?         @map("bpjs_sep_number")
+  chiefComplaint     String?         @map("chief_complaint")
+  status             String          @default("REGISTERED") // REGISTERED, IN_PROGRESS, COMPLETED, CANCELLED
+  cancelReason       String?         @map("cancel_reason")
+  isDummy            Boolean         @default(true) @map("is_dummy")
+  queue              RegQueue?
+  createdBy          String?         @map("created_by")
+  updatedBy          String?         @map("updated_by")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  @@index([registrationDate, polyclinicId])
+  @@index([patientId, registrationDate])
+  @@map("reg_registrations")
+}
+
+model RegQueue {
+  id             String          @id @default(uuid())
+  registrationId String          @unique @map("registration_id")
+  registration   RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  polyclinicId   String          @map("polyclinic_id")
+  polyclinic     CoreClinicUnit  @relation(fields: [polyclinicId], references: [id])
+  queueDate      DateTime        @db.Date @map("queue_date")
+  queueNumber    Int             @map("queue_number")
+  displayNumber  String          @map("display_number") // e.g., POLI-UM-001
+  status         String          @default("WAITING") // WAITING, CALLED, IN_SERVICE, DONE, SKIPPED
+  calledAt       DateTime?       @map("called_at")
+  serviceStartAt DateTime?       @map("service_start_at")
+  serviceEndAt   DateTime?       @map("service_end_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  @@unique([polyclinicId, queueDate, queueNumber])
+  @@index([polyclinicId, queueDate, status])
+  @@map("reg_queues")
 }
