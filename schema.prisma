@@ -1,0 +1,597 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// CORE MODULE TABLES (01-CORE)
+// ============================================================================
+
+model CoreRole {
+  id          String     @id @default(uuid())
+  code        String     @unique
+  name        String
+  description String?
+  permissions Json       @default("[]")
+  users       CoreUser[]
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  @@map("core_roles")
+}
+
+model CoreClinicUnit {
+  id            String            @id @default(uuid())
+  code          String            @unique
+  name          String
+  unitType      String            @map("unit_type")
+  bpjsCode      String?           @map("bpjs_code")
+  isActive      Boolean           @default(true) @map("is_active")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+  appointments  RegAppointment[]
+  registrations RegRegistration[]
+  queues        RegQueue[]
+
+  @@map("core_clinic_units")
+}
+
+model CoreUser {
+  id                  String            @id @default(uuid())
+  username            String            @unique
+  email               String?           @unique
+  fullName            String            @map("full_name")
+  passwordHash        String            @map("password_hash")
+  roleId              String            @map("role_id")
+  role                CoreRole          @relation(fields: [roleId], references: [id])
+  sipNumber           String?           @map("sip_number")
+  ihsPractitionerId   String?           @map("ihs_practitioner_id")
+  bpjsDoctorCode      String?           @map("bpjs_doctor_code")
+  isActive            Boolean           @default(true) @map("is_active")
+  isDummy             Boolean           @default(true) @map("is_dummy")
+  lastLoginAt         DateTime?         @map("last_login_at")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+  auditLogs           CoreAuditLog[]
+  doctorAppointments  RegAppointment[]  @relation("DoctorAppointments")
+  doctorRegistrations RegRegistration[] @relation("DoctorRegistrations")
+  doctorEncounters    ClnEncounter[]    @relation("DoctorEncounters")
+  prescriptions       PhaPrescription[] @relation("DoctorPrescriptions")
+
+  @@map("core_users")
+}
+
+model CoreAuditLog {
+  id         String    @id @default(uuid())
+  actorId    String?   @map("actor_id")
+  actor      CoreUser? @relation(fields: [actorId], references: [id])
+  moduleCode String    @map("module_code")
+  action     String
+  entityType String    @map("entity_type")
+  entityId   String?   @map("entity_id")
+  metadata   Json?
+  ipAddress  String?   @map("ip_address")
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([moduleCode, createdAt])
+  @@index([actorId, createdAt])
+  @@map("core_audit_logs")
+}
+
+// ============================================================================
+// PAT MODULE TABLES (02-PAT)
+// ============================================================================
+
+model PatPatient {
+  id                String               @id @default(uuid())
+  mrn               String               @unique
+  fullName          String               @map("full_name")
+  gender            String
+  birthDate         DateTime             @db.Date @map("birth_date")
+  phone             String?
+  email             String?
+  addressLine       String?              @map("address_line")
+  city              String?
+  bloodType         String?              @map("blood_type")
+  rhesus            String?
+  allergiesNote     String?              @map("allergies_note")
+  isActive          Boolean              @default(true) @map("is_active")
+  deactivatedReason String?              @map("deactivated_reason")
+  isDummy           Boolean              @default(true) @map("is_dummy")
+  createdBy         String?              @map("created_by")
+  updatedBy         String?              @map("updated_by")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  identities        PatPatientIdentity[]
+  appointments      RegAppointment[]
+  registrations     RegRegistration[]
+
+  @@index([fullName, birthDate])
+  @@index([phone])
+  @@map("pat_patients")
+}
+
+model PatPatientIdentity {
+  id             String     @id @default(uuid())
+  patientId      String     @map("patient_id")
+  patient        PatPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  identityType   String     @map("identity_type")
+  identityNumber String     @map("identity_number")
+  isPrimary      Boolean    @default(false) @map("is_primary")
+  notes          String?
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@unique([identityType, identityNumber])
+  @@index([patientId])
+  @@map("pat_patient_identities")
+}
+
+// ============================================================================
+// REG MODULE TABLES (03-REG)
+// ============================================================================
+
+model RegAppointment {
+  id              String           @id @default(uuid())
+  appointmentCode String           @unique @map("appointment_code")
+  patientId       String           @map("patient_id")
+  patient         PatPatient       @relation(fields: [patientId], references: [id])
+  polyclinicId    String           @map("polyclinic_id")
+  polyclinic      CoreClinicUnit   @relation(fields: [polyclinicId], references: [id])
+  practitionerId  String?          @map("practitioner_id")
+  practitioner    CoreUser?        @relation("DoctorAppointments", fields: [practitionerId], references: [id])
+  scheduledDate   DateTime         @db.Date @map("scheduled_date")
+  scheduledTime   String?          @map("scheduled_time")
+  payerType       String           @default("SELF_PAY") @map("payer_type")
+  bookingSource   String           @default("WALK_IN") @map("booking_source")
+  status          String           @default("BOOKED")
+  notes           String?
+  cancelReason    String?          @map("cancel_reason")
+  registration    RegRegistration?
+  createdBy       String?          @map("created_by")
+  updatedBy       String?          @map("updated_by")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  @@index([scheduledDate, polyclinicId])
+  @@index([patientId])
+  @@map("reg_appointments")
+}
+
+model RegRegistration {
+  id                 String           @id @default(uuid())
+  registrationNumber String           @unique @map("registration_number")
+  appointmentId      String?          @unique @map("appointment_id")
+  appointment        RegAppointment?  @relation(fields: [appointmentId], references: [id])
+  patientId          String           @map("patient_id")
+  patient            PatPatient       @relation(fields: [patientId], references: [id])
+  polyclinicId       String           @map("polyclinic_id")
+  polyclinic         CoreClinicUnit   @relation(fields: [polyclinicId], references: [id])
+  practitionerId     String?          @map("practitioner_id")
+  practitioner       CoreUser?        @relation("DoctorRegistrations", fields: [practitionerId], references: [id])
+  registrationDate   DateTime         @db.Date @map("registration_date")
+  visitType          String           @default("NEW_VISIT") @map("visit_type")
+  careType           String           @default("OUTPATIENT") @map("care_type")
+  payerType          String           @default("SELF_PAY") @map("payer_type")
+  bpjsSepNumber      String?          @map("bpjs_sep_number")
+  chiefComplaint     String?          @map("chief_complaint")
+  status             String           @default("REGISTERED")
+  cancelReason       String?          @map("cancel_reason")
+  isDummy            Boolean          @default(true) @map("is_dummy")
+  queue              RegQueue?
+  encounter          ClnEncounter?
+  invoice            BilInvoice?
+  bpjsSepRecords     BpjsSepRecord[]
+  bpjsQueueTasks     BpjsQueueTask[]
+  createdBy          String?          @map("created_by")
+  updatedBy          String?          @map("updated_by")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  @@index([registrationDate, polyclinicId])
+  @@index([patientId, registrationDate])
+  @@map("reg_registrations")
+}
+
+model RegQueue {
+  id             String          @id @default(uuid())
+  registrationId String          @unique @map("registration_id")
+  registration   RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  polyclinicId   String          @map("polyclinic_id")
+  polyclinic     CoreClinicUnit  @relation(fields: [polyclinicId], references: [id])
+  queueDate      DateTime        @db.Date @map("queue_date")
+  queueNumber    Int             @map("queue_number")
+  displayNumber  String          @map("display_number")
+  status         String          @default("WAITING")
+  calledAt       DateTime?       @map("called_at")
+  serviceStartAt DateTime?       @map("service_start_at")
+  serviceEndAt   DateTime?       @map("service_end_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  @@unique([polyclinicId, queueDate, queueNumber])
+  @@index([polyclinicId, queueDate, status])
+  @@map("reg_queues")
+}
+
+// ============================================================================
+// CLN MODULE TABLES (04-CLN)
+// ============================================================================
+
+model ClnEncounter {
+  id                  String            @id @default(uuid())
+  encounterNumber     String            @unique @map("encounter_number")
+  registrationId      String            @unique @map("registration_id")
+  registration        RegRegistration   @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  practitionerId      String?           @map("practitioner_id")
+  practitioner        CoreUser?         @relation("DoctorEncounters", fields: [practitionerId], references: [id])
+  status              String            @default("IN_PROGRESS")
+  subjective          String?           @db.Text
+  objective           String?           @db.Text
+  assessment          String?           @db.Text
+  plan                String?           @db.Text
+  clinicalInstruction String?           @map("clinical_instruction") @db.Text
+  followUpPlan        String?           @map("follow_up_plan")
+  signedAt            DateTime?         @map("signed_at")
+  signedBy            String?           @map("signed_by")
+  isDummy             Boolean           @default(true) @map("is_dummy")
+  createdBy           String?           @map("created_by")
+  updatedBy           String?           @map("updated_by")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+  vitalSigns          ClnVitalSign[]
+  diagnoses           ClnDiagnosis[]
+  procedures          ClnProcedure[]
+  addendums           ClnAddendum[]
+  prescriptions       PhaPrescription[]
+
+  @@index([status, createdAt])
+  @@map("cln_encounters")
+}
+
+model ClnVitalSign {
+  id           String       @id @default(uuid())
+  encounterId  String       @map("encounter_id")
+  encounter    ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  systolicBp   Int?         @map("systolic_bp")
+  diastolicBp  Int?         @map("diastolic_bp")
+  heartRate    Int?         @map("heart_rate")
+  respiratory  Int?         @map("respiratory")
+  temperatureC Decimal?     @db.Decimal(4, 1) @map("temperature_c")
+  spo2         Int?
+  weightKg     Decimal?     @db.Decimal(5, 2) @map("weight_kg")
+  heightCm     Decimal?     @db.Decimal(5, 2) @map("height_cm")
+  painScale    Int?         @map("pain_scale")
+  notes        String?
+  recordedBy   String?      @map("recorded_by")
+  recordedAt   DateTime     @default(now()) @map("recorded_at")
+
+  @@index([encounterId])
+  @@map("cln_vital_signs")
+}
+
+model ClnDiagnosis {
+  id            String       @id @default(uuid())
+  encounterId   String       @map("encounter_id")
+  encounter     ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  icd10Code     String       @map("icd10_code")
+  icd10Name     String       @map("icd10_name")
+  diagnosisType String       @default("PRIMARY") @map("diagnosis_type")
+  clinicalNote  String?      @map("clinical_note")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@index([icd10Code])
+  @@map("cln_diagnoses")
+}
+
+model ClnProcedure {
+  id            String       @id @default(uuid())
+  encounterId   String       @map("encounter_id")
+  encounter     ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  icd9cmCode    String?      @map("icd9cm_code")
+  procedureName String       @map("procedure_name")
+  quantity      Int          @default(1)
+  unitPrice     Decimal      @default(0) @db.Decimal(12, 2) @map("unit_price")
+  clinicalNote  String?      @map("clinical_note")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@map("cln_procedures")
+}
+
+model ClnAddendum {
+  id           String       @id @default(uuid())
+  encounterId  String       @map("encounter_id")
+  encounter    ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  reason       String
+  addendumNote String       @map("addendum_note") @db.Text
+  createdBy    String       @map("created_by")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@map("cln_addendums")
+}
+
+// ============================================================================
+// PHA MODULE TABLES (05-PHA)
+// ============================================================================
+
+model PhaMedicine {
+  id                String                @id @default(uuid())
+  code              String                @unique
+  kfaCode           String?               @map("kfa_code")
+  name              String
+  genericName       String?               @map("generic_name")
+  dosageForm        String                @default("TABLET") @map("dosage_form")
+  strength          String?
+  unit              String                @default("TABLET")
+  unitPrice         Decimal               @default(0) @db.Decimal(12, 2) @map("unit_price")
+  minStock          Int                   @default(10) @map("min_stock")
+  isFornas          Boolean               @default(true) @map("is_fornas")
+  isActive          Boolean               @default(true) @map("is_active")
+  isDummy           Boolean               @default(true) @map("is_dummy")
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+  batches           PhaStockBatch[]
+  stockMovements    PhaStockMovement[]
+  prescriptionItems PhaPrescriptionItem[]
+
+  @@index([name])
+  @@map("pha_medicines")
+}
+
+model PhaStockBatch {
+  id             String             @id @default(uuid())
+  medicineId     String             @map("medicine_id")
+  medicine       PhaMedicine        @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  batchNumber    String             @map("batch_number")
+  expiredDate    DateTime           @db.Date @map("expired_date")
+  initialQty     Int                @map("initial_qty")
+  remainingQty   Int                @map("remaining_qty")
+  purchasePrice  Decimal            @default(0) @db.Decimal(12, 2) @map("purchase_price")
+  receivedAt     DateTime           @default(now()) @map("received_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+  stockMovements PhaStockMovement[]
+
+  @@unique([medicineId, batchNumber])
+  @@index([medicineId, expiredDate])
+  @@map("pha_stock_batches")
+}
+
+model PhaStockMovement {
+  id            String         @id @default(uuid())
+  medicineId    String         @map("medicine_id")
+  medicine      PhaMedicine    @relation(fields: [medicineId], references: [id])
+  batchId       String?        @map("batch_id")
+  batch         PhaStockBatch? @relation(fields: [batchId], references: [id])
+  movementType  String         @map("movement_type")
+  quantity      Int
+  balanceAfter  Int            @map("balance_after")
+  referenceType String?        @map("reference_type")
+  referenceId   String?        @map("reference_id")
+  notes         String?
+  createdBy     String?        @map("created_by")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([medicineId, createdAt])
+  @@map("pha_stock_movements")
+}
+
+model PhaPrescription {
+  id                 String                @id @default(uuid())
+  prescriptionNumber String                @unique @map("prescription_number")
+  encounterId        String                @map("encounter_id")
+  encounter          ClnEncounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  prescriberId       String?               @map("prescriber_id")
+  prescriber         CoreUser?             @relation("DoctorPrescriptions", fields: [prescriberId], references: [id])
+  status             String                @default("ORDERED")
+  notes              String?
+  dispensedBy        String?               @map("dispensed_by")
+  dispensedAt        DateTime?             @map("dispensed_at")
+  cancelReason       String?               @map("cancel_reason")
+  isDummy            Boolean               @default(true) @map("is_dummy")
+  createdBy          String?               @map("created_by")
+  updatedBy          String?               @map("updated_by")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+  items              PhaPrescriptionItem[]
+
+  @@index([encounterId])
+  @@index([status, createdAt])
+  @@map("pha_prescriptions")
+}
+
+model PhaPrescriptionItem {
+  id             String          @id @default(uuid())
+  prescriptionId String          @map("prescription_id")
+  prescription   PhaPrescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicineId     String          @map("medicine_id")
+  medicine       PhaMedicine     @relation(fields: [medicineId], references: [id])
+  quantity       Int
+  dispensedQty   Int             @default(0) @map("dispensed_qty")
+  dosageSigna    String          @map("dosage_signa")
+  route          String          @default("ORAL")
+  unitPrice      Decimal         @db.Decimal(12, 2) @map("unit_price")
+  subtotal       Decimal         @db.Decimal(12, 2)
+  notes          String?
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  @@index([prescriptionId])
+  @@map("pha_prescription_items")
+}
+
+// ============================================================================
+// BIL MODULE TABLES (06-BIL)
+// ============================================================================
+
+model BilInvoice {
+  id              String           @id @default(uuid())
+  invoiceNumber   String           @unique @map("invoice_number")
+  registrationId  String           @unique @map("registration_id")
+  registration    RegRegistration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  payerType       String           @default("SELF_PAY") @map("payer_type")
+  subtotalAmount  Decimal          @default(0) @db.Decimal(14, 2) @map("subtotal_amount")
+  discountAmount  Decimal          @default(0) @db.Decimal(14, 2) @map("discount_amount")
+  taxAmount       Decimal          @default(0) @db.Decimal(14, 2) @map("tax_amount")
+  totalAmount     Decimal          @default(0) @db.Decimal(14, 2) @map("total_amount")
+  paidAmount      Decimal          @default(0) @db.Decimal(14, 2) @map("paid_amount")
+  remainingAmount Decimal          @default(0) @db.Decimal(14, 2) @map("remaining_amount")
+  status          String           @default("ISSUED")
+  notes           String?
+  voidReason      String?          @map("void_reason")
+  voidedAt        DateTime?        @map("voided_at")
+  voidedBy        String?          @map("voided_by")
+  isDummy         Boolean          @default(true) @map("is_dummy")
+  createdBy       String?          @map("created_by")
+  updatedBy       String?          @map("updated_by")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  items           BilInvoiceItem[]
+  payments        BilPayment[]
+
+  @@index([status, createdAt])
+  @@map("bil_invoices")
+}
+
+model BilInvoiceItem {
+  id            String     @id @default(uuid())
+  invoiceId     String     @map("invoice_id")
+  invoice       BilInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  itemCategory  String     @map("item_category")
+  referenceType String?    @map("reference_type")
+  referenceId   String?    @map("reference_id")
+  description   String
+  quantity      Int        @default(1)
+  unitPrice     Decimal    @db.Decimal(12, 2) @map("unit_price")
+  subtotal      Decimal    @db.Decimal(14, 2)
+  createdAt     DateTime   @default(now()) @map("created_at")
+
+  @@index([invoiceId])
+  @@map("bil_invoice_items")
+}
+
+model BilPayment {
+  id              String     @id @default(uuid())
+  receiptNumber   String     @unique @map("receipt_number")
+  invoiceId       String     @map("invoice_id")
+  invoice         BilInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  paymentMethod   String     @map("payment_method")
+  amount          Decimal    @db.Decimal(14, 2)
+  referenceNumber String?    @map("reference_number")
+  notes           String?
+  paidAt          DateTime   @default(now()) @map("paid_at")
+  receivedBy      String?    @map("received_by")
+  createdAt       DateTime   @default(now()) @map("created_at")
+
+  @@index([invoiceId])
+  @@index([paidAt])
+  @@map("bil_payments")
+}
+
+// ============================================================================
+// INT-BPJS MODULE TABLES (07-INT-BPJS - VClaim, Antrean FKRTL & iCare)
+// ============================================================================
+
+model BpjsSepRecord {
+  id              String          @id @default(uuid())
+  sepNumber       String          @unique @map("sep_number") // e.g., 0001R0011226V000001
+  registrationId  String          @map("registration_id")
+  registration    RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  noKartu         String          @map("no_kartu") // 13 digit nomor kartu JKN
+  nik             String?
+  pesertaNama     String?         @map("peserta_nama")
+  hakKelas        String?         @map("hak_kelas") // KELAS_1, KELAS_2, KELAS_3
+  jenisPelayanan  String          @default("RJTL") @map("jenis_pelayanan") // RJTL, RITL
+  poliTujuan      String          @map("poli_tujuan") // kode poli BPJS
+  ppkRujukan      String?         @map("ppk_rujukan")
+  noRujukan       String?         @map("no_rujukan")
+  tglRujukan      DateTime?       @db.Date @map("tgl_rujukan")
+  diagAwal        String?         @map("diag_awal") // ICD-10
+  catatan         String?
+  sepDate         DateTime        @db.Date @map("sep_date")
+  status          String          @default("ACTIVE") // ACTIVE, UPDATED, DELETED
+  deleteReason    String?         @map("delete_reason")
+  bridgeMode      String          @default("SANDBOX_MOCK") @map("bridge_mode") // SANDBOX_MOCK, LIVE_BPJS
+  requestPayload  Json?           @map("request_payload")
+  responsePayload Json?           @map("response_payload")
+  createdBy       String?         @map("created_by")
+  updatedBy       String?         @map("updated_by")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  @@index([registrationId])
+  @@index([noKartu])
+  @@map("bpjs_sep_records")
+}
+
+model BpjsQueueTask {
+  id              String          @id @default(uuid())
+  kodeBooking     String          @unique @map("kode_booking") // e.g., BKG-20261203-0001
+  registrationId  String          @map("registration_id")
+  registration    RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  taskId          Int             @map("task_id") // Task 1..7 Antrean FKRTL BPJS
+  taskName        String          @map("task_name")
+  timestampMs     BigInt          @map("timestamp_ms")
+  syncStatus      String          @default("SYNCED") @map("sync_status") // SYNCED, FAILED, PENDING
+  responseCode    String?         @map("response_code")
+  responseMessage String?         @map("response_message")
+  requestPayload  Json?           @map("request_payload")
+  responsePayload Json?           @map("response_payload")
+  createdBy       String?         @map("created_by")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([registrationId, taskId])
+  @@index([kodeBooking])
+  @@map("bpjs_queue_tasks")
+}
+
+model BpjsBridgeLog {
+  id              String   @id @default(uuid())
+  serviceType     String   @map("service_type") // VCLAIM, ANTREAN_FKRTL, ICARE
+  endpointPath    String   @map("endpoint_path")
+  httpMethod      String   @map("http_method")
+  bridgeMode      String   @default("SANDBOX_MOCK") @map("bridge_mode")
+  isSuccess       Boolean  @default(true) @map("is_success")
+  responseCode    String?  @map("response_code")
+  responseMessage String?  @map("response_message")
+  durationMs      Int?     @map("duration_ms")
+  requestPayload  Json?    @map("request_payload")
+  responsePayload Json?    @map("response_payload")
+  actorId         String?  @map("actor_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([serviceType, createdAt])
+  @@map("bpjs_bridge_logs")
+}
+
+
+// ============================================================================
+// INT-SS MODULE TABLES (08-INT-SS - SATUSEHAT FHIR R4 Interoperability)
+// ============================================================================
+
+model SatuSehatResourceSync {
+  id             String   @id @default(uuid())
+  resourceType   String   @map("resource_type") // Patient, Practitioner, Location, Encounter, Condition, MedicationRequest, MedicationDispense
+  localEntityId  String   @map("local_entity_id")
+  localRefCode   String?  @map("local_ref_code")
+  fhirResourceId String   @map("fhir_resource_id") // e.g., Encounter/SS-ENC-XXXX
+  ihsNumber      String?  @map("ihs_number") // e.g., IHS10000001
+  syncStatus     String   @default("SYNCED") @map("sync_status") // SYNCED, FAILED, PENDING
+  fhirBundle     Json?    @map("fhir_bundle")
+  responseBody   Json?    @map("response_body")
+  errorMessage   String?  @map("error_message")
+  syncedAt       DateTime @default(now()) @map("synced_at")
+  createdBy      String?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([resourceType, localEntityId])
+  @@index([syncStatus, syncedAt])
+  @@map("satusehat_resource_syncs")
+}
