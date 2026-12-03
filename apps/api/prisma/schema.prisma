@@ -26,7 +26,7 @@ model CoreRole {
 
 model CoreClinicUnit {
   id        String   @id @default(uuid())
-  code      String   @unique // POLI-UM, POLI-IGD, LAB, FAR, KASIR
+  code      String   @unique // POLI-UM, POLI-IG, POLI-PD, FAR-UTAMA, KASIR-UTAMA
   name      String
   unitType  String   @map("unit_type") // POLYCLINIC, SUPPORT, ADMIN
   bpjsCode  String?  @map("bpjs_code")
@@ -38,22 +38,22 @@ model CoreClinicUnit {
 }
 
 model CoreUser {
-  id           String         @id @default(uuid())
-  username     String         @unique
-  email        String?        @unique
-  fullName     String         @map("full_name")
-  passwordHash String         @map("password_hash")
-  roleId       String         @map("role_id")
-  role         CoreRole       @relation(fields: [roleId], references: [id])
-  sipNumber    String?        @map("sip_number")
-  ihsPractitionerId String?    @map("ihs_practitioner_id")
-  bpjsDoctorCode   String?    @map("bpjs_doctor_code")
-  isActive     Boolean        @default(true) @map("is_active")
-  isDummy      Boolean        @default(true) @map("is_dummy")
-  lastLoginAt  DateTime?      @map("last_login_at")
-  createdAt    DateTime       @default(now()) @map("created_at")
-  updatedAt    DateTime       @updatedAt @map("updated_at")
-  auditLogs    CoreAuditLog[]
+  id                String         @id @default(uuid())
+  username          String         @unique
+  email             String?        @unique
+  fullName          String         @map("full_name")
+  passwordHash      String         @map("password_hash")
+  roleId            String         @map("role_id")
+  role              CoreRole       @relation(fields: [roleId], references: [id])
+  sipNumber         String?        @map("sip_number")
+  ihsPractitionerId String?        @map("ihs_practitioner_id")
+  bpjsDoctorCode    String?        @map("bpjs_doctor_code")
+  isActive          Boolean        @default(true) @map("is_active")
+  isDummy           Boolean        @default(true) @map("is_dummy")
+  lastLoginAt       DateTime?      @map("last_login_at")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+  auditLogs         CoreAuditLog[]
 
   @@map("core_users")
 }
@@ -75,4 +75,51 @@ model CoreAuditLog {
   @@index([moduleCode, createdAt])
   @@index([actorId, createdAt])
   @@map("core_audit_logs")
+}
+
+// ============================================================================
+// PAT MODULE TABLES (02-PAT - Patient Master & Identity Management)
+// ============================================================================
+
+model PatPatient {
+  id                String               @id @default(uuid())
+  mrn               String               @unique // Format: RM-XXXXXX
+  fullName          String               @map("full_name")
+  gender            String               // MALE, FEMALE, UNKNOWN
+  birthDate         DateTime             @db.Date @map("birth_date")
+  phone             String?
+  email             String?
+  addressLine       String?              @map("address_line")
+  city              String?
+  bloodType         String?              @map("blood_type") // A, B, AB, O, UNKNOWN
+  rhesus            String?              // POSITIVE, NEGATIVE, UNKNOWN
+  allergiesNote     String?              @map("allergies_note")
+  isActive          Boolean              @default(true) @map("is_active")
+  deactivatedReason String?              @map("deactivated_reason")
+  isDummy           Boolean              @default(true) @map("is_dummy")
+  createdBy         String?              @map("created_by")
+  updatedBy         String?              @map("updated_by")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  identities        PatPatientIdentity[]
+
+  @@index([fullName, birthDate])
+  @@index([phone])
+  @@map("pat_patients")
+}
+
+model PatPatientIdentity {
+  id             String     @id @default(uuid())
+  patientId      String     @map("patient_id")
+  patient        PatPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  identityType   String     @map("identity_type") // NIK, BPJS_CARD, SATUSEHAT_IHS, PASSPORT, INSURANCE
+  identityNumber String     @map("identity_number")
+  isPrimary      Boolean    @default(false) @map("is_primary")
+  notes          String?
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@unique([identityType, identityNumber])
+  @@index([patientId])
+  @@map("pat_patient_identities")
 }

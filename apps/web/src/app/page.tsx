@@ -9,6 +9,7 @@ import {
   fetchClinicUnits,
   loginCore,
 } from '../lib/core-api';
+import { PatientPanel } from '../components/patient-panel';
 
 export default function HomePage() {
   const [username, setUsername] = useState('admin.dummy');
@@ -52,11 +53,11 @@ export default function HomePage() {
   }
 
   return (
-    <main style={{ maxWidth: 880, margin: '36px auto', padding: 24 }}>
+    <main style={{ maxWidth: 960, margin: '36px auto', padding: 24 }}>
       <header style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 20 }}>
-        <h1 style={{ margin: '0 0 6px 0' }}>SIM Klinik Utama FKRTL — Modul CORE</h1>
+        <h1 style={{ margin: '0 0 6px 0' }}>SIM Klinik Utama FKRTL — CORE &amp; PAT</h1>
         <p style={{ margin: 0, color: '#475569' }}>
-          Autentikasi, RBAC, Master Unit Layanan, dan Audit Log (Lingkungan Pengembangan — Data Dummy).
+          Autentikasi, RBAC, Master Unit Layanan, Master Pasien Tunggal, dan Audit Log (Data Dummy).
         </p>
       </header>
 
@@ -130,6 +131,8 @@ export default function HomePage() {
               Keluar
             </button>
           </section>
+
+          {token && <PatientPanel token={token} roleCode={user.roleCode} />}
 
           <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
             <h2 style={{ marginTop: 0 }}>Master Unit Layanan Aktif ({units.length})</h2>
