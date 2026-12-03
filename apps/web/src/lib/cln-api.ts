@@ -1,0 +1,183 @@
+export interface VitalSignItem {
+  id: string;
+  systolicBp: number | null;
+  diastolicBp: number | null;
+  heartRate: number | null;
+  respiratory: number | null;
+  temperatureC: string | number | null;
+  spo2: number | null;
+  weightKg: string | number | null;
+  heightCm: string | number | null;
+  painScale: number | null;
+  notes: string | null;
+  recordedAt: string;
+}
+
+export interface DiagnosisItem {
+  id: string;
+  icd10Code: string;
+  icd10Name: string;
+  diagnosisType: 'PRIMARY' | 'SECONDARY' | 'COMPLICATION';
+  clinicalNote: string | null;
+}
+
+export interface ProcedureItem {
+  id: string;
+  icd9cmCode: string | null;
+  procedureName: string;
+  quantity: number;
+  unitPrice: string | number;
+  clinicalNote: string | null;
+}
+
+export interface AddendumItem {
+  id: string;
+  reason: string;
+  addendumNote: string;
+  createdAt: string;
+}
+
+export interface EncounterItem {
+  id: string;
+  encounterNumber: string;
+  registrationId: string;
+  status: 'IN_PROGRESS' | 'SIGNED' | 'AMENDED';
+  subjective: string | null;
+  objective: string | null;
+  assessment: string | null;
+  plan: string | null;
+  clinicalInstruction: string | null;
+  followUpPlan: string | null;
+  signedAt: string | null;
+  registration: {
+    id: string;
+    registrationNumber: string;
+    registrationDate: string;
+    payerType: string;
+    chiefComplaint: string | null;
+    patient: {
+      id: string;
+      mrn: string;
+      fullName: string;
+      gender: string;
+      birthDate: string;
+      bloodType: string | null;
+      rhesus: string | null;
+      allergiesNote: string | null;
+    };
+    polyclinic: {
+      id: string;
+      code: string;
+      name: string;
+    };
+  };
+  vitalSigns: VitalSignItem[];
+  diagnoses: DiagnosisItem[];
+  procedures: ProcedureItem[];
+  addendums: AddendumItem[];
+}
+
+export interface UpsertEncounterPayload {
+  registrationId: string;
+  subjective?: string;
+  objective?: string;
+  assessment?: string;
+  plan?: string;
+  clinicalInstruction?: string;
+  followUpPlan?: string;
+  vitalSign?: {
+    systolicBp?: number;
+    diastolicBp?: number;
+    heartRate?: number;
+    respiratory?: number;
+    temperatureC?: number;
+    spo2?: number;
+    weightKg?: number;
+    heightCm?: number;
+    painScale?: number;
+    notes?: string;
+  };
+  diagnoses?: Array<{
+    icd10Code: string;
+    icd10Name: string;
+    diagnosisType?: 'PRIMARY' | 'SECONDARY' | 'COMPLICATION';
+    clinicalNote?: string;
+  }>;
+  procedures?: Array<{
+    icd9cmCode?: string;
+    procedureName: string;
+    quantity?: number;
+    unitPrice?: number;
+    clinicalNote?: string;
+  }>;
+}
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+
+export async function fetchEncounterByRegistration(
+  token: string,
+  registrationId: string,
+): Promise<EncounterItem | null> {
+  const res = await fetch(`${API_BASE}/cln/encounters/by-registration/${registrationId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    throw new Error('Gagal memuat catatan klinis kunjungan');
+  }
+  return res.json() as Promise<EncounterItem>;
+}
+
+export async function upsertEncounter(
+  token: string,
+  payload: UpsertEncounterPayload,
+): Promise<EncounterItem> {
+  const res = await fetch(`${API_BASE}/cln/encounters`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Gagal menyimpan catatan RME');
+  }
+  return res.json() as Promise<EncounterItem>;
+}
+
+export async function signEncounter(token: string, encounterId: string): Promise<EncounterItem> {
+  const res = await fetch(`${API_BASE}/cln/encounters/${encounterId}/sign`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Gagal melakukan Final Sign RME');
+  }
+  return res.json() as Promise<EncounterItem>;
+}
+
+export async function createEncounterAddendum(
+  token: string,
+  encounterId: string,
+  reason: string,
+  addendumNote: string,
+): Promise<EncounterItem> {
+  const res = await fetch(`${API_BASE}/cln/encounters/${encounterId}/addendums`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ reason, addendumNote }),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Gagal menambahkan addendum RME');
+  }
+  return res.json() as Promise<EncounterItem>;
+}

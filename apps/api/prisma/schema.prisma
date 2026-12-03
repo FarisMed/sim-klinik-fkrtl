@@ -41,24 +41,25 @@ model CoreClinicUnit {
 }
 
 model CoreUser {
-  id                    String            @id @default(uuid())
-  username              String            @unique
-  email                 String?           @unique
-  fullName              String            @map("full_name")
-  passwordHash          String            @map("password_hash")
-  roleId                String            @map("role_id")
-  role                  CoreRole          @relation(fields: [roleId], references: [id])
-  sipNumber             String?           @map("sip_number")
-  ihsPractitionerId     String?           @map("ihs_practitioner_id")
-  bpjsDoctorCode        String?           @map("bpjs_doctor_code")
-  isActive              Boolean           @default(true) @map("is_active")
-  isDummy               Boolean           @default(true) @map("is_dummy")
-  lastLoginAt           DateTime?         @map("last_login_at")
-  createdAt             DateTime          @default(now()) @map("created_at")
-  updatedAt             DateTime          @updatedAt @map("updated_at")
-  auditLogs             CoreAuditLog[]
-  doctorAppointments    RegAppointment[]  @relation("DoctorAppointments")
-  doctorRegistrations   RegRegistration[] @relation("DoctorRegistrations")
+  id                  String            @id @default(uuid())
+  username            String            @unique
+  email               String?           @unique
+  fullName            String            @map("full_name")
+  passwordHash        String            @map("password_hash")
+  roleId              String            @map("role_id")
+  role                CoreRole          @relation(fields: [roleId], references: [id])
+  sipNumber           String?           @map("sip_number")
+  ihsPractitionerId   String?           @map("ihs_practitioner_id")
+  bpjsDoctorCode      String?           @map("bpjs_doctor_code")
+  isActive            Boolean           @default(true) @map("is_active")
+  isDummy             Boolean           @default(true) @map("is_dummy")
+  lastLoginAt         DateTime?         @map("last_login_at")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+  auditLogs           CoreAuditLog[]
+  doctorAppointments  RegAppointment[]  @relation("DoctorAppointments")
+  doctorRegistrations RegRegistration[] @relation("DoctorRegistrations")
+  doctorEncounters    ClnEncounter[]    @relation("DoctorEncounters")
 
   @@map("core_users")
 }
@@ -182,6 +183,7 @@ model RegRegistration {
   cancelReason       String?         @map("cancel_reason")
   isDummy            Boolean         @default(true) @map("is_dummy")
   queue              RegQueue?
+  encounter          ClnEncounter?
   createdBy          String?         @map("created_by")
   updatedBy          String?         @map("updated_by")
   createdAt          DateTime        @default(now()) @map("created_at")
@@ -200,7 +202,7 @@ model RegQueue {
   polyclinic     CoreClinicUnit  @relation(fields: [polyclinicId], references: [id])
   queueDate      DateTime        @db.Date @map("queue_date")
   queueNumber    Int             @map("queue_number")
-  displayNumber  String          @map("display_number") // e.g., POLI-UM-001
+  displayNumber  String          @map("display_number") // e.g., UM-001
   status         String          @default("WAITING") // WAITING, CALLED, IN_SERVICE, DONE, SKIPPED
   calledAt       DateTime?       @map("called_at")
   serviceStartAt DateTime?       @map("service_start_at")
@@ -211,4 +213,102 @@ model RegQueue {
   @@unique([polyclinicId, queueDate, queueNumber])
   @@index([polyclinicId, queueDate, status])
   @@map("reg_queues")
+}
+
+// ============================================================================
+// CLN MODULE TABLES (04-CLN - Electronic Medical Record / RME)
+// ============================================================================
+
+model ClnEncounter {
+  id                  String          @id @default(uuid())
+  encounterNumber     String          @unique @map("encounter_number") // ENC-YYYYMMDD-XXXX
+  registrationId      String          @unique @map("registration_id")
+  registration        RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  practitionerId      String?         @map("practitioner_id")
+  practitioner        CoreUser?       @relation("DoctorEncounters", fields: [practitionerId], references: [id])
+  status              String          @default("IN_PROGRESS") // IN_PROGRESS, SIGNED, AMENDED
+  subjective          String?         @db.Text
+  objective           String?         @db.Text
+  assessment          String?         @db.Text
+  plan                String?         @db.Text
+  clinicalInstruction String?         @map("clinical_instruction") @db.Text
+  followUpPlan        String?         @map("follow_up_plan")
+  signedAt            DateTime?       @map("signed_at")
+  signedBy            String?         @map("signed_by")
+  isDummy             Boolean         @default(true) @map("is_dummy")
+  createdBy           String?         @map("created_by")
+  updatedBy           String?         @map("updated_by")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+  vitalSigns          ClnVitalSign[]
+  diagnoses           ClnDiagnosis[]
+  procedures          ClnProcedure[]
+  addendums           ClnAddendum[]
+
+  @@index([status, createdAt])
+  @@map("cln_encounters")
+}
+
+model ClnVitalSign {
+  id             String       @id @default(uuid())
+  encounterId    String       @map("encounter_id")
+  encounter      ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  systolicBp     Int?         @map("systolic_bp") // mmHg
+  diastolicBp    Int?         @map("diastolic_bp") // mmHg
+  heartRate      Int?         @map("heart_rate") // bpm
+  respiratory    Int?         @map("respiratory") // x/menit
+  temperatureC   Decimal?     @db.Decimal(4, 1) @map("temperature_c") // Celcius
+  spo2           Int?         // %
+  weightKg       Decimal?     @db.Decimal(5, 2) @map("weight_kg")
+  heightCm       Decimal?     @db.Decimal(5, 2) @map("height_cm")
+  painScale      Int?         @map("pain_scale") // 0-10
+  notes          String?
+  recordedBy     String?      @map("recorded_by")
+  recordedAt     DateTime     @default(now()) @map("recorded_at")
+
+  @@index([encounterId])
+  @@map("cln_vital_signs")
+}
+
+model ClnDiagnosis {
+  id            String       @id @default(uuid())
+  encounterId   String       @map("encounter_id")
+  encounter     ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  icd10Code     String       @map("icd10_code")
+  icd10Name     String       @map("icd10_name")
+  diagnosisType String       @default("PRIMARY") @map("diagnosis_type") // PRIMARY, SECONDARY, COMPLICATION
+  clinicalNote  String?      @map("clinical_note")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@index([icd10Code])
+  @@map("cln_diagnoses")
+}
+
+model ClnProcedure {
+  id            String       @id @default(uuid())
+  encounterId   String       @map("encounter_id")
+  encounter     ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  icd9cmCode    String?      @map("icd9cm_code")
+  procedureName String       @map("procedure_name")
+  quantity      Int          @default(1)
+  unitPrice     Decimal      @default(0) @db.Decimal(12, 2) @map("unit_price")
+  clinicalNote  String?      @map("clinical_note")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@map("cln_procedures")
+}
+
+model ClnAddendum {
+  id           String       @id @default(uuid())
+  encounterId  String       @map("encounter_id")
+  encounter    ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  reason       String
+  addendumNote String       @map("addendum_note") @db.Text
+  createdBy    String       @map("created_by")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  @@index([encounterId])
+  @@map("cln_addendums")
 }

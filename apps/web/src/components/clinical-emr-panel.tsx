@@ -1,0 +1,601 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { fetchQueues, QueueItem } from '../lib/reg-api';
+import {
+  createEncounterAddendum,
+  EncounterItem,
+  fetchEncounterByRegistration,
+  signEncounter,
+  upsertEncounter,
+} from '../lib/cln-api';
+
+interface ClinicalEmrPanelProps {
+  token: string;
+  roleCode: string;
+}
+
+export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const canEditClinical = roleCode === 'ADMIN' || roleCode === 'DOCTOR' || roleCode === 'NURSE';
+  const canSign = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
+
+  const [queues, setQueues] = useState<QueueItem[]>([]);
+  const [selectedRegId, setSelectedRegId] = useState('');
+  const [encounter, setEncounter] = useState<EncounterItem | null>(null);
+
+  // TTV / Vital Signs (Asesmen Perawat)
+  const [systolicBp, setSystolicBp] = useState('120');
+  const [diastolicBp, setDiastolicBp] = useState('80');
+  const [heartRate, setHeartRate] = useState('82');
+  const [respiratory, setRespiratory] = useState('18');
+  const [temperatureC, setTemperatureC] = useState('36.6');
+  const [spo2, setSpo2] = useState('99');
+  const [weightKg, setWeightKg] = useState('60');
+  const [heightCm, setHeightCm] = useState('165');
+
+  // SOAP & Diagnosis / Tindakan (Dokter)
+  const [subjective, setSubjective] = useState('');
+  const [objective, setObjective] = useState('');
+  const [assessment, setAssessment] = useState('');
+  const [plan, setPlan] = useState('');
+  const [icd10Code, setIcd10Code] = useState('J06.9');
+  const [icd10Name, setIcd10Name] = useState('Acute upper respiratory infection, unspecified');
+  const [procedureName, setProcedureName] = useState('Konsultasi & Pemeriksaan Dokter Spesialis');
+  const [procedurePrice, setProcedurePrice] = useState('150000');
+
+  // Addendum pasca-sign
+  const [addendumReason, setAddendumReason] = useState('');
+  const [addendumNote, setAddendumNote] = useState('');
+
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const selectedQueue = queues.find((q) => q.registration.id === selectedRegId) ?? null;
+
+  const loadQueues = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await fetchQueues(token, todayStr);
+      setQueues(list);
+      if (!selectedRegId && list.length > 0) {
+        setSelectedRegId(list[0].registration.id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat daftar kunjungan poli');
+    } finally {
+      setLoading(false);
+    }
+  }, [token, todayStr, selectedRegId]);
+
+  const loadEncounter = useCallback(
+    async (regId: string) => {
+      if (!regId) {
+        setEncounter(null);
+        return;
+      }
+      setError(null);
+      try {
+        const data = await fetchEncounterByRegistration(token, regId);
+        setEncounter(data);
+        if (data) {
+          setSubjective(data.subjective ?? '');
+          setObjective(data.objective ?? '');
+          setAssessment(data.assessment ?? '');
+          setPlan(data.plan ?? '');
+          if (data.diagnoses.length > 0) {
+            setIcd10Code(data.diagnoses[0].icd10Code);
+            setIcd10Name(data.diagnoses[0].icd10Name);
+          }
+          if (data.procedures.length > 0) {
+            setProcedureName(data.procedures[0].procedureName);
+            setProcedurePrice(String(data.procedures[0].unitPrice));
+          }
+        } else {
+          setSubjective('');
+          setObjective('');
+          setAssessment('');
+          setPlan('');
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat encounter');
+      }
+    },
+    [token],
+  );
+
+  useEffect(() => {
+    void loadQueues();
+  }, [loadQueues]);
+
+  useEffect(() => {
+    void loadEncounter(selectedRegId);
+  }, [selectedRegId, loadEncounter]);
+
+  async function handleSaveEncounter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedRegId) {
+      setError('Pilih kunjungan pasien terlebih dahulu');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
+
+    try {
+      const saved = await upsertEncounter(token, {
+        registrationId: selectedRegId,
+        subjective,
+        objective,
+        assessment,
+        plan,
+        vitalSign: {
+          systolicBp: systolicBp ? Number(systolicBp) : undefined,
+          diastolicBp: diastolicBp ? Number(diastolicBp) : undefined,
+          heartRate: heartRate ? Number(heartRate) : undefined,
+          respiratory: respiratory ? Number(respiratory) : undefined,
+          temperatureC: temperatureC ? Number(temperatureC) : undefined,
+          spo2: spo2 ? Number(spo2) : undefined,
+          weightKg: weightKg ? Number(weightKg) : undefined,
+          heightCm: heightCm ? Number(heightCm) : undefined,
+        },
+        diagnoses:
+          icd10Code.trim() && icd10Name.trim()
+            ? [{ icd10Code: icd10Code.trim(), icd10Name: icd10Name.trim(), diagnosisType: 'PRIMARY' }]
+            : [],
+        procedures: procedureName.trim()
+          ? [
+              {
+                icd9cmCode: '89.03',
+                procedureName: procedureName.trim(),
+                quantity: 1,
+                unitPrice: Number(procedurePrice || 0),
+              },
+            ]
+          : [],
+      });
+
+      setEncounter(saved);
+      setSuccessMsg(`Catatan RME ${saved.encounterNumber} tersimpan (${saved.status})`);
+      await loadQueues();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan RME');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleFinalSign() {
+    if (!encounter) return;
+    setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const signed = await signEncounter(token, encounter.id);
+      setEncounter(signed);
+      setSuccessMsg(`RME ${signed.encounterNumber} telah ditandatangani (SIGNED) dan dikunci.`);
+      await loadQueues();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menandatangani RME');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddendum(e: React.FormEvent) {
+    e.preventDefault();
+    if (!encounter) return;
+    setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const updated = await createEncounterAddendum(token, encounter.id, addendumReason, addendumNote);
+      setEncounter(updated);
+      setAddendumReason('');
+      setAddendumNote('');
+      setSuccessMsg(`Addendum ditambahkan ke ${updated.encounterNumber} (Status: AMENDED).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan addendum');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const isLocked = encounter?.status === 'SIGNED' || encounter?.status === 'AMENDED';
+
+  return (
+    <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <h2 style={{ margin: 0 }}>Modul CLN — Rekam Medis Elektronik / SOAP &amp; TTV (Dummy)</h2>
+        <button
+          type="button"
+          onClick={() => void loadQueues()}
+          style={{
+            padding: '6px 12px',
+            borderRadius: 6,
+            border: '1px solid #cbd5e1',
+            background: '#fff',
+            cursor: 'pointer',
+          }}
+        >
+          Segarkan Kunjungan
+        </button>
+      </div>
+
+      <div style={{ marginBottom: 16 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span>Pilih Kunjungan / Antrean Hari Ini ({todayStr})</span>
+          <select
+            value={selectedRegId}
+            onChange={(e) => setSelectedRegId(e.target.value)}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+          >
+            <option value="">-- Pilih Kunjungan Pasien --</option>
+            {queues.map((q) => (
+              <option key={q.registration.id} value={q.registration.id}>
+                [{q.displayNumber}] {q.registration.registrationNumber} — {q.registration.patient.fullName} (
+                {q.registration.patient.mrn}) | {q.polyclinic.name} [{q.registration.status}]
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {selectedQueue && (
+        <div
+          style={{
+            background: selectedQueue.registration.patient.allergiesNote ? '#fef2f2' : '#f1f5f9',
+            border: `1px solid ${selectedQueue.registration.patient.allergiesNote ? '#fecaca' : '#cbd5e1'}`,
+            padding: 12,
+            borderRadius: 6,
+            marginBottom: 16,
+            fontSize: 14,
+          }}
+        >
+          <strong>Ringkasan Pasien:</strong> {selectedQueue.registration.patient.fullName} (
+          <code>{selectedQueue.registration.patient.mrn}</code>) — Penjamin:{' '}
+          <code>{selectedQueue.registration.payerType}</code> |{' '}
+          <strong style={{ color: selectedQueue.registration.patient.allergiesNote ? '#b91c1c' : '#0f172a' }}>
+            Alert Alergi: {selectedQueue.registration.patient.allergiesNote || 'Tidak ada catatan alergi'}
+          </strong>
+          {encounter && (
+            <div style={{ marginTop: 6 }}>
+              <strong>Encounter:</strong> <code>{encounter.encounterNumber}</code> — Status RME:{' '}
+              <code>{encounter.status}</code>
+            </div>
+          )}
+        </div>
+      )}
+
+      {loading ? (
+        <p style={{ color: '#64748b' }}>Memuat data RME...</p>
+      ) : (
+        selectedRegId && (
+          <>
+            <form
+              onSubmit={handleSaveEncounter}
+              style={{
+                background: '#f8fafc',
+                padding: 16,
+                borderRadius: 8,
+                border: '1px solid #e2e8f0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+              }}
+            >
+              <div>
+                <strong>1. Tanda-Tanda Vital (TTV / Triase Perawat)</strong>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                    gap: 8,
+                    marginTop: 8,
+                  }}
+                >
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>Sistolik (mmHg)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={systolicBp}
+                      onChange={(e) => setSystolicBp(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>Diastolik (mmHg)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={diastolicBp}
+                      onChange={(e) => setDiastolicBp(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>Nadi (x/mnt)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={heartRate}
+                      onChange={(e) => setHeartRate(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>Napas (x/mnt)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={respiratory}
+                      onChange={(e) => setRespiratory(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>Suhu (°C)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      disabled={isLocked || !canEditClinical}
+                      value={temperatureC}
+                      onChange={(e) => setTemperatureC(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>SpO2 (%)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={spo2}
+                      onChange={(e) => setSpo2(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>BB (kg)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      disabled={isLocked || !canEditClinical}
+                      value={weightKg}
+                      onChange={(e) => setWeightKg(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>TB (cm)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      disabled={isLocked || !canEditClinical}
+                      value={heightCm}
+                      onChange={(e) => setHeightCm(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <strong>2. Catatan Klinis Terstruktur (SOAP)</strong>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gap: 10,
+                    marginTop: 8,
+                  }}
+                >
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Subjective (Anamnesis)</span>
+                    <textarea
+                      rows={2}
+                      disabled={isLocked || !canEditClinical}
+                      value={subjective}
+                      onChange={(e) => setSubjective(e.target.value)}
+                      placeholder="Keluhan utama, riwayat penyakit sekarang (dummy)..."
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Objective (Pemeriksaan Fisik)</span>
+                    <textarea
+                      rows={2}
+                      disabled={isLocked || !canEditClinical}
+                      value={objective}
+                      onChange={(e) => setObjective(e.target.value)}
+                      placeholder="Status generalis, lokalis, temuan fisik..."
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Assessment (Analisis Klinis)</span>
+                    <textarea
+                      rows={2}
+                      disabled={isLocked || !canEditClinical}
+                      value={assessment}
+                      onChange={(e) => setAssessment(e.target.value)}
+                      placeholder="Diagnosis kerja / banding..."
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Plan (Terapi &amp; Edukasi)</span>
+                    <textarea
+                      rows={2}
+                      disabled={isLocked || !canEditClinical}
+                      value={plan}
+                      onChange={(e) => setPlan(e.target.value)}
+                      placeholder="Rencana terapi, resep obat, kontrol ulang..."
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <strong>3. Diagnosis ICD-10 &amp; Tindakan Layanan</strong>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                    gap: 10,
+                    marginTop: 8,
+                  }}
+                >
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Kode ICD-10 Utama*</span>
+                    <input
+                      type="text"
+                      disabled={isLocked || !canEditClinical}
+                      value={icd10Code}
+                      onChange={(e) => setIcd10Code(e.target.value)}
+                      placeholder="J06.9"
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Deskripsi Diagnosis ICD-10*</span>
+                    <input
+                      type="text"
+                      disabled={isLocked || !canEditClinical}
+                      value={icd10Name}
+                      onChange={(e) => setIcd10Name(e.target.value)}
+                      placeholder="Acute upper respiratory infection"
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Tindakan / Jasa Poli</span>
+                    <input
+                      type="text"
+                      disabled={isLocked || !canEditClinical}
+                      value={procedureName}
+                      onChange={(e) => setProcedureName(e.target.value)}
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span>Tarif Tindakan (Rp)</span>
+                    <input
+                      type="number"
+                      disabled={isLocked || !canEditClinical}
+                      value={procedurePrice}
+                      onChange={(e) => setProcedurePrice(e.target.value)}
+                      style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                {!isLocked && canEditClinical && (
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    style={{
+                      padding: '9px 16px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background: '#1d4ed8',
+                      color: '#fff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {saving ? 'Menyimpan...' : 'Simpan Draft RME (TTV + SOAP)'}
+                  </button>
+                )}
+                {encounter && encounter.status === 'IN_PROGRESS' && canSign && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleFinalSign()}
+                    style={{
+                      padding: '9px 16px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background: '#15803d',
+                      color: '#fff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Final Sign &amp; Kunci RME
+                  </button>
+                )}
+                {successMsg && <span style={{ color: '#15803d', fontSize: 14 }}>{successMsg}</span>}
+                {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
+              </div>
+            </form>
+
+            {isLocked && encounter && canSign && (
+              <form
+                onSubmit={handleAddendum}
+                style={{
+                  marginTop: 16,
+                  padding: 14,
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  borderRadius: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <strong>Catatan Addendum (Koreksi Append-Only Pasca-Sign)</strong>
+                <input
+                  type="text"
+                  required
+                  placeholder="Alasan penambahan addendum..."
+                  value={addendumReason}
+                  onChange={(e) => setAddendumReason(e.target.value)}
+                  style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                />
+                <textarea
+                  rows={2}
+                  required
+                  placeholder="Isi catatan klinis tambahan..."
+                  value={addendumNote}
+                  onChange={(e) => setAddendumNote(e.target.value)}
+                  style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                />
+                <div>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background: '#b45309',
+                      color: '#fff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Simpan Addendum
+                  </button>
+                </div>
+                {encounter.addendums.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+                    {encounter.addendums.map((a) => (
+                      <li key={a.id}>
+                        <strong>{a.reason}:</strong> {a.addendumNote} (
+                        {new Date(a.createdAt).toLocaleString('id-ID')})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </form>
+            )}
+          </>
+        )
+      )}
+    </section>
+  );
+}

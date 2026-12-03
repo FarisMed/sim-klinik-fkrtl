@@ -11,6 +11,7 @@ import {
 } from '../lib/core-api';
 import { PatientPanel } from '../components/patient-panel';
 import { RegistrationQueuePanel } from '../components/registration-queue-panel';
+import { ClinicalEmrPanel } from '../components/clinical-emr-panel';
 
 export default function HomePage() {
   const [username, setUsername] = useState('admin.dummy');
@@ -54,11 +55,11 @@ export default function HomePage() {
   }
 
   return (
-    <main style={{ maxWidth: 1040, margin: '36px auto', padding: 24 }}>
+    <main style={{ maxWidth: 1080, margin: '36px auto', padding: 24 }}>
       <header style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 20 }}>
-        <h1 style={{ margin: '0 0 6px 0' }}>SIM Klinik Utama FKRTL — CORE, PAT &amp; REG</h1>
+        <h1 style={{ margin: '0 0 6px 0' }}>SIM Klinik Utama FKRTL — Milestone 1 &amp; Milestone 2 (RME)</h1>
         <p style={{ margin: 0, color: '#475569' }}>
-          Fondasi Milestone 1: Autentikasi, RBAC, Master Pasien, Pendaftaran Kunjungan, dan Antrean Poli (Data Dummy).
+          Alur Klinis Rawat Jalan: CORE, PAT, REG, dan CLN (TTV Perawat, SOAP Dokter, ICD-10, Final Sign &amp; Addendum).
         </p>
       </header>
 
@@ -132,6 +133,8 @@ export default function HomePage() {
               Keluar
             </button>
           </section>
+
+          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} />}
 
           {token && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
 
