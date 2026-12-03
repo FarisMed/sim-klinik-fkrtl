@@ -1,0 +1,8 @@
+{
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
+  },
+  "scripts": {
+    "db:seed": "npx prisma db seed"
+  }
+}
