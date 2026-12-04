@@ -12,6 +12,16 @@ export interface LoginResponse {
   user: AuthUser;
 }
 
+export interface CurrentUser {
+  id: string;
+  username: string;
+  fullName: string;
+  isActive: boolean;
+  isDummy: boolean;
+  lastLoginAt: string | null;
+  role: { id: string; code: string; name: string };
+}
+
 export interface ClinicUnit {
   id: string;
   code: string;
@@ -50,6 +60,19 @@ export async function loginCore(username: string, password: string): Promise<Log
   }
 
   return res.json() as Promise<LoginResponse>;
+}
+
+export async function fetchCurrentUser(token: string): Promise<CurrentUser> {
+  const res = await fetch(`${API_BASE}/core/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.message || 'Sesi login tidak valid');
+  }
+
+  return res.json() as Promise<CurrentUser>;
 }
 
 export async function fetchClinicUnits(token: string): Promise<ClinicUnit[]> {
