@@ -106,7 +106,7 @@ Roadmap berikut adalah urutan kerja dan kriteria penerimaan, bukan pernyataan ba
 
 **Selesai bila:** Instalasi database kosong berhasil; simulasi upgrade pada salinan mempertahankan data; schema setelah migrasi cocok dengan Prisma; backup/restore sudah diuji pada lingkungan non-produksi; CI lulus.
 
-**Status saat ini:** Build API/web, migrasi fresh/upgrade disposable, dan integration test awal PHA/BIL telah lulus pada branch fitur. CI menjalankan migrasi, test PHA/BIL, dan build. **Database existing hanya boleh di-baseline setelah kecocokan schema diverifikasi**; lihat `docs/database-migrations.md`.
+**Status saat ini:** PR #3 telah digabung ke `main` pada commit `9db7f64`; CI untuk head PR lulus. Build API/web, migrasi fresh/upgrade disposable, dan integration test awal PHA/BIL telah lulus. **Database existing hanya boleh di-baseline setelah kecocokan schema diverifikasi**; lihat `docs/database-migrations.md`. Temuan audit dependency API tetap ditriase terpisah.
 
 ### Fase 2 — Keamanan, identitas, dan tata kelola data
 
@@ -195,6 +195,8 @@ Pertimbangkan rawat inap, manajemen tempat tidur, CPPT multi-hari, gizi, klaim/I
 5. Dengan persetujuan klinik, mulai integrasi BPJS/SATUSEHAT di sandbox resmi; jangan aktifkan pengiriman live sebelum kontrak, kredensial, mapping, dan prosedur gagal disetujui.
 6. Siapkan staging, backup/restore drill, observability, pelatihan, dan dokumen operasi sebelum pilot.
 7. Jadwalkan go-live hanya setelah gerbang Fase 9 dan 10 disetujui pemilik klinik.
+
+**Status prioritas per 2026-12-04:** Prioritas 1 (PR #3) selesai setelah merge. Prioritas 2 sedang dikerjakan: integration test HTTP CORE/PAT/REG/CLN lulus pada PostgreSQL disposable baru; panel PAT/REG/CLN tersambung ke dashboard dan build web lulus. UAT bersama petugas klinik masih **belum dilakukan**. Gunakan [checklist UAT CORE/PAT/REG/CLN](docs/uat-core-pat-reg-cln.md); jangan menandai alur operasional selesai tanpa hasil serta persetujuan petugas.
 
 ## 10. Definisi “Siap Diaplikasikan”
 

@@ -5,6 +5,9 @@ import Link from 'next/link';
 
 export type DashboardTab =
   | 'overview'
+  | 'patients'
+  | 'registration'
+  | 'clinical'
   | 'pharmacy'
   | 'billing'
   | 'bpjs'
@@ -16,10 +19,14 @@ interface NavItem {
   label: string;
   badge: string;
   subtitle: string;
+  allowedRoles?: string[];
 }
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Ringkasan Operasional', badge: 'CORE', subtitle: 'Alur Klinik & Status' },
+  { id: 'patients', label: '02-PAT Master Pasien', badge: 'PAT', subtitle: 'Identitas & alergi', allowedRoles: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'] },
+  { id: 'registration', label: '03-REG Pendaftaran', badge: 'REG', subtitle: 'Kunjungan & antrean', allowedRoles: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'] },
+  { id: 'clinical', label: '04-CLN Rekam Medis', badge: 'CLN', subtitle: 'TTV, SOAP & finalisasi', allowedRoles: ['ADMIN', 'DOCTOR', 'NURSE'] },
   { id: 'pharmacy', label: '05-PHA Farmasi', badge: 'PHA', subtitle: 'Stok FEFO & e-Resep' },
   { id: 'billing', label: '06-BIL Kasir / Billing', badge: 'BIL', subtitle: 'Invoice & Pembayaran' },
   { id: 'bpjs', label: '07-INT-BPJS', badge: 'BPJS', subtitle: 'VClaim, Antrean & iCare' },
@@ -30,14 +37,20 @@ const NAV_ITEMS: NavItem[] = [
 interface DashboardSidebarProps {
   activeTab: DashboardTab;
   onSelectTab: (tab: DashboardTab) => void;
+  roleCode?: string;
   clinicName?: string;
 }
 
 export function DashboardSidebar({
   activeTab,
   onSelectTab,
+  roleCode,
   clinicName = 'Klinik Utama Faris Medika',
 }: DashboardSidebarProps) {
+  const visibleItems = NAV_ITEMS.filter((item) =>
+    item.allowedRoles ? Boolean(roleCode && item.allowedRoles.includes(roleCode)) : true,
+  );
+
   return (
     <aside className="w-full lg:w-72 shrink-0 bg-slate-900 text-slate-100 rounded-2xl p-5 flex flex-col justify-between border border-slate-800">
       <div>
@@ -50,7 +63,7 @@ export function DashboardSidebar({
         </div>
 
         <nav className="space-y-1.5" aria-label="Navigasi Modul Dashboard">
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button

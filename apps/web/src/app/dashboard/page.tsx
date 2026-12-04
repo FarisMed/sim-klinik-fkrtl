@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
+import { PatientPanel } from '../../components/patient-panel';
+import { RegistrationQueuePanel } from '../../components/registration-queue-panel';
+import { ClinicalEmrPanel } from '../../components/clinical-emr-panel';
 import { PharmacyPanel } from '../../components/pharmacy-panel';
 import { BillingPanel } from '../../components/billing-panel';
 import { BpjsPanel } from '../../components/bpjs-panel';
@@ -23,6 +26,7 @@ import {
   fetchBpjsTasks,
 } from '../../lib/bpjs-api';
 import { SatuSehatSyncItem, fetchSatuSehatSyncs } from '../../lib/ss-api';
+import { ClinicUnit, fetchClinicUnits, fetchCurrentUser } from '../../lib/core-api';
 import {
   ExecutiveKpis,
   PolyclinicVisitStat,
@@ -40,6 +44,10 @@ export default function ClinicDashboardPage() {
   const [token, setToken] = useState('');
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [loading, setLoading] = useState(false);
+  const [roleCode, setRoleCode] = useState('');
+  const [units, setUnits] = useState<ClinicUnit[]>([]);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [prescriptions, setPrescriptions] = useState<PrescriptionItem[]>([]);
@@ -58,6 +66,52 @@ export default function ClinicDashboardPage() {
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : '';
     if (saved) setToken(saved);
   }, []);
+
+  useEffect(() => {
+    if (!token.trim()) {
+      setRoleCode('');
+      setUnits([]);
+      setAuthError(null);
+      setAuthLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setRoleCode('');
+    setUnits([]);
+    setAuthLoading(true);
+    setAuthError(null);
+    Promise.all([fetchCurrentUser(token), fetchClinicUnits(token)])
+      .then(([currentUser, clinicUnits]) => {
+        if (cancelled) return;
+        setRoleCode(currentUser.role.code);
+        setUnits(clinicUnits);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRoleCode('');
+        setUnits([]);
+        setAuthError(err instanceof Error ? err.message : 'Gagal memvalidasi sesi pengguna');
+      })
+      .finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (!roleCode) return;
+    const allowedRoles: Partial<Record<DashboardTab, string[]>> = {
+      patients: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'],
+      registration: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'],
+      clinical: ['ADMIN', 'DOCTOR', 'NURSE'],
+    };
+    const allowed = allowedRoles[activeTab];
+    if (allowed && !allowed.includes(roleCode)) setActiveTab('overview');
+  }, [activeTab, roleCode]);
 
   function handleSaveToken(val: string) {
     setToken(val);
@@ -126,7 +180,7 @@ export default function ClinicDashboardPage() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 p-4 sm:p-6">
       <div className="max-w-7xl mx-auto flex flex-col lg:flex-row gap-6">
-        <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} />
+        <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
         <main className="flex-1 min-w-0 space-y-6">
           {/* Top Bar Auth & Sync */}
@@ -134,6 +188,9 @@ export default function ClinicDashboardPage() {
             <div>
               <h2 className="text-lg font-bold text-slate-900">
                 {activeTab === 'overview' && 'Ringkasan Operasional Klinik'}
+                {activeTab === 'patients' && 'Modul Master Pasien & Identitas (02-PAT)'}
+                {activeTab === 'registration' && 'Modul Pendaftaran & Antrean (03-REG)'}
+                {activeTab === 'clinical' && 'Rekam Medis Elektronik & SOAP (04-CLN)'}
                 {activeTab === 'pharmacy' && 'Modul Farmasi & Stok Obat (05-PHA)'}
                 {activeTab === 'billing' && 'Modul Kasir & Penagihan (06-BIL)'}
                 {activeTab === 'bpjs' && 'Integrasi BPJS Kesehatan (07-INT-BPJS)'}
@@ -143,6 +200,7 @@ export default function ClinicDashboardPage() {
               <p className="text-xs text-slate-500">
                 Terhubung langsung ke REST API NestJS (`/api/v1`)
               </p>
+              {roleCode && <span className="text-xs text-emerald-700">Sesi tervalidasi: {roleCode}</span>}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -167,6 +225,11 @@ export default function ClinicDashboardPage() {
           {!token.trim() && (
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
               Masukkan <strong>Bearer JWT Token</strong> dari endpoint login (`/api/v1/core/auth/login`) pada kolom di kanan atas untuk memuat data real-time dari API.
+            </div>
+          )}
+          {authError && (
+            <div role="alert" className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-sm">
+              Sesi tidak dapat divalidasi: {authError}. Periksa token atau login kembali.
             </div>
           )}
 
@@ -202,9 +265,36 @@ export default function ClinicDashboardPage() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5">
                 <h3 className="text-sm font-bold text-slate-900 mb-2">Pintasan Operasional Modul</h3>
                 <p className="text-xs text-slate-500 mb-4">
-                  Pilih modul di sidebar kiri untuk memproses penyerahan obat FEFO, penerbitan invoice & pembayaran kasir, bridging BPJS VClaim/Antrean/iCare, sinkronisasi SATUSEHAT, atau ekspor laporan BI.
+                  Alur yang tersedia mencakup master pasien, pendaftaran dan antrean, catatan klinis, farmasi, billing, integrasi, dan laporan. Akses tindakan tetap diperiksa oleh API sesuai role.
                 </p>
                 <div className="flex flex-wrap gap-2.5">
+                  {roleCode && ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'].includes(roleCode) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('patients')}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-700 text-white text-xs font-semibold hover:bg-cyan-800"
+                  >
+                    Buka 02-PAT Pasien
+                  </button>
+                  )}
+                  {roleCode && ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'].includes(roleCode) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('registration')}
+                    className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800"
+                  >
+                    Buka 03-REG Pendaftaran
+                  </button>
+                  )}
+                  {roleCode && ['ADMIN', 'DOCTOR', 'NURSE'].includes(roleCode) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('clinical')}
+                    className="px-3.5 py-2 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+                  >
+                    Buka 04-CLN Rekam Medis
+                  </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveTab('pharmacy')}
@@ -244,6 +334,29 @@ export default function ClinicDashboardPage() {
               </div>
             </div>
           )}
+
+          {activeTab === 'patients' && (authLoading || !roleCode) && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
+              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul pasien.'}
+            </div>
+          )}
+          {activeTab === 'patients' && roleCode && <PatientPanel token={token} roleCode={roleCode} />}
+
+          {activeTab === 'registration' && (authLoading || !roleCode) && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
+              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul pendaftaran.'}
+            </div>
+          )}
+          {activeTab === 'registration' && roleCode && (
+            <RegistrationQueuePanel token={token} roleCode={roleCode} units={units} />
+          )}
+
+          {activeTab === 'clinical' && (authLoading || !roleCode) && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
+              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul klinis.'}
+            </div>
+          )}
+          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} />}
 
           {activeTab === 'pharmacy' && (
             <PharmacyPanel

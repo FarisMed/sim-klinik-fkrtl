@@ -23,7 +23,7 @@ export class ClnController {
   constructor(private readonly clnService: ClnService) {}
 
   @Get('encounters')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
+  @Roles('ADMIN', 'DOCTOR', 'NURSE')
   listEncounters(
     @Query('date') date?: string,
     @Query('polyclinicId') polyclinicId?: string,
@@ -32,7 +32,7 @@ export class ClnController {
   }
 
   @Get('encounters/by-registration/:registrationId')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
+  @Roles('ADMIN', 'DOCTOR', 'NURSE')
   getByRegistration(@Param('registrationId') registrationId: string) {
     return this.clnService.getByRegistrationId(registrationId);
   }
