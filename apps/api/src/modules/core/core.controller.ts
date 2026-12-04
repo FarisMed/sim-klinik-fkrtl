@@ -3,13 +3,16 @@ import {
   Controller,
   Get,
   Headers,
+  HttpException,
   Ip,
   Post,
   Query,
   Req,
+  Res,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CoreService } from './core.service';
 import { LoginDto } from './dto/login.dto';
 import { CreateClinicUnitDto } from './dto/create-clinic-unit.dto';
@@ -31,8 +34,19 @@ export class CoreController {
     @Body() dto: LoginDto,
     @Ip() ip: string,
     @Headers('user-agent') userAgent?: string,
+    @Res({ passthrough: true }) response?: Response,
   ) {
-    return this.coreService.login(dto.username, dto.password, ip, userAgent);
+    return this.coreService
+      .login(dto.username, dto.password, ip, userAgent)
+      .catch((error: unknown) => {
+        if (error instanceof HttpException && error.getStatus() === 429 && response) {
+          const body = error.getResponse() as { retryAfterSeconds?: number };
+          if (body.retryAfterSeconds) {
+            response.setHeader('Retry-After', String(body.retryAfterSeconds));
+          }
+        }
+        throw error;
+      });
   }
 
   @Get('auth/me')

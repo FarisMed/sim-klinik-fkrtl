@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
@@ -30,16 +31,19 @@ const userIds: string[] = [];
 const createdRoleIds: string[] = [];
 const roleIds = new Map<string, string>();
 const registrationIds: string[] = [];
+const loginThrottleKeys: string[] = [];
 
 let clinicUnitId: string | undefined;
 let patientId: string | undefined;
 let encounterId: string | undefined;
+let medicineId: string | undefined;
 let app: INestApplication | undefined;
 let baseUrl = '';
 
 interface ApiResult {
   status: number;
   body: any;
+  headers: Headers;
 }
 
 async function api(
@@ -64,7 +68,7 @@ async function api(
       body = raw;
     }
   }
-  return { status: response.status, body };
+  return { status: response.status, body, headers: response.headers };
 }
 
 function expectStatus(result: ApiResult, status: number, label: string): any {
@@ -83,10 +87,13 @@ async function provisionRole(code: string): Promise<string> {
   return role.id;
 }
 
-async function provisionUser(roleCode: string): Promise<{ id: string; username: string }> {
+async function provisionUser(
+  roleCode: string,
+  label = '',
+): Promise<{ id: string; username: string }> {
   const roleId = roleIds.get(roleCode);
   assert.ok(roleId, `Role test ${roleCode} harus tersedia`);
-  const username = `it_${roleCode.toLowerCase()}_${suffix}`;
+  const username = `it_${roleCode.toLowerCase()}${label ? `_${label}` : ''}_${suffix}`;
   const user = await prisma.coreUser.create({
     data: {
       username,
@@ -102,11 +109,17 @@ async function provisionUser(roleCode: string): Promise<{ id: string; username: 
 }
 
 async function cleanup() {
+  if (loginThrottleKeys.length) {
+    await prisma.coreLoginThrottle.deleteMany({ where: { key: { in: loginThrottleKeys } } });
+  }
   if (userIds.length) {
     await prisma.coreAuditLog.deleteMany({ where: { actorId: { in: userIds } } });
   }
   if (encounterId) {
     await prisma.clnEncounter.deleteMany({ where: { id: encounterId } });
+  }
+  if (medicineId) {
+    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
   }
   if (registrationIds.length) {
     await prisma.regQueue.deleteMany({ where: { registrationId: { in: registrationIds } } });
@@ -140,8 +153,10 @@ async function run() {
     const registrationUser = await provisionUser('REGISTRATION');
     const nurse = await provisionUser('NURSE');
     const doctor = await provisionUser('DOCTOR');
+    const otherDoctor = await provisionUser('DOCTOR', 'other');
     const pharmacy = await provisionUser('PHARMACY');
     const cashier = await provisionUser('CASHIER');
+    const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
 
     const { AppModule } = await import('../src/app.module');
     app = await NestFactory.create(AppModule, { logger: false });
@@ -158,6 +173,54 @@ async function run() {
     baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
     expectStatus(await api('/core/auth/me'), 401, 'endpoint CORE harus menolak request tanpa token');
+
+    const jwtSecret = process.env.JWT_SECRET!;
+    for (const scope of [
+      `account:${rateLimitedUser.username.toLowerCase()}`,
+      'ip:127.0.0.1',
+    ]) {
+      loginThrottleKeys.push(createHmac('sha256', jwtSecret).update(scope).digest('hex'));
+    }
+    for (let attempt = 1; attempt < 15; attempt += 1) {
+      expectStatus(
+        await api('/core/auth/login', {
+          method: 'POST',
+          body: { username: rateLimitedUser.username, password: 'wrong-test-password' },
+        }),
+        401,
+        `percobaan password salah ke-${attempt} harus tetap menjadi kegagalan autentikasi biasa`,
+      );
+    }
+    const lockout = await api('/core/auth/login', {
+      method: 'POST',
+      body: { username: rateLimitedUser.username, password: 'wrong-test-password' },
+    });
+    expectStatus(lockout, 429, 'percobaan salah ke-15 harus mengaktifkan pembatasan login');
+    assert.ok(Number(lockout.headers.get('retry-after')) > 0, '429 harus menyertakan Retry-After');
+    expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: rateLimitedUser.username, password },
+      }),
+      429,
+      'password benar tidak boleh melewati lockout aktif',
+    );
+    const expiredLockout = await prisma.coreLoginThrottle.updateMany({
+      where: { key: loginThrottleKeys[0] },
+      data: {
+        windowStartedAt: new Date(Date.now() - 16 * 60 * 1000),
+        lockedUntil: new Date(Date.now() - 1000),
+      },
+    });
+    assert.equal(expiredLockout.count, 1, 'lockout harus tersimpan persisten untuk diuji masa berlakunya');
+    expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: rateLimitedUser.username, password },
+      }),
+      201,
+      'login sah harus kembali diizinkan setelah lockout 15 menit berakhir',
+    );
 
     const adminLogin = expectStatus(
       await api('/core/auth/login', {
@@ -191,6 +254,14 @@ async function run() {
       201,
       'dokter harus berhasil login melalui CORE',
     );
+    const otherDoctorLogin = expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: otherDoctor.username, password },
+      }),
+      201,
+      'dokter kedua harus berhasil login melalui CORE',
+    );
     const pharmacyLogin = expectStatus(
       await api('/core/auth/login', {
         method: 'POST',
@@ -212,12 +283,29 @@ async function run() {
     const registrationToken = registrationLogin.accessToken as string;
     const nurseToken = nurseLogin.accessToken as string;
     const doctorToken = doctorLogin.accessToken as string;
+    const otherDoctorToken = otherDoctorLogin.accessToken as string;
     const pharmacyToken = pharmacyLogin.accessToken as string;
     const cashierToken = cashierLogin.accessToken as string;
     assert.ok(
-      adminToken && registrationToken && nurseToken && doctorToken && pharmacyToken && cashierToken,
+      adminToken && registrationToken && nurseToken && doctorToken && otherDoctorToken && pharmacyToken && cashierToken,
       'login harus mengembalikan access token',
     );
+
+    const medicine = expectStatus(
+      await api('/pha/medicines', {
+        method: 'POST',
+        token: pharmacyToken,
+        body: {
+          code: `IT${suffix.slice(-10)}`,
+          name: `Dummy Ownership Test Medicine ${suffix.slice(-8)}`,
+          unitPrice: 100,
+          minStock: 0,
+        },
+      }),
+      201,
+      'farmasi harus dapat menyediakan obat sintetis untuk uji resep',
+    );
+    medicineId = medicine.id;
 
     const currentUser = expectStatus(
       await api('/core/auth/me', { token: registrationToken }),
@@ -372,6 +460,16 @@ async function run() {
       403,
       'perawat tidak boleh mengisi SOAP dokter',
     );
+    const doctorDraft = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: doctorToken,
+        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis' },
+      }),
+      201,
+      'dokter pertama harus dapat mengklaim encounter baru dengan mencatat draft SOAP',
+    );
+    assert.equal(doctorDraft.practitioner.id, doctor.id);
     expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
       400,
@@ -413,6 +511,42 @@ async function run() {
     assert.equal(doctorEncounter.diagnoses[0].diagnosisType, 'PRIMARY');
     assert.equal(doctorEncounter.procedures.length, 1);
 
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: otherDoctorToken,
+        body: { registrationId: visit.id, subjective: 'Perubahan oleh dokter yang bukan pemilik' },
+      }),
+      403,
+      'dokter lain tidak boleh mengambil alih SOAP encounter yang sudah dimiliki',
+    );
+    const encounterAfterRejectedEdit = await prisma.clnEncounter.findUniqueOrThrow({ where: { id: encounterId } });
+    assert.equal(encounterAfterRejectedEdit.practitionerId, doctor.id, 'dokter pemilik tidak boleh berubah setelah penolakan');
+    assert.equal(encounterAfterRejectedEdit.subjective, 'Keluhan sintetis yang dinilai dokter', 'SOAP tidak boleh berubah setelah penolakan');
+
+    const prescriptionPayload = {
+      encounterId,
+      items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test only' }],
+    };
+    expectStatus(
+      await api('/pha/prescriptions', { method: 'POST', token: otherDoctorToken, body: prescriptionPayload }),
+      403,
+      'dokter lain tidak boleh membuat resep pada encounter milik dokter pertama',
+    );
+    assert.equal(
+      await prisma.phaPrescription.count({ where: { encounterId } }),
+      0,
+      'permintaan resep yang ditolak tidak boleh membuat prescription atau item',
+    );
+
+    const prescription = expectStatus(
+      await api('/pha/prescriptions', { method: 'POST', token: doctorToken, body: prescriptionPayload }),
+      201,
+      'dokter pemilik harus tetap dapat membuat resep',
+    );
+    assert.equal(prescription.prescriberId, doctor.id, 'resep pemilik harus mencatat dokter yang benar sebagai prescriber');
+    assert.equal(await prisma.phaPrescription.count({ where: { encounterId } }), 1);
+
     const reread = expectStatus(
       await api(`/cln/encounters/by-registration/${visit.id}`, { token: doctorToken }),
       200,
@@ -450,6 +584,25 @@ async function run() {
       403,
       'PHARMACY tidak boleh membaca daftar encounter klinis',
     );
+
+    expectStatus(
+      await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: otherDoctorToken }),
+      403,
+      'dokter lain tidak boleh menandatangani encounter milik dokter pertama',
+    );
+    expectStatus(
+      await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: adminToken }),
+      403,
+      'ADMIN tidak boleh melakukan Final Sign karena bukan role klinis DOCTOR',
+    );
+    const encounterAfterRejectedSign = await prisma.clnEncounter.findUniqueOrThrow({
+      where: { id: encounterId },
+      include: { registration: { include: { queue: true } } },
+    });
+    assert.equal(encounterAfterRejectedSign.status, 'IN_PROGRESS', 'encounter tetap aktif setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.signedBy, null, 'signedBy tidak boleh terisi setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.registration.status, 'IN_PROGRESS', 'registrasi tetap berjalan setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.registration.queue?.status, 'IN_SERVICE', 'antrean tidak boleh selesai setelah percobaan sign ditolak');
 
     const signed = expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
@@ -511,7 +664,7 @@ async function run() {
     );
 
     console.log(
-      'PASS: CORE auth/master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
+      'PASS: CORE login lockout (429) dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
     );
   } finally {
     try {

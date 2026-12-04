@@ -65,6 +65,18 @@ model CoreUser {
   @@map("core_users")
 }
 
+model CoreLoginThrottle {
+  key             String    @id @db.VarChar(64)
+  failedAttempts  Int       @default(0) @map("failed_attempts")
+  windowStartedAt DateTime  @map("window_started_at")
+  lockedUntil     DateTime? @map("locked_until")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([windowStartedAt])
+  @@index([updatedAt])
+  @@map("core_login_throttles")
+}
+
 model CoreAuditLog {
   id         String    @id @default(uuid())
   actorId    String?   @map("actor_id")

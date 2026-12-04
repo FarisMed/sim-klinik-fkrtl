@@ -141,6 +141,15 @@ export class ClnService {
       throw new ConflictException('Kunjungan berstatus CANCELLED tidak dapat diisi rekam medis');
     }
 
+    if (
+      roleCode === 'DOCTOR' &&
+      includesDoctorOwnedFields &&
+      registration.encounter?.practitionerId &&
+      registration.encounter.practitionerId !== actorId
+    ) {
+      throw new ForbiddenException('Dokter hanya dapat mengubah catatan klinis pada encounter miliknya');
+    }
+
     if (registration.encounter && registration.encounter.status !== 'IN_PROGRESS') {
       throw new ConflictException(
         `Rekam medis berstatus ${registration.encounter.status} (terkunci). Gunakan fitur Addendum untuk koreksi pasca-sign.`,
@@ -299,8 +308,8 @@ export class ClnService {
   }
 
   async signEncounter(encounterId: string, actorId: string, roleCode: string, ip?: string) {
-    if (roleCode !== 'DOCTOR' && roleCode !== 'ADMIN') {
-      throw new ForbiddenException('Hanya Dokter (DOCTOR) atau Admin yang dapat menandatangani (Sign) RME');
+    if (roleCode !== 'DOCTOR') {
+      throw new ForbiddenException('Hanya dokter (DOCTOR) yang dapat menandatangani (Sign) RME');
     }
 
     const encounter = await this.prisma.clnEncounter.findUnique({
@@ -313,6 +322,9 @@ export class ClnService {
 
     if (!encounter) {
       throw new NotFoundException('Encounter klinis tidak ditemukan');
+    }
+    if (roleCode === 'DOCTOR' && encounter.practitionerId !== actorId) {
+      throw new ForbiddenException('Dokter hanya dapat menandatangani encounter miliknya');
     }
     if (encounter.status !== 'IN_PROGRESS') {
       throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);

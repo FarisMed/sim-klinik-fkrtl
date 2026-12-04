@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -352,12 +353,15 @@ export class PhaService {
     });
   }
 
-  async createPrescription(dto: CreatePrescriptionDto, actorId: string, ip?: string) {
+  async createPrescription(dto: CreatePrescriptionDto, actorId: string, roleCode: string, ip?: string) {
     const encounter = await this.prisma.clnEncounter.findUnique({
       where: { id: dto.encounterId },
       include: { registration: true },
     });
     if (!encounter) throw new NotFoundException('Encounter klinis tidak ditemukan');
+    if (roleCode === 'DOCTOR' && encounter.practitionerId !== actorId) {
+      throw new ForbiddenException('Dokter hanya dapat membuat resep pada encounter miliknya');
+    }
     if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
       throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
     }
