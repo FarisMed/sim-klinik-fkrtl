@@ -55,7 +55,7 @@ export class ClnController {
   }
 
   @Post('encounters/:id/sign')
-  @Roles('ADMIN', 'DOCTOR')
+  @Roles('DOCTOR')
   signEncounter(
     @Param('id') id: string,
     @Req() req: AuthenticatedRequest,

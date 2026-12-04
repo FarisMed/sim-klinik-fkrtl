@@ -101,7 +101,7 @@ export class PhaController {
   @Roles('ADMIN', 'DOCTOR')
   createPrescription(@Body() dto: CreatePrescriptionDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.phaService.createPrescription(dto, req.user.sub, ip);
+    return this.phaService.createPrescription(dto, req.user.sub, req.user.role, ip);
   }
 
   @Post('prescriptions/:id/verify')

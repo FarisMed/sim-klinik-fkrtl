@@ -36,6 +36,7 @@ const loginThrottleKeys: string[] = [];
 let clinicUnitId: string | undefined;
 let patientId: string | undefined;
 let encounterId: string | undefined;
+let medicineId: string | undefined;
 let app: INestApplication | undefined;
 let baseUrl = '';
 
@@ -117,6 +118,9 @@ async function cleanup() {
   if (encounterId) {
     await prisma.clnEncounter.deleteMany({ where: { id: encounterId } });
   }
+  if (medicineId) {
+    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
+  }
   if (registrationIds.length) {
     await prisma.regQueue.deleteMany({ where: { registrationId: { in: registrationIds } } });
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
@@ -149,6 +153,7 @@ async function run() {
     const registrationUser = await provisionUser('REGISTRATION');
     const nurse = await provisionUser('NURSE');
     const doctor = await provisionUser('DOCTOR');
+    const otherDoctor = await provisionUser('DOCTOR', 'other');
     const pharmacy = await provisionUser('PHARMACY');
     const cashier = await provisionUser('CASHIER');
     const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
@@ -249,6 +254,14 @@ async function run() {
       201,
       'dokter harus berhasil login melalui CORE',
     );
+    const otherDoctorLogin = expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: otherDoctor.username, password },
+      }),
+      201,
+      'dokter kedua harus berhasil login melalui CORE',
+    );
     const pharmacyLogin = expectStatus(
       await api('/core/auth/login', {
         method: 'POST',
@@ -270,12 +283,29 @@ async function run() {
     const registrationToken = registrationLogin.accessToken as string;
     const nurseToken = nurseLogin.accessToken as string;
     const doctorToken = doctorLogin.accessToken as string;
+    const otherDoctorToken = otherDoctorLogin.accessToken as string;
     const pharmacyToken = pharmacyLogin.accessToken as string;
     const cashierToken = cashierLogin.accessToken as string;
     assert.ok(
-      adminToken && registrationToken && nurseToken && doctorToken && pharmacyToken && cashierToken,
+      adminToken && registrationToken && nurseToken && doctorToken && otherDoctorToken && pharmacyToken && cashierToken,
       'login harus mengembalikan access token',
     );
+
+    const medicine = expectStatus(
+      await api('/pha/medicines', {
+        method: 'POST',
+        token: pharmacyToken,
+        body: {
+          code: `IT${suffix.slice(-10)}`,
+          name: `Dummy Ownership Test Medicine ${suffix.slice(-8)}`,
+          unitPrice: 100,
+          minStock: 0,
+        },
+      }),
+      201,
+      'farmasi harus dapat menyediakan obat sintetis untuk uji resep',
+    );
+    medicineId = medicine.id;
 
     const currentUser = expectStatus(
       await api('/core/auth/me', { token: registrationToken }),
@@ -430,6 +460,16 @@ async function run() {
       403,
       'perawat tidak boleh mengisi SOAP dokter',
     );
+    const doctorDraft = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: doctorToken,
+        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis' },
+      }),
+      201,
+      'dokter pertama harus dapat mengklaim encounter baru dengan mencatat draft SOAP',
+    );
+    assert.equal(doctorDraft.practitioner.id, doctor.id);
     expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
       400,
@@ -471,6 +511,42 @@ async function run() {
     assert.equal(doctorEncounter.diagnoses[0].diagnosisType, 'PRIMARY');
     assert.equal(doctorEncounter.procedures.length, 1);
 
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: otherDoctorToken,
+        body: { registrationId: visit.id, subjective: 'Perubahan oleh dokter yang bukan pemilik' },
+      }),
+      403,
+      'dokter lain tidak boleh mengambil alih SOAP encounter yang sudah dimiliki',
+    );
+    const encounterAfterRejectedEdit = await prisma.clnEncounter.findUniqueOrThrow({ where: { id: encounterId } });
+    assert.equal(encounterAfterRejectedEdit.practitionerId, doctor.id, 'dokter pemilik tidak boleh berubah setelah penolakan');
+    assert.equal(encounterAfterRejectedEdit.subjective, 'Keluhan sintetis yang dinilai dokter', 'SOAP tidak boleh berubah setelah penolakan');
+
+    const prescriptionPayload = {
+      encounterId,
+      items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test only' }],
+    };
+    expectStatus(
+      await api('/pha/prescriptions', { method: 'POST', token: otherDoctorToken, body: prescriptionPayload }),
+      403,
+      'dokter lain tidak boleh membuat resep pada encounter milik dokter pertama',
+    );
+    assert.equal(
+      await prisma.phaPrescription.count({ where: { encounterId } }),
+      0,
+      'permintaan resep yang ditolak tidak boleh membuat prescription atau item',
+    );
+
+    const prescription = expectStatus(
+      await api('/pha/prescriptions', { method: 'POST', token: doctorToken, body: prescriptionPayload }),
+      201,
+      'dokter pemilik harus tetap dapat membuat resep',
+    );
+    assert.equal(prescription.prescriberId, doctor.id, 'resep pemilik harus mencatat dokter yang benar sebagai prescriber');
+    assert.equal(await prisma.phaPrescription.count({ where: { encounterId } }), 1);
+
     const reread = expectStatus(
       await api(`/cln/encounters/by-registration/${visit.id}`, { token: doctorToken }),
       200,
@@ -508,6 +584,25 @@ async function run() {
       403,
       'PHARMACY tidak boleh membaca daftar encounter klinis',
     );
+
+    expectStatus(
+      await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: otherDoctorToken }),
+      403,
+      'dokter lain tidak boleh menandatangani encounter milik dokter pertama',
+    );
+    expectStatus(
+      await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: adminToken }),
+      403,
+      'ADMIN tidak boleh melakukan Final Sign karena bukan role klinis DOCTOR',
+    );
+    const encounterAfterRejectedSign = await prisma.clnEncounter.findUniqueOrThrow({
+      where: { id: encounterId },
+      include: { registration: { include: { queue: true } } },
+    });
+    assert.equal(encounterAfterRejectedSign.status, 'IN_PROGRESS', 'encounter tetap aktif setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.signedBy, null, 'signedBy tidak boleh terisi setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.registration.status, 'IN_PROGRESS', 'registrasi tetap berjalan setelah percobaan sign ditolak');
+    assert.equal(encounterAfterRejectedSign.registration.queue?.status, 'IN_SERVICE', 'antrean tidak boleh selesai setelah percobaan sign ditolak');
 
     const signed = expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),

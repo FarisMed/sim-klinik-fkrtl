@@ -79,7 +79,7 @@ async function run() {
 
     const registration = await createRegistration(`IT-REG-${suffix}-1`);
     const encounter = await prisma.clnEncounter.create({
-      data: { encounterNumber: `IT-ENC-${suffix}`, registrationId: registration.id, status: 'IN_PROGRESS', isDummy: true },
+      data: { encounterNumber: `IT-ENC-${suffix}`, registrationId: registration.id, practitionerId: actor.id, status: 'IN_PROGRESS', isDummy: true },
     });
     encounterId = encounter.id;
 
@@ -105,7 +105,7 @@ async function run() {
     const prescription = await pha.createPrescription({
       encounterId: encounter.id,
       items: [{ medicineId: medicine.id, quantity: 4, dosageSigna: '1 tablet, dummy test' }],
-    }, actor.id);
+    }, actor.id, 'DOCTOR');
     await pha.verifyPrescription(prescription.id, actor.id);
     const dispensed = await pha.dispensePrescription(prescription.id, actor.id);
     assert.equal(dispensed.status, 'DISPENSED', 'resep harus berubah menjadi DISPENSED');
