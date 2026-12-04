@@ -1,0 +1,340 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CreatePaymentDto } from './dto/create-payment.dto';
+import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { InvoiceQueryDto } from './dto/invoice-query.dto';
+
+const INVOICE_INCLUDE = {
+  registration: {
+    select: {
+      id: true,
+      registrationNumber: true,
+      registrationDate: true,
+      payerType: true,
+      bpjsSepNumber: true,
+      status: true,
+      patient: { select: { id: true, mrn: true, fullName: true, phone: true } },
+      polyclinic: { select: { id: true, code: true, name: true } },
+    },
+  },
+  items: { orderBy: { createdAt: 'asc' as const } },
+  payments: { orderBy: { paidAt: 'asc' as const } },
+};
+
+const utcToday = () => {
+  const date = new Date();
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+};
+
+@Injectable()
+export class BilService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async audit(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    action: string,
+    entityType: string,
+    entityId: string,
+    metadata: Prisma.InputJsonValue,
+    ip?: string,
+  ) {
+    await tx.coreAuditLog.create({
+      data: {
+        actorId,
+        moduleCode: 'BIL',
+        action,
+        entityType,
+        entityId,
+        metadata,
+        ipAddress: ip,
+      },
+    });
+  }
+
+  private parseDate(value?: string): Date {
+    if (!value) return utcToday();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Tanggal harus berformat YYYY-MM-DD');
+    const date = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      throw new BadRequestException('Tanggal tidak valid');
+    }
+    return date;
+  }
+
+  private async nextInvoiceNumber(tx: Prisma.TransactionClient, prefix: string): Promise<string> {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))::text AS lock_status`;
+    let sequence = (await tx.bilInvoice.count({ where: { invoiceNumber: { startsWith: prefix } } })) + 1;
+    while (true) {
+      const candidate = `${prefix}${String(sequence).padStart(4, '0')}`;
+      const exists = await tx.bilInvoice.findUnique({ where: { invoiceNumber: candidate }, select: { id: true } });
+      if (!exists) return candidate;
+      sequence += 1;
+    }
+  }
+
+  private async nextReceiptNumber(tx: Prisma.TransactionClient, prefix: string): Promise<string> {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BIL:${prefix}`}))::text AS lock_status`;
+    let sequence = (await tx.bilPayment.count({ where: { receiptNumber: { startsWith: prefix } } })) + 1;
+    while (true) {
+      const candidate = `${prefix}${String(sequence).padStart(4, '0')}`;
+      const exists = await tx.bilPayment.findUnique({ where: { receiptNumber: candidate }, select: { id: true } });
+      if (!exists) return candidate;
+      sequence += 1;
+    }
+  }
+
+  async listInvoices(filters: InvoiceQueryDto = {}) {
+    const where: Prisma.BilInvoiceWhereInput = {};
+    if (filters.status) where.status = filters.status === 'PARTIALLY_PAID' ? 'PARTIAL' : filters.status;
+    if (filters.payerType) where.payerType = filters.payerType;
+    if (filters.date) {
+      const day = this.parseDate(filters.date);
+      where.createdAt = { gte: day, lt: new Date(day.getTime() + 86400000) };
+    }
+    const q = filters.q?.trim();
+    if (q) {
+      if (q.length > 100) throw new BadRequestException('Pencarian maksimal 100 karakter');
+      where.OR = [
+        { invoiceNumber: { contains: q, mode: 'insensitive' } },
+        { registration: { registrationNumber: { contains: q, mode: 'insensitive' } } },
+        { registration: { patient: { mrn: { contains: q, mode: 'insensitive' } } } },
+        { registration: { patient: { fullName: { contains: q, mode: 'insensitive' } } } },
+      ];
+    }
+    return this.prisma.bilInvoice.findMany({
+      where,
+      take: 200,
+      orderBy: { createdAt: 'desc' },
+      include: INVOICE_INCLUDE,
+    });
+  }
+
+  async getInvoice(id: string) {
+    const invoice = await this.prisma.bilInvoice.findUnique({ where: { id }, include: INVOICE_INCLUDE });
+    if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');
+    return invoice;
+  }
+
+  async generateInvoice(dto: GenerateInvoiceDto, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM reg_registrations WHERE id = ${dto.registrationId} FOR UPDATE
+      `;
+      const existing = await tx.bilInvoice.findUnique({ where: { registrationId: dto.registrationId }, include: INVOICE_INCLUDE });
+      if (existing) return existing;
+
+      const registration = await tx.regRegistration.findUnique({
+        where: { id: dto.registrationId },
+        include: {
+          patient: true,
+          polyclinic: true,
+          encounter: {
+            include: {
+              procedures: true,
+              prescriptions: {
+                where: { status: 'DISPENSED' },
+                include: { items: { include: { medicine: true } } },
+              },
+            },
+          },
+        },
+      });
+      if (!registration) throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
+      if (registration.status === 'CANCELLED') throw new ConflictException('Invoice tidak dapat dibuat untuk registrasi yang dibatalkan');
+
+      const rows: Array<{
+        itemCategory: string;
+        referenceType: string;
+        referenceId: string;
+        description: string;
+        quantity: number;
+        unitPrice: Prisma.Decimal;
+        subtotal: Prisma.Decimal;
+      }> = [];
+
+      if ((dto.registrationFee ?? 0) > 0) {
+        const fee = new Prisma.Decimal(dto.registrationFee ?? 0);
+        rows.push({ itemCategory: 'REGISTRATION', referenceType: 'REGISTRATION', referenceId: registration.id, description: 'Biaya pendaftaran', quantity: 1, unitPrice: fee, subtotal: fee });
+      }
+      for (const procedure of registration.encounter?.procedures ?? []) {
+        const unitPrice = new Prisma.Decimal(procedure.unitPrice);
+        rows.push({
+          itemCategory: 'CLN_PROCEDURE', referenceType: 'CLN_PROCEDURE', referenceId: procedure.id,
+          description: procedure.procedureName, quantity: procedure.quantity, unitPrice,
+          subtotal: unitPrice.mul(procedure.quantity),
+        });
+      }
+      for (const prescription of registration.encounter?.prescriptions ?? []) {
+        for (const item of prescription.items) {
+          const quantity = item.dispensedQty || item.quantity;
+          rows.push({
+            itemCategory: 'PHA_MEDICATION', referenceType: 'PHA_PRESCRIPTION_ITEM', referenceId: item.id,
+            description: `${item.medicine.name} (${prescription.prescriptionNumber})`, quantity,
+            unitPrice: new Prisma.Decimal(item.unitPrice), subtotal: new Prisma.Decimal(item.unitPrice).mul(quantity),
+          });
+        }
+      }
+
+      const subtotal = rows.reduce((sum, item) => sum.add(item.subtotal), new Prisma.Decimal(0));
+      const discount = new Prisma.Decimal(dto.discountAmount ?? 0);
+      if (discount.greaterThan(subtotal)) throw new BadRequestException('Diskon tidak boleh melebihi subtotal invoice');
+      const total = subtotal.sub(discount);
+      const today = utcToday().toISOString().slice(0, 10).replace(/-/g, '');
+      const invoiceNumber = await this.nextInvoiceNumber(tx, `INV-${today}-`);
+      const invoice = await tx.bilInvoice.create({
+        data: {
+          invoiceNumber,
+          registrationId: registration.id,
+          payerType: registration.payerType,
+          subtotalAmount: subtotal,
+          discountAmount: discount,
+          taxAmount: new Prisma.Decimal(0),
+          totalAmount: total,
+          paidAmount: new Prisma.Decimal(0),
+          remainingAmount: total,
+          status: 'ISSUED',
+          notes: dto.notes?.trim() || null,
+          isDummy: true,
+          createdBy: actorId,
+          updatedBy: actorId,
+          items: { create: rows },
+        },
+        include: INVOICE_INCLUDE,
+      });
+      await this.audit(tx, actorId, 'INVOICE_GENERATE_ISSUED', 'BilInvoice', invoice.id, {
+        invoiceNumber,
+        registrationNumber: registration.registrationNumber,
+        itemCount: rows.length,
+        subtotal: subtotal.toString(),
+        discount: discount.toString(),
+        total: total.toString(),
+      }, ip);
+      return invoice;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async issueInvoice(id: string, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM bil_invoices WHERE id = ${id} FOR UPDATE`;
+      const invoice = await tx.bilInvoice.findUnique({ where: { id } });
+      if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');
+      if (invoice.status === 'VOID') throw new ConflictException('Invoice VOID tidak dapat diterbitkan');
+      if (invoice.status === 'DRAFT') {
+        await tx.bilInvoice.update({ where: { id }, data: { status: 'ISSUED', updatedBy: actorId } });
+      }
+      await this.audit(tx, actorId, 'INVOICE_ISSUE', 'BilInvoice', id, { invoiceNumber: invoice.invoiceNumber }, ip);
+      return tx.bilInvoice.findUniqueOrThrow({ where: { id }, include: INVOICE_INCLUDE });
+    });
+  }
+
+  async recordPayment(id: string, dto: CreatePaymentDto, actorId: string, ip?: string) {
+    const referenceNumber = dto.referenceNumber?.trim() || null;
+    if (dto.paymentMethod !== 'CASH' && !referenceNumber) {
+      throw new BadRequestException('Nomor referensi wajib untuk pembayaran non-tunai/klaim');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM bil_invoices WHERE id = ${id} FOR UPDATE`;
+      const invoice = await tx.bilInvoice.findUnique({ where: { id } });
+      if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');
+      if (invoice.status === 'VOID') throw new ConflictException('Pembayaran tidak dapat dicatat pada invoice VOID');
+      if (invoice.status === 'DRAFT') throw new ConflictException('Invoice harus diterbitkan sebelum menerima pembayaran');
+
+      const amount = new Prisma.Decimal(dto.amount);
+      const remaining = new Prisma.Decimal(invoice.totalAmount).sub(invoice.paidAmount);
+      if (amount.lessThanOrEqualTo(0)) throw new BadRequestException('Nominal pembayaran harus lebih dari 0');
+      if (amount.greaterThan(remaining)) throw new BadRequestException('Nominal pembayaran melebihi sisa tagihan');
+      const paidAmount = new Prisma.Decimal(invoice.paidAmount).add(amount);
+      const remainingAmount = new Prisma.Decimal(invoice.totalAmount).sub(paidAmount);
+      const status = remainingAmount.lessThanOrEqualTo(0) && new Prisma.Decimal(invoice.totalAmount).greaterThan(0)
+        ? 'PAID'
+        : paidAmount.greaterThan(0) ? 'PARTIAL' : 'ISSUED';
+      const today = utcToday().toISOString().slice(0, 10).replace(/-/g, '');
+      const receiptNumber = await this.nextReceiptNumber(tx, `RCP-${today}-`);
+      const payment = await tx.bilPayment.create({
+        data: {
+          receiptNumber,
+          invoiceId: invoice.id,
+          paymentMethod: dto.paymentMethod,
+          amount,
+          referenceNumber,
+          notes: dto.notes?.trim() || null,
+          receivedBy: actorId,
+        },
+      });
+      await tx.bilInvoice.update({
+        where: { id },
+        data: { paidAmount, remainingAmount, status, updatedBy: actorId },
+      });
+      await this.audit(tx, actorId, 'PAYMENT_CREATE', 'BilPayment', payment.id, {
+        invoiceNumber: invoice.invoiceNumber,
+        receiptNumber,
+        paymentMethod: dto.paymentMethod,
+        amount: amount.toString(),
+        status,
+      }, ip);
+      return tx.bilInvoice.findUniqueOrThrow({ where: { id }, include: INVOICE_INCLUDE });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async voidInvoice(id: string, reason: string, actorId: string, ip?: string) {
+    const cleanReason = reason?.trim();
+    if (!cleanReason || cleanReason.length < 3 || cleanReason.length > 300) {
+      throw new BadRequestException('Alasan void wajib diisi (3–300 karakter)');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM bil_invoices WHERE id = ${id} FOR UPDATE`;
+      const invoice = await tx.bilInvoice.findUnique({ where: { id } });
+      if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');
+      if (invoice.status === 'VOID') throw new ConflictException('Invoice sudah VOID');
+      if (new Prisma.Decimal(invoice.paidAmount).greaterThan(0)) {
+        throw new ConflictException('Invoice sudah memiliki pembayaran; lakukan proses koreksi/refund terpisah sebelum void');
+      }
+      const updated = await tx.bilInvoice.update({
+        where: { id },
+        data: { status: 'VOID', voidReason: cleanReason, voidedAt: new Date(), voidedBy: actorId, updatedBy: actorId },
+        include: INVOICE_INCLUDE,
+      });
+      await this.audit(tx, actorId, 'INVOICE_VOID', 'BilInvoice', id, {
+        invoiceNumber: invoice.invoiceNumber,
+        reason: cleanReason,
+      }, ip);
+      return updated;
+    });
+  }
+
+  async dailySummary(date?: string) {
+    const day = this.parseDate(date);
+    const nextDay = new Date(day.getTime() + 86400000);
+    const [invoices, payments] = await Promise.all([
+      this.prisma.bilInvoice.findMany({
+        where: { createdAt: { gte: day, lt: nextDay }, status: { not: 'VOID' } },
+        select: { totalAmount: true },
+      }),
+      this.prisma.bilPayment.findMany({
+        where: { paidAt: { gte: day, lt: nextDay }, invoice: { status: { not: 'VOID' } } },
+        select: { paymentMethod: true, amount: true },
+      }),
+    ]);
+    const byPaymentMethod = new Map<string, Prisma.Decimal>();
+    let totalCollected = new Prisma.Decimal(0);
+    for (const payment of payments) {
+      const amount = new Prisma.Decimal(payment.amount);
+      totalCollected = totalCollected.add(amount);
+      byPaymentMethod.set(payment.paymentMethod, (byPaymentMethod.get(payment.paymentMethod) ?? new Prisma.Decimal(0)).add(amount));
+    }
+    return {
+      date: day.toISOString().slice(0, 10),
+      invoiceCount: invoices.length,
+      totalBilled: invoices.reduce((sum, item) => sum.add(item.totalAmount), new Prisma.Decimal(0)).toNumber(),
+      totalCollected: totalCollected.toNumber(),
+      byPaymentMethod: [...byPaymentMethod.entries()].map(([paymentMethod, amount]) => ({ paymentMethod, amount: amount.toNumber() })),
+    };
+  }
+}

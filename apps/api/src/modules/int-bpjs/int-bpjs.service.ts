@@ -1,5 +1,10 @@
-import * as crypto from 'crypto';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  NotImplementedException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -17,6 +22,8 @@ const TASK_LABELS: Record<number, string> = {
   7: 'Akhir Waktu Pelayanan Farmasi',
 };
 
+type BridgeMode = 'SANDBOX_MOCK' | 'LIVE_BPJS';
+
 @Injectable()
 export class IntBpjsService {
   constructor(
@@ -25,29 +32,37 @@ export class IntBpjsService {
     private readonly auditService: AuditService,
   ) {}
 
-  private getBridgeMode(): 'SANDBOX_MOCK' | 'LIVE_BPJS' {
-    const mode = (this.configService.get<string>('BPJS_BRIDGE_MODE') || 'SANDBOX_MOCK').toUpperCase();
-    return mode === 'LIVE_BPJS' ? 'LIVE_BPJS' : 'SANDBOX_MOCK';
+  private getBridgeMode(): BridgeMode {
+    const mode = (this.configService.get<string>('BPJS_BRIDGE_MODE') || 'SANDBOX_MOCK').trim().toUpperCase();
+    if (mode === 'SANDBOX_MOCK' || mode === 'LIVE_BPJS') return mode;
+    throw new ServiceUnavailableException('BPJS_BRIDGE_MODE tidak dikenal; integrasi ditolak secara aman.');
   }
 
-  /**
-   * Menghasilkan signature standar TrustMark / VClaim BPJS (HMAC-SHA256 Base64)
-   * untuk kesiapan mode LIVE_BPJS.
-   */
-  buildVclaimHeaders(): Record<string, string> {
-    const consId = this.configService.get<string>('BPJS_CONS_ID') || 'CONS_DUMMY';
-    const secretKey = this.configService.get<string>('BPJS_SECRET_KEY') || 'SECRET_DUMMY';
-    const userKey = this.configService.get<string>('BPJS_USER_KEY') || 'USER_KEY_DUMMY';
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const message = `${consId}&${timestamp}`;
-    const signature = crypto.createHmac('sha256', secretKey).update(message).digest('base64');
+  private assertMockMode(): void {
+    if (this.getBridgeMode() === 'LIVE_BPJS') {
+      throw new NotImplementedException(
+        'LIVE_BPJS_UNSUPPORTED: bridge BPJS live belum diimplementasikan; tidak ada request eksternal yang dikirim.',
+      );
+    }
+  }
 
-    return {
-      'X-cons-id': consId,
-      'X-timestamp': timestamp,
-      'X-signature': signature,
-      user_key: userKey,
-    };
+  private maskIdentifier(value: string, visibleDigits = 4): string {
+    const suffix = value.slice(-visibleDigits);
+    return `${'*'.repeat(Math.max(4, value.length - suffix.length))}${suffix}`;
+  }
+
+  private redact(value: unknown, key = ''): unknown {
+    if (value === null || value === undefined) return value;
+    if (Array.isArray(value)) return value.map((item) => this.redact(item));
+    if (typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([childKey, childValue]) => [childKey, this.redact(childValue, childKey)]),
+      );
+    }
+    if (typeof value === 'string' && /(nik|no.?kartu|card.?number|identity.?number|sep.?number|no.?rujukan)/i.test(key)) {
+      return value.length >= 4 ? this.maskIdentifier(value) : '[REDACTED]';
+    }
+    return value;
   }
 
   private async logBridge(params: {
@@ -61,137 +76,92 @@ export class IntBpjsService {
     requestPayload?: unknown;
     responsePayload?: unknown;
     actorId?: string;
-  }) {
-    const mode = this.getBridgeMode();
+  }): Promise<void> {
     await this.prisma.bpjsBridgeLog.create({
       data: {
         serviceType: params.serviceType,
         endpointPath: params.endpointPath,
         httpMethod: params.httpMethod,
-        bridgeMode: mode,
+        bridgeMode: this.getBridgeMode(),
         isSuccess: params.isSuccess,
         responseCode: params.responseCode,
         responseMessage: params.responseMessage,
         durationMs: params.durationMs,
-        requestPayload: (params.requestPayload ?? null) as Prisma.InputJsonValue,
-        responsePayload: (params.responsePayload ?? null) as Prisma.InputJsonValue,
+        requestPayload: (this.redact(params.requestPayload ?? null) ?? null) as Prisma.InputJsonValue,
+        responsePayload: (this.redact(params.responsePayload ?? null) ?? null) as Prisma.InputJsonValue,
         actorId: params.actorId ?? null,
       },
     });
   }
 
-  async lookupPesertaByKartu(noKartu: string, tglPelayanan?: string, actorId?: string) {
+  private async auditRead(action: string, actorId?: string, ip?: string): Promise<void> {
+    await this.auditService.record({
+      actorId,
+      moduleCode: 'INT-BPJS',
+      action,
+      entityType: 'BPJS_BRIDGE',
+      metadata: { bridgeMode: this.getBridgeMode(), resultType: 'MOCK_OR_UNSUPPORTED' },
+      ipAddress: ip,
+    });
+  }
+
+  async lookupPesertaByKartu(noKartu: string, tglPelayanan?: string, actorId?: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const serviceDate = tglPelayanan || new Date().toISOString().slice(0, 10);
-
-    const existingIdentity = await this.prisma.patPatientIdentity.findFirst({
-      where: { identityType: 'BPJS_CARD', identityNumber: noKartu },
-      include: { patient: true },
-    });
-
     const responsePayload = {
-      metaData: { code: '200', message: 'Sukses (Bridging VClaim Sandbox)' },
-      response: {
-        peserta: {
-          noKartu,
-          nik: existingIdentity ? '3273000000000001' : '3273000000000099',
-          nama: existingIdentity ? existingIdentity.patient.fullName : `Peserta JKN ${noKartu.slice(-4)}`,
-          statusPeserta: { keterangan: 'AKTIF' },
-          hakKelas: { kode: '2', keterangan: 'Kelas 2' },
-          tglPelayanan: serviceDate,
-          ppkTk1: { kode: '00010001', nama: 'FKTP Dummy Tangerang' },
-        },
-      },
+      bridgeMode: 'SANDBOX_MOCK',
+      metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
+      response: { peserta: { noKartu: this.maskIdentifier(noKartu), statusPeserta: { keterangan: 'TIDAK DIVERIFIKASI (MOCK)' }, tglPelayanan: serviceDate } },
     };
-
     await this.logBridge({
-      serviceType: 'VCLAIM',
-      endpointPath: `/Peserta/nokartu/${noKartu}/tglSEP/${serviceDate}`,
-      httpMethod: 'GET',
-      isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'Sukses',
-      durationMs: Date.now() - started,
-      requestPayload: { noKartu, tglPelayanan: serviceDate },
-      responsePayload,
-      actorId,
+      serviceType: 'VCLAIM', endpointPath: '/Peserta/nokartu/{masked}/tglSEP/{date}', httpMethod: 'GET',
+      isSuccess: true, responseCode: 'MOCK_ONLY', responseMessage: 'Simulasi lokal; bukan respons BPJS.',
+      durationMs: Date.now() - started, requestPayload: { noKartu, tglPelayanan: serviceDate }, responsePayload, actorId,
     });
-
+    await this.auditRead('PARTICIPANT_LOOKUP', actorId, ip);
     return responsePayload;
   }
 
-  async lookupPesertaByNik(nik: string, tglPelayanan?: string, actorId?: string) {
+  async lookupPesertaByNik(nik: string, tglPelayanan?: string, actorId?: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const serviceDate = tglPelayanan || new Date().toISOString().slice(0, 10);
-
-    const existingIdentity = await this.prisma.patPatientIdentity.findFirst({
-      where: { identityType: 'NIK', identityNumber: nik },
-      include: { patient: true },
-    });
-
     const responsePayload = {
-      metaData: { code: '200', message: 'Sukses (Bridging VClaim NIK Sandbox)' },
-      response: {
-        peserta: {
-          nik,
-          noKartu: existingIdentity ? '0001000000001' : `0001${nik.slice(-9)}`,
-          nama: existingIdentity ? existingIdentity.patient.fullName : `Peserta NIK ${nik.slice(-4)}`,
-          statusPeserta: { keterangan: 'AKTIF' },
-          hakKelas: { kode: '2', keterangan: 'Kelas 2' },
-          tglPelayanan: serviceDate,
-        },
-      },
+      bridgeMode: 'SANDBOX_MOCK',
+      metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
+      response: { peserta: { nik: this.maskIdentifier(nik), statusPeserta: { keterangan: 'TIDAK DIVERIFIKASI (MOCK)' }, tglPelayanan: serviceDate } },
     };
-
     await this.logBridge({
-      serviceType: 'VCLAIM',
-      endpointPath: `/Peserta/nik/${nik}/tglSEP/${serviceDate}`,
-      httpMethod: 'GET',
-      isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'Sukses',
-      durationMs: Date.now() - started,
-      requestPayload: { nik, tglPelayanan: serviceDate },
-      responsePayload,
-      actorId,
+      serviceType: 'VCLAIM', endpointPath: '/Peserta/nik/{masked}/tglSEP/{date}', httpMethod: 'GET',
+      isSuccess: true, responseCode: 'MOCK_ONLY', responseMessage: 'Simulasi lokal; bukan respons BPJS.',
+      durationMs: Date.now() - started, requestPayload: { nik, tglPelayanan: serviceDate }, responsePayload, actorId,
     });
-
+    await this.auditRead('PARTICIPANT_LOOKUP', actorId, ip);
     return responsePayload;
   }
 
-  async lookupRujukan(noRujukan: string, actorId?: string) {
+  async lookupRujukan(noRujukan: string, actorId?: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const responsePayload = {
-      metaData: { code: '200', message: 'Sukses (Rujukan FKTP Sandbox)' },
-      response: {
-        rujukan: {
-          noKunjungan: noRujukan,
-          tglKunjungan: new Date().toISOString().slice(0, 10),
-          provPerujuk: { kode: '00010001', nama: 'Puskesmas / Klinik Pratama Perujuk' },
-          diagnosa: { kode: 'J06.9', nama: 'Acute upper respiratory infection, unspecified' },
-          poliRujukan: { kode: '001', nama: 'Poli Umum / Penyakit Dalam' },
-          peserta: { noKartu: '0001000000001', nama: 'Siti Dummy Rahayu' },
-        },
-      },
+      bridgeMode: 'SANDBOX_MOCK',
+      metaData: { code: 'MOCK_ONLY', message: 'Rujukan tidak diverifikasi; bridge BPJS live belum tersedia.' },
+      response: null,
     };
-
     await this.logBridge({
-      serviceType: 'VCLAIM',
-      endpointPath: `/Rujukan/${noRujukan}`,
-      httpMethod: 'GET',
-      isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'Sukses',
-      durationMs: Date.now() - started,
-      requestPayload: { noRujukan },
-      responsePayload,
-      actorId,
+      serviceType: 'VCLAIM', endpointPath: '/Rujukan/{masked}', httpMethod: 'GET', isSuccess: true,
+      responseCode: 'MOCK_ONLY', responseMessage: 'Simulasi lokal; bukan respons BPJS.', durationMs: Date.now() - started,
+      requestPayload: { noRujukan }, responsePayload, actorId,
     });
-
+    await this.auditRead('REFERRAL_LOOKUP', actorId, ip);
     return responsePayload;
   }
+
+
 
   async createSep(dto: CreateSepDto, actorId: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const registration = await this.prisma.regRegistration.findUnique({
       where: { id: dto.registrationId },
@@ -202,27 +172,13 @@ export class IntBpjsService {
     }
 
     const now = new Date();
-    const yymm = now.toISOString().slice(2, 4) + now.toISOString().slice(5, 7);
-    const randomSuffix = String(Math.floor(Math.random() * 900000) + 100000);
-    const sepNumber = `0001R001${yymm}V${randomSuffix}`;
+    const sepNumber = `MOCK-SEP-${now.getTime()}-${Math.floor(Math.random() * 100000)}`;
     const sepDateOnly = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
 
     const responsePayload = {
-      metaData: { code: '200', message: 'Sukses terbit SEP (Sandbox Bridge)' },
-      response: {
-        sep: {
-          noSep: sepNumber,
-          tglSep: sepDateOnly.toISOString().slice(0, 10),
-          jnsPelayanan: dto.jenisPelayanan ?? 'RJTL',
-          poli: dto.poliTujuan,
-          noKartu: dto.noKartu,
-          peserta: {
-            nama: dto.pesertaNama || registration.patient.fullName,
-            noKartu: dto.noKartu,
-            hakKelas: dto.hakKelas ?? 'KELAS_2',
-          },
-        },
-      },
+      bridgeMode: 'SANDBOX_MOCK',
+      metaData: { code: 'MOCK_ONLY', message: 'SEP simulasi lokal; tidak diterbitkan atau diverifikasi oleh BPJS.' },
+      response: { sep: { noSep: sepNumber, tglSep: sepDateOnly.toISOString().slice(0, 10), status: 'MOCK_ONLY' } },
     };
 
     const created = await this.prisma.$transaction(async (tx) => {
@@ -243,9 +199,9 @@ export class IntBpjsService {
           catatan: dto.catatan ?? null,
           sepDate: sepDateOnly,
           status: 'ACTIVE',
-          bridgeMode: this.getBridgeMode(),
-          requestPayload: dto as unknown as Prisma.InputJsonValue,
-          responsePayload: responsePayload as unknown as Prisma.InputJsonValue,
+          bridgeMode: 'SANDBOX_MOCK',
+          requestPayload: this.redact(dto) as Prisma.InputJsonValue,
+          responsePayload: this.redact(responsePayload) as Prisma.InputJsonValue,
           createdBy: actorId,
           updatedBy: actorId,
         },
@@ -268,8 +224,8 @@ export class IntBpjsService {
       endpointPath: '/SEP/2.0/insert',
       httpMethod: 'POST',
       isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'SEP Terbit',
+      responseCode: 'MOCK_ONLY',
+      responseMessage: 'SEP simulasi lokal; bukan SEP resmi BPJS.',
       durationMs: Date.now() - started,
       requestPayload: dto,
       responsePayload,
@@ -279,14 +235,10 @@ export class IntBpjsService {
     await this.auditService.record({
       actorId,
       moduleCode: 'INT-BPJS',
-      action: 'SEP_CREATE',
+      action: 'SEP_CREATE_MOCK',
       entityType: 'BpjsSepRecord',
       entityId: created.id,
-      metadata: {
-        sepNumber,
-        registrationNumber: registration.registrationNumber,
-        noKartu: dto.noKartu,
-      } as Prisma.InputJsonValue,
+      metadata: { bridgeMode: 'SANDBOX_MOCK', registrationNumber: registration.registrationNumber },
       ipAddress: ip,
     });
 
@@ -294,7 +246,7 @@ export class IntBpjsService {
   }
 
   async listSeps() {
-    return this.prisma.bpjsSepRecord.findMany({
+    const rows = await this.prisma.bpjsSepRecord.findMany({
       take: 100,
       orderBy: { createdAt: 'desc' },
       include: {
@@ -307,14 +259,22 @@ export class IntBpjsService {
         },
       },
     });
+    return rows.map((row) => ({
+      id: row.id, sepNumber: row.sepNumber, noKartu: this.maskIdentifier(row.noKartu),
+      pesertaNama: row.pesertaNama, hakKelas: row.hakKelas, jenisPelayanan: row.jenisPelayanan,
+      poliTujuan: row.poliTujuan, sepDate: row.sepDate, status: row.status, bridgeMode: row.bridgeMode,
+      registration: row.registration,
+    }));
   }
 
   async deleteSep(sepId: string, dto: DeleteSepDto, actorId: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const sep = await this.prisma.bpjsSepRecord.findUnique({ where: { id: sepId } });
     if (!sep) {
       throw new NotFoundException('Data SEP tidak ditemukan');
     }
+    if (sep.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const res = await tx.bpjsSepRecord.update({
@@ -339,21 +299,21 @@ export class IntBpjsService {
       endpointPath: '/SEP/2.0/delete',
       httpMethod: 'DELETE',
       isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'SEP Dihapus',
+      responseCode: 'MOCK_ONLY',
+      responseMessage: 'Pembatalan lokal simulasi; bukan pembatalan di BPJS.',
       durationMs: Date.now() - started,
       requestPayload: { sepNumber: sep.sepNumber, deleteReason: dto.deleteReason },
-      responsePayload: { metaData: { code: '200', message: 'Ok' } },
+      responsePayload: { metaData: { code: 'MOCK_ONLY', message: 'Tidak ada request eksternal.' } },
       actorId,
     });
 
     await this.auditService.record({
       actorId,
       moduleCode: 'INT-BPJS',
-      action: 'SEP_DELETE',
+      action: 'SEP_CANCEL_MOCK',
       entityType: 'BpjsSepRecord',
       entityId: sepId,
-      metadata: { sepNumber: sep.sepNumber, deleteReason: dto.deleteReason } as Prisma.InputJsonValue,
+      metadata: { bridgeMode: 'SANDBOX_MOCK', deleteReason: dto.deleteReason },
       ipAddress: ip,
     });
 
@@ -361,6 +321,7 @@ export class IntBpjsService {
   }
 
   async updateAntreanTask(dto: UpdateAntreanTaskDto, actorId: string, ip?: string) {
+    this.assertMockMode();
     const started = Date.now();
     const registration = await this.prisma.regRegistration.findUnique({
       where: { id: dto.registrationId },
@@ -370,32 +331,49 @@ export class IntBpjsService {
     }
 
     const yyyymmdd = registration.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
-    const kodeBooking = dto.kodeBooking?.trim() || `BKG-${yyyymmdd}-${registration.registrationNumber.slice(-4)}`;
+    const kodeBooking = dto.kodeBooking?.trim() || `MOCK-BKG-${yyyymmdd}-${registration.registrationNumber.slice(-4)}`;
     const timestampMs = BigInt(dto.timestampMs ?? Date.now());
     const taskName = TASK_LABELS[dto.taskId] ?? `Task ${dto.taskId}`;
 
-    const responsePayload = {
-      metadata: { code: 200, message: 'Ok (Antrean FKRTL Task Synced)' },
-    };
+    const responsePayload = { bridgeMode: 'SANDBOX_MOCK', metadata: { code: 'MOCK_ONLY', message: 'Task dicatat lokal; tidak dikirim ke Antrean BPJS.' } };
 
-    const taskRecord = await this.prisma.bpjsQueueTask.create({
-      data: {
-        kodeBooking,
-        registrationId: registration.id,
-        taskId: dto.taskId,
-        taskName,
-        timestampMs,
-        syncStatus: 'SYNCED',
-        responseCode: '200',
-        responseMessage: 'Ok',
-        requestPayload: {
-          kodebooking: kodeBooking,
-          taskid: dto.taskId,
-          waktu: Number(timestampMs),
-        } as Prisma.InputJsonValue,
-        responsePayload: responsePayload as unknown as Prisma.InputJsonValue,
-        createdBy: actorId,
-      },
+    const taskRecord = await this.prisma.$transaction(async (tx) => {
+      const createdTask = await tx.bpjsQueueTask.create({
+        data: {
+          kodeBooking,
+          registrationId: registration.id,
+          taskId: dto.taskId,
+          taskName,
+          timestampMs,
+          syncStatus: 'MOCK_ONLY',
+          responseCode: 'MOCK_ONLY',
+          responseMessage: 'Tidak ada request eksternal.',
+          requestPayload: {
+            kodebooking: kodeBooking,
+            taskid: dto.taskId,
+            waktu: Number(timestampMs),
+          } as Prisma.InputJsonValue,
+          responsePayload: responsePayload as unknown as Prisma.InputJsonValue,
+          createdBy: actorId,
+        },
+      });
+      await tx.intOutboxEvent.create({
+        data: {
+          targetSystem: 'BPJS_ANTREAN',
+          eventType: `UPDATE_TASK_ID_${dto.taskId}`,
+          aggregateType: 'REGISTRATION',
+          aggregateId: registration.id,
+          payload: {
+            kodebooking: kodeBooking,
+            taskid: dto.taskId,
+            waktu: timestampMs.toString(),
+          } as Prisma.InputJsonValue,
+          status: 'PENDING',
+          nextRetryAt: new Date(),
+          lastError: 'Menunggu dispatcher Antrean FKRTL; event belum dikirim ke BPJS.',
+        },
+      });
+      return createdTask;
     });
 
     await this.logBridge({
@@ -403,8 +381,8 @@ export class IntBpjsService {
       endpointPath: '/antrean/updatewaktu',
       httpMethod: 'POST',
       isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'Ok',
+      responseCode: 'MOCK_ONLY',
+      responseMessage: 'Task dicatat lokal; bukan respons BPJS.',
       durationMs: Date.now() - started,
       requestPayload: { kodebooking: kodeBooking, taskid: dto.taskId },
       responsePayload,
@@ -414,14 +392,10 @@ export class IntBpjsService {
     await this.auditService.record({
       actorId,
       moduleCode: 'INT-BPJS',
-      action: 'ANTREAN_TASK_UPDATE',
+      action: 'ANTREAN_TASK_CREATE_MOCK',
       entityType: 'BpjsQueueTask',
       entityId: taskRecord.id,
-      metadata: {
-        kodeBooking,
-        taskId: dto.taskId,
-        registrationNumber: registration.registrationNumber,
-      } as Prisma.InputJsonValue,
+      metadata: { bridgeMode: 'SANDBOX_MOCK', taskId: dto.taskId, registrationNumber: registration.registrationNumber },
       ipAddress: ip,
     });
 
@@ -451,41 +425,96 @@ export class IntBpjsService {
     }));
   }
 
-  async validateIcare(dto: IcareValidateDto, actorId: string) {
+  async validateIcare(dto: IcareValidateDto, actorId: string, ip?: string) {
     const started = Date.now();
-    if (!/^[0-9]{13}$/.test(dto.noKartu)) {
-      throw new BadRequestException('Nomor kartu tidak valid untuk iCare');
-    }
-
-    const responsePayload = {
-      metaData: { code: 200, message: 'Sukses (iCare FKTRL Token Generated)' },
-      response: {
-        url: `https://icare-sandbox.bpjs-kesehatan.go.id/icare-rest/api/v1/validate?token=DUMMY_${dto.noKartu}_${Date.now()}`,
-        noKartu: dto.noKartu,
-        kodeDokter: dto.kodeDokterBpjs || 'DOC-DUMMY-001',
-      },
+    if (!/^[0-9]{13}$/.test(dto.noKartu)) throw new BadRequestException('Nomor kartu tidak valid untuk iCare');
+    const unsupported = {
+      bridgeMode: this.getBridgeMode(),
+      metaData: { code: 'UNSUPPORTED', message: 'iCare belum diimplementasikan; riwayat pelayanan tidak diambil.' },
+      response: null,
     };
-
     await this.logBridge({
-      serviceType: 'ICARE',
-      endpointPath: '/api/v1/validate',
-      httpMethod: 'POST',
-      isSuccess: true,
-      responseCode: '200',
-      responseMessage: 'Sukses',
-      durationMs: Date.now() - started,
-      requestPayload: dto,
-      responsePayload,
-      actorId,
+      serviceType: 'ICARE', endpointPath: '/api/v1/validate', httpMethod: 'POST', isSuccess: false,
+      responseCode: 'UNSUPPORTED', responseMessage: 'iCare belum diimplementasikan.', durationMs: Date.now() - started,
+      requestPayload: dto, responsePayload: unsupported, actorId,
     });
-
-    return responsePayload;
+    await this.auditRead('ICARE_READ_UNSUPPORTED', actorId, ip);
+    if (this.getBridgeMode() === 'LIVE_BPJS') {
+      throw new NotImplementedException('LIVE_BPJS_UNSUPPORTED: iCare live belum diimplementasikan; tidak ada request eksternal yang dikirim.');
+    }
+    return unsupported;
   }
 
+
+
   async listLogs() {
-    return this.prisma.bpjsBridgeLog.findMany({
-      take: 50,
+    const rows = await this.prisma.bpjsBridgeLog.findMany({ take: 50, orderBy: { createdAt: 'desc' } });
+    return rows.map((row) => ({
+      ...row,
+      endpointPath: row.endpointPath.replace(/\d{8,}/g, '{masked}'),
+      requestPayload: this.redact(row.requestPayload),
+      responsePayload: this.redact(row.responsePayload),
+    }));
+  }
+
+  async listOutbox() {
+    return this.prisma.intOutboxEvent.findMany({
+      where: { targetSystem: { in: ['BPJS_ANTREAN', 'BPJS_VCLAIM'] } },
+      take: 200,
       orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        targetSystem: true,
+        eventType: true,
+        aggregateType: true,
+        aggregateId: true,
+        status: true,
+        retryCount: true,
+        nextRetryAt: true,
+        lastError: true,
+        createdAt: true,
+        processedAt: true,
+      },
+    });
+  }
+
+  async retryOutbox(id: string, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const event = await tx.intOutboxEvent.findFirst({
+        where: { id, targetSystem: { in: ['BPJS_ANTREAN', 'BPJS_VCLAIM'] } },
+      });
+      if (!event) throw new NotFoundException('Event outbox BPJS tidak ditemukan');
+      if (!['PENDING', 'FAILED_RETRYABLE', 'DEAD_LETTER'].includes(event.status)) {
+        throw new BadRequestException('Hanya event tertunda atau gagal yang dapat dicoba ulang');
+      }
+      const updated = await tx.intOutboxEvent.update({
+        where: { id },
+        data: {
+          status: 'PENDING',
+          retryCount: { increment: 1 },
+          nextRetryAt: new Date(),
+          lastError: 'Retry manual dicatat; dispatcher BPJS belum aktif dan tidak ada request eksternal.',
+        },
+      });
+      await tx.coreAuditLog.create({
+        data: {
+          actorId,
+          moduleCode: 'INT-BPJS',
+          action: 'OUTBOX_RETRY_ENQUEUE',
+          entityType: 'IntOutboxEvent',
+          entityId: id,
+          metadata: { targetSystem: event.targetSystem, result: 'REQUEUED_ONLY', noExternalRequest: true },
+          ipAddress: ip,
+        },
+      });
+      return {
+        id: updated.id,
+        status: updated.status,
+        retryCount: updated.retryCount,
+        nextRetryAt: updated.nextRetryAt,
+        dispatchMode: 'SANDBOX_MOCK',
+        message: 'Event dijadwalkan ulang secara lokal; tidak ada request eksternal yang dikirim.',
+      };
     });
   }
 }

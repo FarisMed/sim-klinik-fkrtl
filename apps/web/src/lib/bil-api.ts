@@ -1,6 +1,7 @@
 export type PaymentMethod =
   | 'CASH'
   | 'DEBIT_CARD'
+  | 'CREDIT_CARD'
   | 'TRANSFER'
   | 'QRIS'
   | 'BPJS_CLAIM'

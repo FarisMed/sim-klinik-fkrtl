@@ -20,6 +20,13 @@ System Scope
 - Management dashboards.
 - Future inpatient services.
 
+Prototype UI Route
+
+- The interactive UI prototype is served separately at `/prototype` within `apps/web`.
+- Its patient, prescription, stock, invoice, lab, and reminder data are synthetic; all interactions remain in browser memory and must not call NestJS APIs or external systems.
+- Existing login, `/dashboard`, and API-backed modules remain separate and unchanged by the prototype route.
+- See the root `TODO.md` for prototype UI acceptance criteria and remaining gates before any future operational API integration.
+
 Architecture Principles
 
 - Modular system architecture.

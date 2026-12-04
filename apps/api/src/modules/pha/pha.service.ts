@@ -6,10 +6,11 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AuditService } from '../core/audit.service';
 import { CreateMedicineDto } from './dto/create-medicine.dto';
 import { ReceiveStockDto } from './dto/receive-stock.dto';
 import { CreatePrescriptionDto } from './dto/create-prescription.dto';
+import { UpdateMedicineDto } from './dto/update-medicine.dto';
+import { AdjustStockDto } from './dto/adjust-stock.dto';
 
 const PRESCRIPTION_INCLUDE = {
   encounter: {
@@ -54,15 +55,56 @@ const PRESCRIPTION_INCLUDE = {
   },
 };
 
+const ALLOWED_PRESCRIPTION_STATUS = ['ORDERED', 'VERIFIED', 'DISPENSED', 'CANCELLED'];
+const utcToday = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+};
+
 @Injectable()
 export class PhaService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly auditService: AuditService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async audit(
+    tx: Prisma.TransactionClient,
+    input: {
+      actorId: string;
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata?: Prisma.InputJsonValue;
+      ipAddress?: string;
+    },
+  ) {
+    await tx.coreAuditLog.create({
+      data: {
+        actorId: input.actorId,
+        moduleCode: 'PHA',
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        metadata: input.metadata ?? Prisma.JsonNull,
+        ipAddress: input.ipAddress,
+      },
+    });
+  }
+
+  private async lockMedicine(tx: Prisma.TransactionClient, medicineId: string) {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM pha_medicines WHERE id = ${medicineId} FOR UPDATE
+    `;
+    if (!rows.length) throw new NotFoundException('Master obat tidak ditemukan');
+  }
+
+  private async lockPrescription(tx: Prisma.TransactionClient, prescriptionId: string) {
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM pha_prescriptions WHERE id = ${prescriptionId} FOR UPDATE
+    `;
+  }
 
   private async generatePrescriptionNumber(tx: Prisma.TransactionClient, yyyymmdd: string): Promise<string> {
     const prefix = `RX-${yyyymmdd}-`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`PHA:${prefix}`}))::text AS lock_status`;
     const count = await tx.phaPrescription.count({
       where: { prescriptionNumber: { startsWith: prefix } },
     });
@@ -80,6 +122,7 @@ export class PhaService {
 
   async listMedicines(query?: string) {
     const trimmed = query?.trim();
+    if (trimmed && trimmed.length > 100) throw new BadRequestException('Pencarian maksimal 100 karakter');
     const medicines = await this.prisma.phaMedicine.findMany({
       where: trimmed
         ? {
@@ -94,130 +137,155 @@ export class PhaService {
       orderBy: { name: 'asc' },
       include: {
         batches: {
-          where: { remainingQty: { gt: 0 } },
-          orderBy: { expiredDate: 'asc' },
+          where: { remainingQty: { gt: 0 }, expiredDate: { gt: utcToday() } },
+          orderBy: [{ expiredDate: 'asc' }, { receivedAt: 'asc' }],
         },
       },
     });
 
-    return medicines.map((m) => {
-      const totalStock = m.batches.reduce((acc, b) => acc + b.remainingQty, 0);
-      return {
-        ...m,
-        totalStock,
-        isLowStock: totalStock <= m.minStock,
-      };
+    return medicines.map((medicine) => {
+      const totalStock = medicine.batches.reduce((acc, batch) => acc + batch.remainingQty, 0);
+      return { ...medicine, totalStock, isLowStock: totalStock <= medicine.minStock };
     });
   }
 
   async createMedicine(dto: CreateMedicineDto, actorId: string, ip?: string) {
     const normalizedCode = dto.code.trim().toUpperCase();
-    const existing = await this.prisma.phaMedicine.findUnique({ where: { code: normalizedCode } });
-    if (existing) {
-      throw new ConflictException(`Kode obat ${normalizedCode} sudah terdaftar`);
+    if (!normalizedCode) throw new BadRequestException('Kode obat wajib diisi');
+    const hasInitialBatch = Boolean(dto.initialBatchNumber || dto.initialExpiredDate || dto.initialQty !== undefined || dto.purchasePrice !== undefined);
+    if (hasInitialBatch && (!dto.initialBatchNumber?.trim() || !dto.initialExpiredDate || !dto.initialQty || dto.initialQty < 1)) {
+      throw new BadRequestException('Nomor batch, tanggal kedaluwarsa, dan jumlah stok awal wajib diisi bersama');
     }
+    if (dto.initialBatchNumber && !dto.initialExpiredDate) {
+      throw new BadRequestException('Tanggal kedaluwarsa wajib diisi untuk batch awal');
+    }
+    const expDate = dto.initialExpiredDate ? this.parseExpiry(dto.initialExpiredDate) : undefined;
+    if (expDate && expDate <= utcToday()) throw new BadRequestException('Batch awal harus belum kedaluwarsa');
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const med = await tx.phaMedicine.create({
-        data: {
-          code: normalizedCode,
-          kfaCode: dto.kfaCode?.trim() ?? null,
-          name: dto.name.trim(),
-          genericName: dto.genericName?.trim() ?? null,
-          dosageForm: dto.dosageForm ?? 'TABLET',
-          strength: dto.strength?.trim() ?? null,
-          unit: dto.unit?.trim().toUpperCase() ?? 'TABLET',
-          unitPrice: new Prisma.Decimal(dto.unitPrice),
-          minStock: dto.minStock ?? 10,
-          isFornas: dto.isFornas ?? true,
-          isActive: true,
-          isDummy: true,
-        },
-      });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const created = await tx.phaMedicine.create({
+          data: {
+            code: normalizedCode,
+            kfaCode: dto.kfaCode?.trim() || null,
+            name: dto.name.trim(),
+            genericName: dto.genericName?.trim() || null,
+            dosageForm: dto.dosageForm ?? 'TABLET',
+            strength: dto.strength?.trim() || null,
+            unit: dto.unit?.trim().toUpperCase() || 'TABLET',
+            unitPrice: new Prisma.Decimal(dto.unitPrice),
+            minStock: dto.minStock ?? 10,
+            isFornas: dto.isFornas ?? true,
+            isActive: true,
+            isDummy: true,
+          },
+        });
 
-      if (dto.initialBatchNumber && dto.initialExpiredDate && dto.initialQty && dto.initialQty > 0) {
-        const expDate = new Date(dto.initialExpiredDate);
-        if (Number.isNaN(expDate.getTime())) {
-          throw new BadRequestException('Format tanggal kedaluwarsa batch awal tidak valid');
+        if (dto.initialBatchNumber && expDate && dto.initialQty) {
+          const batch = await tx.phaStockBatch.create({
+            data: {
+              medicineId: created.id,
+              batchNumber: dto.initialBatchNumber.trim().toUpperCase(),
+              expiredDate: expDate,
+              initialQty: dto.initialQty,
+              remainingQty: dto.initialQty,
+              purchasePrice: new Prisma.Decimal(dto.purchasePrice ?? 0),
+            },
+          });
+          await tx.phaStockMovement.create({
+            data: {
+              medicineId: created.id,
+              batchId: batch.id,
+              movementType: 'IN_PURCHASE',
+              quantity: dto.initialQty,
+              balanceAfter: dto.initialQty,
+              referenceType: 'ManualReceive',
+              referenceId: batch.id,
+              notes: 'Stok awal master obat',
+              createdBy: actorId,
+            },
+          });
+          await this.audit(tx, {
+            actorId,
+            action: 'STOCK_RECEIVE',
+            entityType: 'PhaMedicine',
+            entityId: created.id,
+            metadata: { batchNumber: batch.batchNumber, addedQty: dto.initialQty, balanceAfter: dto.initialQty },
+            ipAddress: ip,
+          });
         }
-        const batch = await tx.phaStockBatch.create({
-          data: {
-            medicineId: med.id,
-            batchNumber: dto.initialBatchNumber.trim().toUpperCase(),
-            expiredDate: expDate,
-            initialQty: dto.initialQty,
-            remainingQty: dto.initialQty,
-            purchasePrice: new Prisma.Decimal(dto.purchasePrice ?? 0),
-          },
+        await this.audit(tx, {
+          actorId,
+          action: 'MEDICINE_CREATE',
+          entityType: 'PhaMedicine',
+          entityId: created.id,
+          metadata: { code: created.code, name: created.name },
+          ipAddress: ip,
         });
-
-        await tx.phaStockMovement.create({
-          data: {
-            medicineId: med.id,
-            batchId: batch.id,
-            movementType: 'IN_PURCHASE',
-            quantity: dto.initialQty,
-            balanceAfter: dto.initialQty,
-            referenceType: 'ManualReceive',
-            referenceId: batch.id,
-            notes: 'Stok awal master obat',
-            createdBy: actorId,
-          },
-        });
+        return created;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException(`Kode obat ${normalizedCode} sudah terdaftar`);
       }
+      throw error;
+    }
+  }
 
-      return med;
-    });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PHA',
-      action: 'MEDICINE_CREATE',
-      entityType: 'PhaMedicine',
-      entityId: created.id,
-      metadata: { code: created.code, name: created.name } as Prisma.InputJsonValue,
-      ipAddress: ip,
-    });
-
-    return created;
+  async updateMedicine(id: string, dto: UpdateMedicineDto, actorId: string, ip?: string) {
+    const patch: Prisma.PhaMedicineUpdateInput = {};
+    if (dto.code !== undefined) patch.code = dto.code.trim().toUpperCase();
+    if (dto.kfaCode !== undefined) patch.kfaCode = dto.kfaCode?.trim() || null;
+    if (dto.name !== undefined) patch.name = dto.name.trim();
+    if (dto.genericName !== undefined) patch.genericName = dto.genericName?.trim() || null;
+    if (dto.dosageForm !== undefined) patch.dosageForm = dto.dosageForm;
+    if (dto.strength !== undefined) patch.strength = dto.strength?.trim() || null;
+    if (dto.unit !== undefined) patch.unit = dto.unit.trim().toUpperCase();
+    if (dto.unitPrice !== undefined) patch.unitPrice = new Prisma.Decimal(dto.unitPrice);
+    if (dto.minStock !== undefined) patch.minStock = dto.minStock;
+    if (dto.isFornas !== undefined) patch.isFornas = dto.isFornas;
+    if (dto.isActive !== undefined) patch.isActive = dto.isActive;
+    if (!Object.keys(patch).length) throw new BadRequestException('Tidak ada data obat yang diubah');
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.phaMedicine.update({ where: { id }, data: patch });
+        await this.audit(tx, {
+          actorId, action: 'MEDICINE_UPDATE', entityType: 'PhaMedicine', entityId: id,
+          metadata: { fields: Object.keys(patch) }, ipAddress: ip,
+        });
+        return updated;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new NotFoundException('Master obat tidak ditemukan');
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Kode obat sudah digunakan');
+      }
+      throw error;
+    }
   }
 
   async receiveStock(medicineId: string, dto: ReceiveStockDto, actorId: string, ip?: string) {
-    const medicine = await this.prisma.phaMedicine.findUnique({ where: { id: medicineId } });
-    if (!medicine) {
-      throw new NotFoundException('Master obat tidak ditemukan');
-    }
-
-    const expDate = new Date(dto.expiredDate);
-    if (Number.isNaN(expDate.getTime())) {
-      throw new BadRequestException('Format tanggal kedaluwarsa tidak valid');
-    }
-
+    const expDate = this.parseExpiry(dto.expiredDate);
+    if (expDate <= utcToday()) throw new BadRequestException('Tanggal kedaluwarsa penerimaan harus di masa depan');
     const normalizedBatch = dto.batchNumber.trim().toUpperCase();
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const existingBatch = await tx.phaStockBatch.findUnique({
-        where: {
-          medicineId_batchNumber: {
-            medicineId,
-            batchNumber: normalizedBatch,
-          },
-        },
+    const received = await this.prisma.$transaction(async (tx) => {
+      await this.lockMedicine(tx, medicineId);
+      const existing = await tx.phaStockBatch.findUnique({
+        where: { medicineId_batchNumber: { medicineId, batchNumber: normalizedBatch } },
       });
-
-      let batchId: string;
-      if (existingBatch) {
-        const updatedBatch = await tx.phaStockBatch.update({
-          where: { id: existingBatch.id },
-          data: {
-            remainingQty: existingBatch.remainingQty + dto.quantity,
-            initialQty: existingBatch.initialQty + dto.quantity,
-            expiredDate: expDate,
-          },
+      let batch;
+      if (existing) {
+        if (existing.expiredDate.getTime() !== expDate.getTime()) {
+          throw new ConflictException('Tanggal kedaluwarsa batch yang sama tidak boleh diubah saat penerimaan ulang');
+        }
+        batch = await tx.phaStockBatch.update({
+          where: { id: existing.id },
+          data: { remainingQty: { increment: dto.quantity }, initialQty: { increment: dto.quantity } },
         });
-        batchId = updatedBatch.id;
       } else {
-        const createdBatch = await tx.phaStockBatch.create({
+        batch = await tx.phaStockBatch.create({
           data: {
             medicineId,
             batchNumber: normalizedBatch,
@@ -227,48 +295,61 @@ export class PhaService {
             purchasePrice: new Prisma.Decimal(dto.purchasePrice ?? 0),
           },
         });
-        batchId = createdBatch.id;
       }
-
-      const agg = await tx.phaStockBatch.aggregate({
-        where: { medicineId },
-        _sum: { remainingQty: true },
-      });
-      const balanceAfter = agg._sum.remainingQty ?? dto.quantity;
-
+      const aggregate = await tx.phaStockBatch.aggregate({ where: { medicineId }, _sum: { remainingQty: true } });
+      const balanceAfter = aggregate._sum.remainingQty ?? 0;
       await tx.phaStockMovement.create({
         data: {
-          medicineId,
-          batchId,
-          movementType: 'IN_PURCHASE',
-          quantity: dto.quantity,
-          balanceAfter,
-          referenceType: 'ManualReceive',
-          referenceId: batchId,
-          notes: dto.notes?.trim() ?? `Penerimaan batch ${normalizedBatch}`,
-          createdBy: actorId,
+          medicineId, batchId: batch.id, movementType: 'IN_PURCHASE', quantity: dto.quantity,
+          balanceAfter, referenceType: 'ManualReceive', referenceId: batch.id,
+          notes: dto.notes?.trim() || `Penerimaan batch ${normalizedBatch}`, createdBy: actorId,
         },
       });
-
-      return { medicineId, batchNumber: normalizedBatch, balanceAfter };
+      await this.audit(tx, {
+        actorId, action: 'STOCK_RECEIVE', entityType: 'PhaMedicine', entityId: medicineId,
+        metadata: { batchNumber: normalizedBatch, addedQty: dto.quantity, balanceAfter }, ipAddress: ip,
+      });
+      return { medicineId, batchId: batch.id, batchNumber: normalizedBatch, balanceAfter };
     });
+    return received;
+  }
 
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PHA',
-      action: 'STOCK_RECEIVE',
-      entityType: 'PhaMedicine',
-      entityId: medicineId,
-      metadata: {
-        medicineCode: medicine.code,
-        batchNumber: normalizedBatch,
-        addedQty: dto.quantity,
-        balanceAfter: result.balanceAfter,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
+  async adjustStock(medicineId: string, dto: AdjustStockDto, actorId: string, ip?: string) {
+    if (dto.movementType === 'EXPIRED_WRITE_OFF' && dto.quantityChange >= 0) {
+      throw new BadRequestException('Write-off kedaluwarsa harus mengurangi stok');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockMedicine(tx, medicineId);
+      const batch = await tx.phaStockBatch.findFirst({ where: { id: dto.batchId, medicineId } });
+      if (!batch) throw new NotFoundException('Batch obat tidak ditemukan');
+      if (dto.movementType === 'EXPIRED_WRITE_OFF' && batch.expiredDate > utcToday()) {
+        throw new BadRequestException('Write-off hanya diperbolehkan untuk batch yang sudah kedaluwarsa');
+      }
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM pha_stock_batches WHERE id = ${batch.id} FOR UPDATE
+      `;
+      if (!rows.length) throw new NotFoundException('Batch obat tidak ditemukan');
+      const latest = await tx.phaStockBatch.findUnique({ where: { id: batch.id } });
+      if (!latest) throw new NotFoundException('Batch obat tidak ditemukan');
+      const nextQty = latest.remainingQty + dto.quantityChange;
+      if (nextQty < 0) throw new ConflictException('Penyesuaian ditolak: stok batch tidak mencukupi');
+      await tx.phaStockBatch.update({ where: { id: batch.id }, data: { remainingQty: nextQty } });
+      const aggregate = await tx.phaStockBatch.aggregate({ where: { medicineId }, _sum: { remainingQty: true } });
+      const balanceAfter = aggregate._sum.remainingQty ?? 0;
+      await tx.phaStockMovement.create({
+        data: {
+          medicineId, batchId: batch.id, movementType: dto.movementType, quantity: dto.quantityChange,
+          balanceAfter, referenceType: 'StockAdjustment', referenceId: batch.id,
+          notes: dto.reason.trim(), createdBy: actorId,
+        },
+      });
+      await this.audit(tx, {
+        actorId, action: dto.movementType === 'EXPIRED_WRITE_OFF' ? 'STOCK_EXPIRED_WRITE_OFF' : 'STOCK_ADJUSTMENT',
+        entityType: 'PhaStockBatch', entityId: batch.id,
+        metadata: { medicineId, quantityChange: dto.quantityChange, reason: dto.reason.trim(), balanceAfter }, ipAddress: ip,
+      });
+      return { medicineId, batchId: batch.id, movementType: dto.movementType, quantityChange: dto.quantityChange, balanceAfter };
     });
-
-    return result;
   }
 
   async createPrescription(dto: CreatePrescriptionDto, actorId: string, ip?: string) {
@@ -276,189 +357,230 @@ export class PhaService {
       where: { id: dto.encounterId },
       include: { registration: true },
     });
-
-    if (!encounter) {
-      throw new NotFoundException('Encounter klinis tidak ditemukan');
+    if (!encounter) throw new NotFoundException('Encounter klinis tidak ditemukan');
+    if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
+      throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
     }
-    if (encounter.registration.status === 'CANCELLED') {
-      throw new ConflictException('Kunjungan berstatus CANCELLED tidak dapat dibuatkan e-Resep');
-    }
-
-    const medicineIds = [...new Set(dto.items.map((i) => i.medicineId))];
-    const medicines = await this.prisma.phaMedicine.findMany({
-      where: { id: { in: medicineIds }, isActive: true },
-    });
-
-    if (medicines.length !== medicineIds.length) {
-      throw new BadRequestException('Sebagian obat tidak ditemukan atau nonaktif');
-    }
-
-    const medMap = new Map(medicines.map((m) => [m.id, m]));
+    const medicineIds = [...new Set(dto.items.map((item) => item.medicineId))];
+    const medicines = await this.prisma.phaMedicine.findMany({ where: { id: { in: medicineIds }, isActive: true } });
+    if (medicines.length !== medicineIds.length) throw new BadRequestException('Sebagian obat tidak ditemukan atau nonaktif');
+    const medicineMap = new Map(medicines.map((medicine) => [medicine.id, medicine]));
     const yyyymmdd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       const prescriptionNumber = await this.generatePrescriptionNumber(tx, yyyymmdd);
-
-      return tx.phaPrescription.create({
+      const created = await tx.phaPrescription.create({
         data: {
-          prescriptionNumber,
-          encounterId: encounter.id,
+          prescriptionNumber, encounterId: encounter.id,
           prescriberId: encounter.practitionerId ?? actorId,
-          status: 'ORDERED',
-          notes: dto.notes?.trim() ?? null,
-          isDummy: true,
-          createdBy: actorId,
-          updatedBy: actorId,
+          status: 'ORDERED', notes: dto.notes?.trim() || null,
+          isDummy: true, createdBy: actorId, updatedBy: actorId,
           items: {
             create: dto.items.map((item) => {
-              const med = medMap.get(item.medicineId)!;
-              const unitPrice = med.unitPrice;
-              const subtotal = unitPrice.mul(item.quantity);
+              const medicine = medicineMap.get(item.medicineId)!;
+              const unitPrice = medicine.unitPrice;
               return {
-                medicineId: med.id,
+                medicineId: medicine.id,
                 quantity: item.quantity,
                 dispensedQty: 0,
                 dosageSigna: item.dosageSigna.trim(),
                 route: item.route ?? 'ORAL',
                 unitPrice,
-                subtotal,
-                notes: item.notes?.trim() ?? null,
+                subtotal: unitPrice.mul(item.quantity),
+                notes: item.notes?.trim() || null,
               };
             }),
           },
         },
         include: PRESCRIPTION_INCLUDE,
       });
+      await this.audit(tx, {
+        actorId, action: 'PRESCRIPTION_CREATE', entityType: 'PhaPrescription', entityId: created.id,
+        metadata: { prescriptionNumber, encounterNumber: encounter.encounterNumber, itemCount: created.items.length }, ipAddress: ip,
+      });
+      return created;
     });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PHA',
-      action: 'PRESCRIPTION_CREATE',
-      entityType: 'PhaPrescription',
-      entityId: created.id,
-      metadata: {
-        prescriptionNumber: created.prescriptionNumber,
-        encounterNumber: encounter.encounterNumber,
-        itemCount: created.items.length,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
-    });
-
-    return created;
   }
 
-  async listPrescriptions(status?: string) {
+  async listPrescriptions(filters: { status?: string; date?: string; q?: string } = {}) {
+    if (filters.status && !ALLOWED_PRESCRIPTION_STATUS.includes(filters.status)) {
+      throw new BadRequestException('Filter status resep tidak valid');
+    }
+    const q = filters.q?.trim();
+    if (q && q.length > 100) throw new BadRequestException('Pencarian maksimal 100 karakter');
+    let createdAt: Prisma.DateTimeFilter | undefined;
+    if (filters.date) {
+      const day = this.parseExpiry(filters.date);
+      const nextDay = new Date(day.getTime() + 86400000);
+      createdAt = { gte: day, lt: nextDay };
+    }
     return this.prisma.phaPrescription.findMany({
-      where: status ? { status } : undefined,
+      where: {
+        ...(filters.status ? { status: filters.status } : {}),
+        ...(createdAt ? { createdAt } : {}),
+        ...(q ? {
+          OR: [
+            { prescriptionNumber: { contains: q, mode: 'insensitive' } },
+            { encounter: { encounterNumber: { contains: q, mode: 'insensitive' } } },
+            { encounter: { registration: { registrationNumber: { contains: q, mode: 'insensitive' } } } },
+            { encounter: { registration: { patient: { mrn: { contains: q, mode: 'insensitive' } } } } },
+            { encounter: { registration: { patient: { fullName: { contains: q, mode: 'insensitive' } } } } },
+          ],
+        } : {}),
+      },
       take: 100,
       orderBy: { createdAt: 'desc' },
       include: PRESCRIPTION_INCLUDE,
     });
   }
 
-  async dispensePrescription(prescriptionId: string, actorId: string, ip?: string) {
-    const rx = await this.prisma.phaPrescription.findUnique({
-      where: { id: prescriptionId },
-      include: {
-        items: { include: { medicine: true } },
-        encounter: { include: { registration: true } },
-      },
+  async getPrescription(id: string) {
+    const prescription = await this.prisma.phaPrescription.findUnique({ where: { id }, include: PRESCRIPTION_INCLUDE });
+    if (!prescription) throw new NotFoundException('e-Resep tidak ditemukan');
+    return prescription;
+  }
+
+  async verifyPrescription(id: string, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockPrescription(tx, id);
+      const existing = await tx.phaPrescription.findUnique({ where: { id }, select: { status: true, prescriptionNumber: true } });
+      if (!existing) throw new NotFoundException('e-Resep tidak ditemukan');
+      if (existing.status !== 'ORDERED') throw new ConflictException('Hanya resep ORDERED yang dapat diverifikasi');
+      const result = await tx.phaPrescription.update({
+        where: { id }, data: { status: 'VERIFIED', updatedBy: actorId }, include: PRESCRIPTION_INCLUDE,
+      });
+      await this.audit(tx, {
+        actorId, action: 'PRESCRIPTION_VERIFY', entityType: 'PhaPrescription', entityId: id,
+        metadata: { prescriptionNumber: existing.prescriptionNumber }, ipAddress: ip,
+      });
+      return result;
     });
+  }
 
-    if (!rx) {
-      throw new NotFoundException('e-Resep tidak ditemukan');
+  async cancelPrescription(id: string, reason: string, actorId: string, ip?: string) {
+    const cleanReason = reason?.trim();
+    if (!cleanReason || cleanReason.length < 3 || cleanReason.length > 300) {
+      throw new BadRequestException('Alasan pembatalan wajib diisi (3–300 karakter)');
     }
-    if (rx.status === 'DISPENSED') {
-      throw new ConflictException('e-Resep ini sudah diserahkan (DISPENSED)');
-    }
-    if (rx.status === 'CANCELLED') {
-      throw new ConflictException('e-Resep berstatus CANCELLED tidak dapat diproses');
-    }
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockPrescription(tx, id);
+      const existing = await tx.phaPrescription.findUnique({ where: { id }, select: { status: true, prescriptionNumber: true } });
+      if (!existing) throw new NotFoundException('e-Resep tidak ditemukan');
+      if (!['ORDERED', 'VERIFIED'].includes(existing.status)) throw new ConflictException('Resep yang sudah diserahkan atau dibatalkan tidak dapat dibatalkan');
+      const result = await tx.phaPrescription.update({
+        where: { id }, data: { status: 'CANCELLED', cancelReason: cleanReason, updatedBy: actorId }, include: PRESCRIPTION_INCLUDE,
+      });
+      await this.audit(tx, {
+        actorId, action: 'PRESCRIPTION_CANCEL', entityType: 'PhaPrescription', entityId: id,
+        metadata: { prescriptionNumber: existing.prescriptionNumber, reason: cleanReason }, ipAddress: ip,
+      });
+      return result;
+    });
+  }
 
+  async dispensePrescription(prescriptionId: string, actorId: string, ip?: string) {
     const now = new Date();
-    const todayDateOnly = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const result = await this.prisma.$transaction(async (tx) => {
+      await this.lockPrescription(tx, prescriptionId);
+      const rx = await tx.phaPrescription.findUnique({
+        where: { id: prescriptionId },
+        include: { items: { include: { medicine: true } }, encounter: { include: { registration: true } } },
+      });
+      if (!rx) throw new NotFoundException('e-Resep tidak ditemukan');
+      if (rx.status !== 'VERIFIED') {
+        if (rx.status === 'DISPENSED') throw new ConflictException('e-Resep ini sudah diserahkan (DISPENSED)');
+        throw new ConflictException('Resep harus diverifikasi sebelum diserahkan');
+      }
+      if (!rx.items.length) throw new ConflictException('Resep tidak memiliki item obat');
 
-    const dispensed = await this.prisma.$transaction(async (tx) => {
+      // Lock medicine rows in a stable order. Stock receipt and adjustment also lock these rows.
+      const medicineIds = [...new Set(rx.items.map((item) => item.medicineId))].sort();
+      for (const medicineId of medicineIds) await this.lockMedicine(tx, medicineId);
       for (const item of rx.items) {
         const batches = await tx.phaStockBatch.findMany({
-          where: {
-            medicineId: item.medicineId,
-            remainingQty: { gt: 0 },
-            expiredDate: { gte: todayDateOnly },
-          },
-          orderBy: [{ expiredDate: 'asc' }, { receivedAt: 'asc' }],
+          where: { medicineId: item.medicineId, remainingQty: { gt: 0 }, expiredDate: { gt: utcToday() } },
+          orderBy: [{ expiredDate: 'asc' }, { receivedAt: 'asc' }, { id: 'asc' }],
         });
-
-        const totalAvailable = batches.reduce((sum, b) => sum + b.remainingQty, 0);
+        const totalAvailable = batches.reduce((sum, batch) => sum + batch.remainingQty, 0);
         if (totalAvailable < item.quantity) {
-          throw new BadRequestException(
-            `Stok FEFO tidak mencukupi untuk ${item.medicine.name} (tersedia: ${totalAvailable}, diminta: ${item.quantity})`,
-          );
+          throw new ConflictException(`Stok FEFO tidak mencukupi untuk ${item.medicine.name} (tersedia: ${totalAvailable}, diminta: ${item.quantity})`);
         }
-
-        let need = item.quantity;
+        let remaining = item.quantity;
         for (const batch of batches) {
-          if (need <= 0) break;
-          const take = Math.min(batch.remainingQty, need);
-          await tx.phaStockBatch.update({
-            where: { id: batch.id },
-            data: { remainingQty: batch.remainingQty - take },
+          if (remaining <= 0) break;
+          const take = Math.min(batch.remainingQty, remaining);
+          const update = await tx.phaStockBatch.updateMany({
+            where: { id: batch.id, remainingQty: { gte: take }, expiredDate: { gt: utcToday() } },
+            data: { remainingQty: { decrement: take } },
           });
-
-          const aggAfter = await tx.phaStockBatch.aggregate({
-            where: { medicineId: item.medicineId },
-            _sum: { remainingQty: true },
-          });
-
+          if (update.count !== 1) throw new ConflictException('Stok batch berubah bersamaan; silakan ulangi dispensing');
+          const aggregate = await tx.phaStockBatch.aggregate({ where: { medicineId: item.medicineId }, _sum: { remainingQty: true } });
           await tx.phaStockMovement.create({
             data: {
-              medicineId: item.medicineId,
-              batchId: batch.id,
-              movementType: 'OUT_DISPENSE',
-              quantity: -take,
-              balanceAfter: aggAfter._sum.remainingQty ?? 0,
-              referenceType: 'PhaPrescription',
-              referenceId: rx.id,
-              notes: `Penyerahan resep ${rx.prescriptionNumber} (FEFO batch ${batch.batchNumber})`,
-              createdBy: actorId,
+              medicineId: item.medicineId, batchId: batch.id, movementType: 'OUT_DISPENSE', quantity: -take,
+              balanceAfter: aggregate._sum.remainingQty ?? 0,
+              referenceType: 'PhaPrescription', referenceId: rx.id,
+              notes: `Penyerahan resep ${rx.prescriptionNumber} (FEFO batch ${batch.batchNumber})`, createdBy: actorId,
             },
           });
-
-          need -= take;
+          remaining -= take;
         }
-
-        await tx.phaPrescriptionItem.update({
-          where: { id: item.id },
-          data: { dispensedQty: item.quantity },
-        });
+        if (remaining !== 0) throw new ConflictException('Stok batch tidak cukup untuk menyelesaikan dispensing');
+        await tx.phaPrescriptionItem.update({ where: { id: item.id }, data: { dispensedQty: item.quantity } });
       }
-
-      return tx.phaPrescription.update({
-        where: { id: rx.id },
-        data: {
-          status: 'DISPENSED',
-          dispensedBy: actorId,
-          dispensedAt: now,
-          updatedBy: actorId,
-        },
+      const dispensed = await tx.phaPrescription.update({
+        where: { id: rx.id }, data: { status: 'DISPENSED', dispensedBy: actorId, dispensedAt: now, updatedBy: actorId },
         include: PRESCRIPTION_INCLUDE,
       });
-    });
+      await this.audit(tx, {
+        actorId, action: 'PRESCRIPTION_DISPENSE', entityType: 'PhaPrescription', entityId: dispensed.id,
+        metadata: {
+          prescriptionNumber: dispensed.prescriptionNumber,
+          registrationNumber: rx.encounter.registration.registrationNumber,
+          items: rx.items.map((item) => ({ medicineId: item.medicineId, quantity: item.quantity, subtotal: item.subtotal.toString() })),
+        }, ipAddress: ip,
+      });
+      return dispensed;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return result;
+  }
 
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PHA',
-      action: 'PRESCRIPTION_DISPENSE',
-      entityType: 'PhaPrescription',
-      entityId: dispensed.id,
-      metadata: {
-        prescriptionNumber: dispensed.prescriptionNumber,
-        registrationNumber: rx.encounter.registration.registrationNumber,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
+  async listStockMovements(filters: { medicineId?: string; batchId?: string; movementType?: string; from?: string; to?: string } = {}) {
+    const allowedTypes = ['IN_PURCHASE', 'OUT_DISPENSE', 'ADJUSTMENT', 'EXPIRED_WRITE_OFF'];
+    if (filters.movementType && !allowedTypes.includes(filters.movementType)) throw new BadRequestException('Jenis mutasi tidak valid');
+    if (filters.medicineId) this.assertUuid(filters.medicineId, 'medicineId');
+    if (filters.batchId) this.assertUuid(filters.batchId, 'batchId');
+    const createdAt: Prisma.DateTimeFilter = {};
+    const from = filters.from ? this.parseExpiry(filters.from) : undefined;
+    const to = filters.to ? this.parseExpiry(filters.to) : undefined;
+    if (from && to && from > to) throw new BadRequestException('Rentang tanggal mutasi tidak valid');
+    if (from) createdAt.gte = from;
+    if (to) createdAt.lt = new Date(to.getTime() + 86400000);
+    return this.prisma.phaStockMovement.findMany({
+      where: {
+        ...(filters.medicineId ? { medicineId: filters.medicineId } : {}),
+        ...(filters.batchId ? { batchId: filters.batchId } : {}),
+        ...(filters.movementType ? { movementType: filters.movementType } : {}),
+        ...(filters.from || filters.to ? { createdAt } : {}),
+      },
+      take: 200,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        medicine: { select: { id: true, code: true, name: true, unit: true } },
+        batch: { select: { id: true, batchNumber: true, expiredDate: true } },
+      },
     });
+  }
 
-    return dispensed;
+  private parseExpiry(value: string): Date {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) throw new BadRequestException('Format tanggal tidak valid');
+    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  }
+
+  private assertUuid(value: string, field: string) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+      throw new BadRequestException(`Filter ${field} harus berupa UUID valid`);
+    }
   }
 }

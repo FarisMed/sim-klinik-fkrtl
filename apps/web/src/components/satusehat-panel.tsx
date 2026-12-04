@@ -35,8 +35,8 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
         nik.trim(),
         patientId.trim() || undefined,
       );
-      setFeedback(`IHS Number berhasil di-resolve: ${res.ihsNumber}`);
-      setIhsPatientId(res.ihsNumber);
+      setFeedback(res.metaData?.message ?? 'Permintaan pencarian IHS selesai diproses.');
+      if (res.ihsNumber) setIhsPatientId(res.ihsNumber);
       setNik('');
       await onRefresh();
     } catch (err) {
@@ -56,9 +56,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
         encounterId: encounterId.trim(),
         ihsPatientId: ihsPatientId.trim() || undefined,
       });
-      setFeedback(
-        `FHIR Bundle tersinkron (${res.syncRecord?.fhirResourceId ?? 'Encounter/Condition'}).`,
-      );
+      setFeedback(res.metaData?.message ?? 'FHIR Bundle masuk ke antrean lokal.');
       setEncounterId('');
       await onRefresh();
     } catch (err) {
@@ -75,9 +73,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
     setErrorMsg(null);
     try {
       const res = await syncSatuSehatMedication(token, prescriptionId.trim());
-      setFeedback(
-        `FHIR Medication tersinkron (${res.syncRecord?.fhirResourceId ?? 'Medication'}).`,
-      );
+      setFeedback(res.metaData?.message ?? 'FHIR Medication masuk ke antrean lokal.');
       setPrescriptionId('');
       await onRefresh();
     } catch (err) {
@@ -90,7 +86,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
   return (
     <div className="space-y-6">
       {feedback && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
           {feedback}
         </div>
       )}
@@ -192,7 +188,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
               {syncs.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="py-6 text-center text-slate-400">
-                    Belum ada resource SATUSEHAT yang disinkronkan.
+                    Belum ada mapping atau event antrean SATUSEHAT.
                   </td>
                 </tr>
               ) : (
@@ -204,7 +200,11 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
                       {s.ihsNumber || s.localRefCode || '-'}
                     </td>
                     <td className="py-2.5 pl-3">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                        ['SUCCEEDED', 'MAPPED'].includes(s.syncStatus)
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}>
                         {s.syncStatus}
                       </span>
                     </td>
