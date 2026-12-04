@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -39,7 +42,48 @@ jobs:
       - run: npx prisma validate
       - run: npx prisma generate
       - run: npm run prisma:migrate:deploy
+      - run: npx prisma migrate status
+      - run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm run test:integration
+      - name: Verify baseline upgrade preserves existing records
+        run: |
+          set -euo pipefail
+          schema_name=baseline_upgrade
+          root_url="${DATABASE_URL%%\?schema=*}"
+          upgrade_url="${root_url}?schema=${schema_name}"
+
+          npx prisma db execute --url "$DATABASE_URL" --stdin <<'SQL'
+          CREATE SCHEMA baseline_upgrade;
+          SQL
+          npx prisma db execute --url "$upgrade_url" --file prisma/migrations/20261203000000_initial_schema/migration.sql
+          npx prisma db execute --url "$upgrade_url" --stdin <<'SQL'
+          INSERT INTO core_roles (id, code, name, updated_at)
+          VALUES ('ci-upgrade-fixture', 'CI_UPGRADE_FIXTURE', 'Dummy CI upgrade fixture', CURRENT_TIMESTAMP);
+          SQL
+
+          export DATABASE_URL="$upgrade_url"
+          npx prisma migrate resolve --applied 20261203000000_initial_schema
+          npx prisma migrate deploy
+          npx prisma migrate status
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          node <<'NODE'
+          const { PrismaClient } = require('@prisma/client');
+          const prisma = new PrismaClient();
+          (async () => {
+            try {
+              const fixture = await prisma.coreRole.findUnique({ where: { code: 'CI_UPGRADE_FIXTURE' } });
+              if (!fixture || fixture.id !== 'ci-upgrade-fixture') {
+                throw new Error('Baseline upgrade did not preserve the existing synthetic fixture.');
+              }
+              console.log('PASS: baseline upgrade preserved the existing synthetic record.');
+            } finally {
+              await prisma.$disconnect();
+            }
+          })().catch((error) => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
       - run: npm run build
 
   web:

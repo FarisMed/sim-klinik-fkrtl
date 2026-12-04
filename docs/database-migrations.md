@@ -21,7 +21,7 @@ Dokumen ini menjelaskan migrasi Prisma di `apps/api/prisma/migrations`. Migrasi 
 Migrasi baseline berfungsi mencatat schema lama sebagai migrasi yang sudah diterapkan; **`migrate resolve` tidak membuat atau memperbaiki tabel**. Jangan jalankan langkah baseline secara membabi buta.
 
 1. Ambil backup database dan uji pemulihannya. Kerjakan dulu pada salinan/staging, bukan pada produksi.
-2. Pastikan database dapat dijangkau dan buat file sementara berisi schema baseline yang tepat untuk database tersebut. Untuk database yang dibangun dari versi `main` sebelum PR modul ini, sumber yang digunakan saat membuat baseline adalah schema pada commit sebelum fitur modul. Jangan mengambil schema terbaru yang sudah mencakup tabel baru sebagai baseline lama.
+2. Pastikan database dapat dijangkau dan buat file sementara berisi schema baseline yang tepat untuk database tersebut. Untuk database yang dibangun dari versi `main` sebelum PR fitur modul, sumber baseline adalah schema pada commit `main` yang menjadi dasar PR ini. Jangan mengambil schema terbaru yang sudah mencakup perubahan setelah baseline sebagai snapshot lama.
 3. Bandingkan database aktual dengan schema baseline. Contoh:
 
    ```bash
@@ -44,6 +44,8 @@ Migrasi baseline berfungsi mencatat schema lama sebagai migrasi yang sudah diter
 5. Verifikasi record aplikasi yang sudah ada tetap utuh serta tabel baru tersedia. Jika schema/database berasal dari versi lain, gunakan baseline yang sesuai versi tersebut atau buat rencana migrasi/reconciliation khusus. Jangan menghapus tabel untuk memaksa deploy.
 
 ## Pengujian lokal
+
+CI memvalidasi instalasi baru dengan menerapkan seluruh migrasi pada PostgreSQL disposable, menjalankan integration test PHA/BIL, dan membandingkan database hasil migrasi dengan schema Prisma. CI juga membuat schema terisolasi yang meniru database existing tanpa riwayat Prisma: baseline diterapkan, satu record sintetis dibuat, baseline ditandai applied, lalu migrasi lanjutan dijalankan; record harus tetap ada dan schema akhir harus cocok dengan Prisma. Ini menguji prosedur teknis pada snapshot baseline, bukan kecocokan database klinik yang sebenarnya.
 
 Integration test layanan PHA/BIL menggunakan transaksi PostgreSQL dan menghapus fixture buatannya. Skrip menolak berjalan kecuali host adalah loopback dan nama database berakhiran `_test`. Buat database disposable, deploy seluruh migrasi, lalu jalankan:
 
