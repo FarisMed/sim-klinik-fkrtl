@@ -56,6 +56,13 @@ export async function loginCore(username: string, password: string): Promise<Log
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
+    const retryAfterSeconds = Number(errBody.retryAfterSeconds);
+    if (res.status === 429 && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+      const retryAfterMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+      throw new Error(
+        `Terlalu banyak percobaan login. Coba kembali sekitar ${retryAfterMinutes} menit lagi.`,
+      );
+    }
     throw new Error(errBody.message || 'Gagal login ke sistem');
   }
 

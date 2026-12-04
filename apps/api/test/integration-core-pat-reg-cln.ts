@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
@@ -30,6 +31,7 @@ const userIds: string[] = [];
 const createdRoleIds: string[] = [];
 const roleIds = new Map<string, string>();
 const registrationIds: string[] = [];
+const loginThrottleKeys: string[] = [];
 
 let clinicUnitId: string | undefined;
 let patientId: string | undefined;
@@ -40,6 +42,7 @@ let baseUrl = '';
 interface ApiResult {
   status: number;
   body: any;
+  headers: Headers;
 }
 
 async function api(
@@ -64,7 +67,7 @@ async function api(
       body = raw;
     }
   }
-  return { status: response.status, body };
+  return { status: response.status, body, headers: response.headers };
 }
 
 function expectStatus(result: ApiResult, status: number, label: string): any {
@@ -83,10 +86,13 @@ async function provisionRole(code: string): Promise<string> {
   return role.id;
 }
 
-async function provisionUser(roleCode: string): Promise<{ id: string; username: string }> {
+async function provisionUser(
+  roleCode: string,
+  label = '',
+): Promise<{ id: string; username: string }> {
   const roleId = roleIds.get(roleCode);
   assert.ok(roleId, `Role test ${roleCode} harus tersedia`);
-  const username = `it_${roleCode.toLowerCase()}_${suffix}`;
+  const username = `it_${roleCode.toLowerCase()}${label ? `_${label}` : ''}_${suffix}`;
   const user = await prisma.coreUser.create({
     data: {
       username,
@@ -102,6 +108,9 @@ async function provisionUser(roleCode: string): Promise<{ id: string; username: 
 }
 
 async function cleanup() {
+  if (loginThrottleKeys.length) {
+    await prisma.coreLoginThrottle.deleteMany({ where: { key: { in: loginThrottleKeys } } });
+  }
   if (userIds.length) {
     await prisma.coreAuditLog.deleteMany({ where: { actorId: { in: userIds } } });
   }
@@ -142,6 +151,7 @@ async function run() {
     const doctor = await provisionUser('DOCTOR');
     const pharmacy = await provisionUser('PHARMACY');
     const cashier = await provisionUser('CASHIER');
+    const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
 
     const { AppModule } = await import('../src/app.module');
     app = await NestFactory.create(AppModule, { logger: false });
@@ -158,6 +168,54 @@ async function run() {
     baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
     expectStatus(await api('/core/auth/me'), 401, 'endpoint CORE harus menolak request tanpa token');
+
+    const jwtSecret = process.env.JWT_SECRET!;
+    for (const scope of [
+      `account:${rateLimitedUser.username.toLowerCase()}`,
+      'ip:127.0.0.1',
+    ]) {
+      loginThrottleKeys.push(createHmac('sha256', jwtSecret).update(scope).digest('hex'));
+    }
+    for (let attempt = 1; attempt < 15; attempt += 1) {
+      expectStatus(
+        await api('/core/auth/login', {
+          method: 'POST',
+          body: { username: rateLimitedUser.username, password: 'wrong-test-password' },
+        }),
+        401,
+        `percobaan password salah ke-${attempt} harus tetap menjadi kegagalan autentikasi biasa`,
+      );
+    }
+    const lockout = await api('/core/auth/login', {
+      method: 'POST',
+      body: { username: rateLimitedUser.username, password: 'wrong-test-password' },
+    });
+    expectStatus(lockout, 429, 'percobaan salah ke-15 harus mengaktifkan pembatasan login');
+    assert.ok(Number(lockout.headers.get('retry-after')) > 0, '429 harus menyertakan Retry-After');
+    expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: rateLimitedUser.username, password },
+      }),
+      429,
+      'password benar tidak boleh melewati lockout aktif',
+    );
+    const expiredLockout = await prisma.coreLoginThrottle.updateMany({
+      where: { key: loginThrottleKeys[0] },
+      data: {
+        windowStartedAt: new Date(Date.now() - 16 * 60 * 1000),
+        lockedUntil: new Date(Date.now() - 1000),
+      },
+    });
+    assert.equal(expiredLockout.count, 1, 'lockout harus tersimpan persisten untuk diuji masa berlakunya');
+    expectStatus(
+      await api('/core/auth/login', {
+        method: 'POST',
+        body: { username: rateLimitedUser.username, password },
+      }),
+      201,
+      'login sah harus kembali diizinkan setelah lockout 15 menit berakhir',
+    );
 
     const adminLogin = expectStatus(
       await api('/core/auth/login', {
@@ -511,7 +569,7 @@ async function run() {
     );
 
     console.log(
-      'PASS: CORE auth/master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
+      'PASS: CORE login lockout (429) dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
     );
   } finally {
     try {
