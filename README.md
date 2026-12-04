@@ -41,7 +41,15 @@ Sistem dibagi ke dalam sembilan modul inti sesuai spesifikasi arsitektur dan bas
 
 ---
 
-## 4. Peran AI & Tata Kelola Pengembangan
+## 4. Prototype UI Terpisah
+
+Route [`/prototype`](apps/web/src/app/prototype/page.tsx) mengemas prototype interaktif sebagai halaman terpisah di frontend Next.js. Route ini memakai data fiktif dan state lokal browser saja; ia tidak memanggil API NestJS, tidak menulis ke database, dan tidak menggantikan dashboard `/dashboard` yang tetap memakai koneksi API yang sudah ada. Checklist perilaku UI demo dan gerbang integrasinya ada di [`TODO.md`](TODO.md), sebagai pelengkap dokumen ini dan [`docs/blueprint.md`](docs/blueprint.md)—bukan pengganti roadmap teknis, spesifikasi domain, atau kriteria go-live.
+
+Gunakan hanya data sintetis di halaman prototype. Alur demo seperti resep, dispensing, tagihan, laboratorium, dan pengingat bukan transaksi klinik operasional; integrasi ke API memerlukan kontrak, otorisasi, pengujian, dan persetujuan terpisah.
+
+---
+
+## 5. Peran AI & Tata Kelola Pengembangan
 
 Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap penting:
 
@@ -51,7 +59,7 @@ Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap pent
 
 ---
 
-## 5. Alur Kerja Pengembangan & Repositori
+## 6. Alur Kerja Pengembangan & Repositori
 
 1. Tetapkan kebutuhan, alur kerja nyata, keputusan arsitektur, dan definisi penerimaan (`docs/PRD.md`, `docs/architecture.md`, `docs/architecture-decision.md`, `docs/database-schema.md`, `docs/technology-stack.md`).
 2. Susun dan validasi spesifikasi kesembilan domain di `docs/specs/` bersama penanggung jawab klinis dan administrasi.
@@ -62,7 +70,7 @@ Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap pent
 
 ---
 
-## 6. Prinsip Keamanan & Kepatuhan Data
+## 7. Prinsip Keamanan & Kepatuhan Data
 
 * **Data dummy selama pengembangan:** Dilarang memasukkan data pasien asli (NIK, nomor kartu BPJS, nama/alamat nyata, rekam medis) ke prompt AI, seed, fixture, log, atau repository pengembangan.
 * **Perlindungan kredensial:** Jangan pernah men-*commit* password, secret key, token, atau file `.env` berisi rahasia. Gunakan secret store dan kredensial sandbox saat pengujian integrasi.
@@ -75,7 +83,7 @@ Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu 
 
 ---
 
-## 7. Roadmap Penyelesaian hingga Siap Diaplikasikan
+## 8. Roadmap Penyelesaian hingga Siap Diaplikasikan
 
 Roadmap berikut adalah urutan kerja dan kriteria penerimaan, bukan pernyataan bahwa seluruh fitur sudah selesai. Status di bawah merupakan snapshot saat roadmap ditulis; ubah setelah setiap PR, UAT, atau keputusan klinik.
 
@@ -178,7 +186,7 @@ Pertimbangkan rawat inap, manajemen tempat tidur, CPPT multi-hari, gizi, klaim/I
 
 ---
 
-## 8. Urutan Prioritas Pekerjaan Berikutnya
+## 9. Urutan Prioritas Pekerjaan Berikutnya
 
 1. Review dan selesaikan PR fitur yang memuat modul, baseline migrasi, integration test, serta CI; pertahankan PR keamanan terpisah dan merge hanya setelah review pemilik repo.
 2. Tutup gap alur `CORE`/`PAT`/`REG`/`CLN` dengan test lintas modul dan validasi UI bersama petugas klinik.
@@ -188,7 +196,7 @@ Pertimbangkan rawat inap, manajemen tempat tidur, CPPT multi-hari, gizi, klaim/I
 6. Siapkan staging, backup/restore drill, observability, pelatihan, dan dokumen operasi sebelum pilot.
 7. Jadwalkan go-live hanya setelah gerbang Fase 9 dan 10 disetujui pemilik klinik.
 
-## 9. Definisi “Siap Diaplikasikan”
+## 10. Definisi “Siap Diaplikasikan”
 
 Aplikasi baru dapat disebut siap operasional setelah seluruh syarat berikut dibuktikan, bukan hanya karena berhasil dibangun:
 
