@@ -37,7 +37,8 @@ const registrationIds: string[] = [];
 const loginThrottleKeys: string[] = [];
 
 let clinicUnitId: string | undefined;
-let patientId: string | undefined;
+const patientIds: string[] = [];
+const appointmentIds: string[] = [];
 let encounterId: string | undefined;
 let medicineId: string | undefined;
 let app: NestExpressApplication | undefined;
@@ -129,9 +130,12 @@ async function cleanup() {
     await prisma.regQueue.deleteMany({ where: { registrationId: { in: registrationIds } } });
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
   }
-  if (patientId) {
-    await prisma.patPatientIdentity.deleteMany({ where: { patientId } });
-    await prisma.patPatient.deleteMany({ where: { id: patientId } });
+  if (appointmentIds.length) {
+    await prisma.regAppointment.deleteMany({ where: { id: { in: appointmentIds } } });
+  }
+  if (patientIds.length) {
+    await prisma.patPatientIdentity.deleteMany({ where: { patientId: { in: patientIds } } });
+    await prisma.patPatient.deleteMany({ where: { id: { in: patientIds } } });
   }
   if (clinicUnitId) {
     await prisma.coreClinicUnit.deleteMany({ where: { id: clinicUnitId } });
@@ -418,7 +422,7 @@ async function run() {
       201,
       'REGISTRATION harus dapat membuat master pasien PAT',
     );
-    patientId = patient.id;
+    patientIds.push(patient.id);
     assert.match(patient.mrn, /^RM-\d{6}$/);
     assert.equal(patient.isDummy, true);
     assert.equal(patient.identities[0].identityNumber, dummyIdentity);
@@ -447,45 +451,85 @@ async function run() {
     const registrationDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
       .toISOString()
       .slice(0, 10);
-    const visit = expectStatus(
-      await api('/reg/registrations', {
+    const additionalPatients = await Promise.all(
+      [registrationToken, adminToken].map((token, index) => api('/pat/patients', {
         method: 'POST',
-        token: registrationToken,
-        body: {
-          patientId: patient.id,
-          polyclinicId: clinic.id,
-          registrationDate,
-          visitType: 'NEW_VISIT',
-          payerType: 'SELF_PAY',
-          chiefComplaint: 'Keluhan dummy untuk validasi alur klinik',
-        },
-      }),
-      201,
-      'pasien PAT harus dapat didaftarkan ke kunjungan REG',
+        token,
+        body: { fullName: `Dummy Concurrent Patient ${index} ${suffix}`, gender: 'UNKNOWN', birthDate: '2000-01-15' },
+      })),
     );
-    registrationIds.push(visit.id);
+    patientIds.push(...additionalPatients.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const [firstAdditional, secondAdditional] = additionalPatients.map((result) =>
+      expectStatus(result, 201, 'pembuatan pasien bersamaan harus sama-sama berhasil'),
+    );
+    assert.equal(new Set([patient.mrn, firstAdditional.mrn, secondAdditional.mrn]).size, 3);
+
+    const registrationPayload = {
+      patientId: patient.id,
+      polyclinicId: clinic.id,
+      registrationDate,
+      visitType: 'NEW_VISIT',
+      payerType: 'SELF_PAY',
+      chiefComplaint: 'Keluhan dummy untuk validasi alur klinik',
+    };
+    const register = (token: string, body: object) => api('/reg/registrations', { method: 'POST', token, body });
+    const competingVisits = await Promise.all([
+      register(registrationToken, registrationPayload),
+      register(adminToken, registrationPayload),
+    ]);
+    registrationIds.push(...competingVisits.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    assert.deepEqual(competingVisits.map(({ status }) => status).sort(), [201, 409]);
+    const visit = competingVisits.find(({ status }) => status === 201)!.body;
     assert.match(visit.registrationNumber, /^REG-\d{8}-\d{4}$/);
     assert.equal(visit.status, 'REGISTERED');
     assert.equal(visit.patient.id, patient.id);
     assert.equal(visit.patient.allergiesNote, patient.allergiesNote);
     assert.equal(visit.queue.status, 'WAITING');
     assert.match(visit.queue.displayNumber, /^[A-Z0-9]+-\d{3}$/);
+    assert.equal(await prisma.regRegistration.count({
+      where: { patientId: patient.id, polyclinicId: clinic.id, registrationDate: new Date(registrationDate) },
+    }), 1);
 
-    expectStatus(
-      await api('/reg/registrations', {
+    const independentVisits = await Promise.all([
+      register(registrationToken, { ...registrationPayload, patientId: firstAdditional.id }),
+      register(adminToken, { ...registrationPayload, patientId: secondAdditional.id }),
+    ]);
+    registrationIds.push(...independentVisits.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const additionalVisits = independentVisits.map((result) => expectStatus(result, 201, 'registrasi pasien berbeda harus berhasil'));
+    assert.equal(new Set([visit, ...additionalVisits].map((item) => item.registrationNumber)).size, 3);
+    assert.deepEqual(additionalVisits.map((item) => item.queue.queueNumber).sort((a, b) => a - b), [
+      visit.queue.queueNumber + 1, visit.queue.queueNumber + 2,
+    ]);
+
+    const additionalVisit = expectStatus(await register(adminToken, {
+      ...registrationPayload, patientId: firstAdditional.id, forceDuplicateSameDay: true,
+    }), 201, 'permintaan registrasi ganda yang eksplisit tetap tersedia');
+    registrationIds.push(additionalVisit.id);
+    assert.equal(additionalVisit.queue.queueNumber, visit.queue.queueNumber + 3);
+
+    const appointments = await Promise.all(
+      [registrationToken, adminToken].map((token) => api('/reg/appointments', {
         method: 'POST',
-        token: registrationToken,
+        token,
         body: {
-          patientId: patient.id,
-          polyclinicId: clinic.id,
-          registrationDate,
-          visitType: 'NEW_VISIT',
-          payerType: 'SELF_PAY',
+          patientId: firstAdditional.id, polyclinicId: clinic.id,
+          scheduledDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
         },
-      }),
-      409,
-      'registrasi aktif ganda pasien pada hari/poli yang sama harus ditolak',
+      })),
     );
+    appointmentIds.push(...appointments.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const [firstAppointment, secondAppointment] = appointments.map((result) =>
+      expectStatus(result, 201, 'pembuatan janji temu bersamaan harus sama-sama berhasil'),
+    );
+    assert.notEqual(firstAppointment.appointmentCode, secondAppointment.appointmentCode);
+    const checkIns = await Promise.all(
+      [registrationToken, adminToken].map((token) => api(`/reg/appointments/${firstAppointment.id}/check-in`, {
+        method: 'POST', token,
+      })),
+    );
+    registrationIds.push(...checkIns.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    assert.deepEqual(checkIns.map(({ status }) => status).sort(), [201, 409]);
+    assert.equal(await prisma.regRegistration.count({ where: { appointmentId: firstAppointment.id } }), 1);
 
     const bpjsVisitPayload = {
       patientId: patient.id,
@@ -857,7 +901,7 @@ async function run() {
       'ADMIN harus dapat meninjau audit lintas modul',
     );
     const relevantAuditLogs = auditLogs.filter((entry: any) =>
-      [clinicUnitId, patientId, registrationIds[0], encounterId].includes(entry.entityId),
+      [clinicUnitId, patient.id, visit.id, encounterId].includes(entry.entityId),
     );
     const auditedModules = new Set(relevantAuditLogs.map((entry: any) => entry.moduleCode));
     for (const moduleCode of ['CORE', 'PAT', 'REG', 'CLN']) {
@@ -869,7 +913,7 @@ async function run() {
     );
 
     console.log(
-      'PASS: CORE CORS, proxy, login lockout, rotasi sesi, logout, dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
+      'PASS: CORE CORS, proxy, login lockout, rotasi sesi, logout, dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean serentak → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
     );
   } finally {
     try {
