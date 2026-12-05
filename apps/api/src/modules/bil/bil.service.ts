@@ -285,6 +285,8 @@ export class BilService {
   }
 
   async recordPayment(id: string, dto: CreatePaymentDto, actorId: string, ip?: string) {
+    const amount = new Prisma.Decimal(dto.amount);
+    const notes = dto.notes?.trim() || null;
     const referenceNumber = dto.referenceNumber?.trim() || null;
     if (dto.paymentMethod !== 'CASH' && !referenceNumber) {
       throw new BadRequestException('Nomor referensi wajib untuk pembayaran non-tunai/klaim');
@@ -293,10 +295,24 @@ export class BilService {
       await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM bil_invoices WHERE id = ${id} FOR UPDATE`;
       const invoice = await tx.bilInvoice.findUnique({ where: { id } });
       if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');
+      const previousPayment = await tx.bilPayment.findUnique({
+        where: { invoiceId_idempotencyKey: { invoiceId: id, idempotencyKey: dto.idempotencyKey } },
+      });
+      if (previousPayment) {
+        if (
+          !previousPayment.amount.equals(amount) ||
+          previousPayment.paymentMethod !== dto.paymentMethod ||
+          previousPayment.referenceNumber !== referenceNumber ||
+          previousPayment.notes !== notes
+        ) {
+          throw new ConflictException('Kunci idempotensi sudah digunakan untuk pembayaran dengan rincian berbeda');
+        }
+        return tx.bilInvoice.findUniqueOrThrow({ where: { id }, include: INVOICE_INCLUDE });
+      }
+
       if (invoice.status === 'VOID') throw new ConflictException('Pembayaran tidak dapat dicatat pada invoice VOID');
       if (invoice.status === 'DRAFT') throw new ConflictException('Invoice harus diterbitkan sebelum menerima pembayaran');
 
-      const amount = new Prisma.Decimal(dto.amount);
       const remaining = new Prisma.Decimal(invoice.totalAmount).sub(invoice.paidAmount);
       if (amount.lessThanOrEqualTo(0)) throw new BadRequestException('Nominal pembayaran harus lebih dari 0');
       if (amount.greaterThan(remaining)) throw new BadRequestException('Nominal pembayaran melebihi sisa tagihan');
@@ -309,10 +325,11 @@ export class BilService {
         data: {
           receiptNumber,
           invoiceId: invoice.id,
+          idempotencyKey: dto.idempotencyKey,
           paymentMethod: dto.paymentMethod,
           amount,
           referenceNumber,
-          notes: dto.notes?.trim() || null,
+          notes,
           receivedBy: actorId,
         },
       });
@@ -328,7 +345,7 @@ export class BilService {
         status,
       }, ip);
       return tx.bilInvoice.findUniqueOrThrow({ where: { id }, include: INVOICE_INCLUDE });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async voidInvoice(id: string, reason: string, actorId: string, ip?: string) {

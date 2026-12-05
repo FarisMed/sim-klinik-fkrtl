@@ -771,6 +771,23 @@ async function run() {
     );
     assert.ok(history.some((item: any) => item.id === encounterId));
 
+    const invoice = expectStatus(
+      await api('/bil/invoices/generate', {
+        method: 'POST', token: cashierToken,
+        body: { registrationId: visit.id, registrationFee: 100 },
+      }),
+      201,
+      'kasir dapat menerbitkan invoice untuk uji kontrak pembayaran',
+    );
+    expectStatus(
+      await api(`/bil/invoices/${invoice.id}/payments`, {
+        method: 'POST', token: cashierToken, body: { paymentMethod: 'CASH', amount: 25 },
+      }),
+      400,
+      'API pembayaran mewajibkan idempotency key',
+    );
+    assert.equal(await prisma.bilPayment.count({ where: { invoiceId: invoice.id } }), 0);
+
     const auditLogs = expectStatus(
       await api('/core/audit-logs?limit=200', { token: adminToken }),
       200,
