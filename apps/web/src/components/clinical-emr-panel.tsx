@@ -2,6 +2,7 @@
 
 import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
+import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem } from '../lib/reg-api';
 import {
   createEncounterAddendum,
@@ -26,26 +27,27 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
   const [queues, setQueues] = useState<QueueItem[]>([]);
   const [selectedRegId, setSelectedRegId] = useState('');
   const [encounter, setEncounter] = useState<EncounterItem | null>(null);
+  const [loadedRegistrationId, setLoadedRegistrationId] = useState('');
 
   // TTV / Vital Signs (Asesmen Perawat)
-  const [systolicBp, setSystolicBp] = useState('120');
-  const [diastolicBp, setDiastolicBp] = useState('80');
-  const [heartRate, setHeartRate] = useState('82');
-  const [respiratory, setRespiratory] = useState('18');
-  const [temperatureC, setTemperatureC] = useState('36.6');
-  const [spo2, setSpo2] = useState('99');
-  const [weightKg, setWeightKg] = useState('60');
-  const [heightCm, setHeightCm] = useState('165');
+  const [systolicBp, setSystolicBp] = useState('');
+  const [diastolicBp, setDiastolicBp] = useState('');
+  const [heartRate, setHeartRate] = useState('');
+  const [respiratory, setRespiratory] = useState('');
+  const [temperatureC, setTemperatureC] = useState('');
+  const [spo2, setSpo2] = useState('');
+  const [weightKg, setWeightKg] = useState('');
+  const [heightCm, setHeightCm] = useState('');
 
   // SOAP & Diagnosis / Tindakan (Dokter)
   const [subjective, setSubjective] = useState('');
   const [objective, setObjective] = useState('');
   const [assessment, setAssessment] = useState('');
   const [plan, setPlan] = useState('');
-  const [icd10Code, setIcd10Code] = useState('J06.9');
-  const [icd10Name, setIcd10Name] = useState('Acute upper respiratory infection, unspecified');
-  const [procedureName, setProcedureName] = useState('Konsultasi & Pemeriksaan Dokter Spesialis');
-  const [procedurePrice, setProcedurePrice] = useState('150000');
+  const [icd10Code, setIcd10Code] = useState('');
+  const [icd10Name, setIcd10Name] = useState('');
+  const [procedureName, setProcedureName] = useState('');
+  const [procedurePrice, setProcedurePrice] = useState('');
 
   // Addendum pasca-sign
   const [addendumReason, setAddendumReason] = useState('');
@@ -73,57 +75,52 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
     }
   }, [token, todayStr, selectedRegId]);
 
-  const loadEncounter = useCallback(
-    async (regId: string) => {
-      if (!regId) {
-        setEncounter(null);
-        return;
-      }
-      setError(null);
-      try {
-        const data = await fetchEncounterByRegistration(token, regId);
-        setEncounter(data);
-        if (data) {
-          setSubjective(data.subjective ?? '');
-          setObjective(data.objective ?? '');
-          setAssessment(data.assessment ?? '');
-          setPlan(data.plan ?? '');
-          if (data.diagnoses.length > 0) {
-            setIcd10Code(data.diagnoses[0].icd10Code);
-            setIcd10Name(data.diagnoses[0].icd10Name);
-          }
-          if (data.procedures.length > 0) {
-            setProcedureName(data.procedures[0].procedureName);
-            setProcedurePrice(String(data.procedures[0].unitPrice));
-          }
-        } else {
-          setSubjective('');
-          setObjective('');
-          setAssessment('');
-          setPlan('');
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal memuat encounter');
-      }
-    },
-    [token],
-  );
-
   useEffect(() => {
     void loadQueues();
   }, [loadQueues]);
 
   useEffect(() => {
-    void loadEncounter(selectedRegId);
-  }, [selectedRegId, loadEncounter]);
+    if (!selectedRegId) return;
+    let active = true;
+    setLoadedRegistrationId('');
+    setEncounter(null);
+    setError(null);
+    setSystolicBp('');
+    setDiastolicBp('');
+    setHeartRate('');
+    setRespiratory('');
+    setTemperatureC('');
+    setSpo2('');
+    setWeightKg('');
+    setHeightCm('');
 
-  async function handleSaveEncounter(e: React.FormEvent) {
+    void fetchEncounterByRegistration(token, selectedRegId).then((data) => {
+      if (!active) return;
+      setEncounter(data);
+      setSubjective(data?.subjective ?? '');
+      setObjective(data?.objective ?? '');
+      setAssessment(data?.assessment ?? '');
+      setPlan(data?.plan ?? '');
+      setIcd10Code(data?.diagnoses[0]?.icd10Code ?? '');
+      setIcd10Name(data?.diagnoses[0]?.icd10Name ?? '');
+      setProcedureName(data?.procedures[0]?.procedureName ?? '');
+      setProcedurePrice(String(data?.procedures[0]?.unitPrice ?? ''));
+      setLoadedRegistrationId(selectedRegId);
+    }).catch((err: unknown) => {
+      if (active) setError(err instanceof Error ? err.message : 'Gagal memuat encounter');
+    });
+    return () => { active = false; };
+  }, [selectedRegId, token]);
+
+  async function handleSaveEncounter(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!selectedRegId) {
       setError('Pilih kunjungan pasien terlebih dahulu');
       return;
     }
 
+    if (loadedRegistrationId !== selectedRegId) return;
+    const form = new FormData(e.currentTarget);
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -143,7 +140,9 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
         },
       };
       if (canEditDoctorSections) {
+        const obstetricAssessment = readObstetricFields(form, encounter?.obstetricAssessment);
         Object.assign(payload, {
+          obstetricAssessment,
           subjective,
           objective,
           assessment,
@@ -392,6 +391,14 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                 </div>
               </div>
 
+              {loadedRegistrationId === selectedRegId && (
+                <ObstetricFields
+                  key={selectedRegId}
+                  assessment={encounter?.obstetricAssessment}
+                  readOnly={!canEditDoctorSections || isLocked}
+                />
+              )}
+
               {canEditDoctorSections && (
                 <>
                   <div>
@@ -512,7 +519,7 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || loadedRegistrationId !== selectedRegId}
                     style={{
                       padding: '9px 16px',
                       borderRadius: 6,

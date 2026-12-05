@@ -662,16 +662,54 @@ async function run() {
     );
     assert.equal(unassignedEncounter.practitioner, null, 'pencatatan TTV saja tidak menetapkan dokter penanggung jawab');
 
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: nurseToken,
+        body: { registrationId: visit.id, obstetricAssessment: { gravida: 2 } },
+      }),
+      403,
+      'perawat tidak dapat mengubah asesmen obstetri',
+    );
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: doctorToken,
+        body: { registrationId: visit.id, obstetricAssessment: { hpht: '2026-02-30', gestationalAgeDays: 7 } },
+      }),
+      400,
+      'tanggal HPHT dan komponen hari usia kehamilan harus divalidasi',
+    );
+    const obstetricAssessment = {
+      hpht: '2026-05-04',
+      gravida: 2, para: 1, abortus: 0,
+      gestationalAgeWeeks: 22, gestationalAgeDays: 3,
+      fundalHeightCm: 21.5, fetalHeartRateBpm: 144,
+      ultrasoundFindings: 'Temuan USG sintetis untuk uji integrasi.',
+    };
+
     const doctorDraft = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
         token: doctorToken,
-        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis' },
+        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis', obstetricAssessment },
       }),
       201,
       'dokter pertama harus dapat mengklaim encounter baru dengan mencatat draft SOAP',
     );
     assert.equal(doctorDraft.practitioner.id, doctor.id);
+    const savedAssessment = doctorDraft.obstetricAssessment;
+    assert.deepEqual({
+      ...savedAssessment,
+      hpht: savedAssessment.hpht.slice(0, 10),
+      fundalHeightCm: Number(savedAssessment.fundalHeightCm),
+    }, { encounterId, ...obstetricAssessment });
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: otherDoctorToken,
+        body: { registrationId: visit.id, obstetricAssessment: { fetalHeartRateBpm: 150 } },
+      }),
+      403,
+      'dokter lain tidak dapat mengubah asesmen obstetri encounter ini',
+    );
     expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
       400,
@@ -686,6 +724,7 @@ async function run() {
           registrationId: visit.id,
           subjective: 'Keluhan sintetis yang dinilai dokter',
           objective: 'Temuan pemeriksaan dummy',
+          obstetricAssessment: { fetalHeartRateBpm: 146 },
           assessment: 'Assessment sintetis untuk test; bukan rekomendasi klinis',
           plan: 'Plan dummy tanpa terapi nyata',
           diagnoses: [
@@ -780,6 +819,7 @@ async function run() {
     assert.equal(reread.vitalSigns.length, 4);
     assert.equal(reread.subjective, 'Keluhan sintetis yang dinilai dokter');
     assert.equal(reread.diagnoses[0].icd10Code, 'J06.9');
+    assert.deepEqual(reread.obstetricAssessment, { ...savedAssessment, fetalHeartRateBpm: 146 });
 
     for (const [roleName, token] of [
       ['REGISTRATION', registrationToken],
@@ -841,7 +881,7 @@ async function run() {
       await api('/cln/encounters', {
         method: 'POST',
         token: doctorToken,
-        body: { registrationId: visit.id, plan: 'Perubahan langsung pasca-sign harus ditolak' },
+        body: { registrationId: visit.id, obstetricAssessment: { ultrasoundFindings: 'Perubahan pasca-sign' } },
       }),
       409,
       'rekam medis SIGNED harus terkunci dari perubahan langsung',
@@ -861,6 +901,7 @@ async function run() {
     );
     assert.equal(amended.status, 'AMENDED');
     assert.equal(amended.addendums.length, 1);
+    assert.deepEqual(amended.obstetricAssessment, reread.obstetricAssessment);
 
     const assignedVisit = expectStatus(
       await api('/reg/registrations', {

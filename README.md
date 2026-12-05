@@ -89,6 +89,12 @@ Isi `TRUSTED_PROXY_CIDRS` hanya dengan alamat reverse proxy yang menerima koneks
 
 Terapkan migrasi Prisma sebelum menyalakan API baru. Access token berlaku 15 menit, sesi web dapat diperbarui hingga 8 jam sejak login, dan logout mencabut sesi di server. Pengguna dengan token versi lama perlu login kembali.
 
+### Alur klinik OBGYN
+
+- Seed baru menyediakan `POLI-OBGYN` (Poli Kebidanan dan Kandungan). Untuk membuat akun Sp.OG saat provisioning, isi `OBGYN_DOCTOR_EMAIL`, `OBGYN_DOCTOR_NAME`, dan `OBGYN_DOCTOR_PASSWORD`. Seed tidak mengubah akun dokter atau poli lama yang telah dipakai.
+- Setelah migrasi Prisma, RME menyediakan HPHT, G/P/A, usia kehamilan, TFU, DJJ, dan temuan USG per kunjungan. Usia kehamilan diisi petugas klinis dan perubahan pasca-tanda tangan memakai addendum.
+- Pada modul pendaftaran, buat atau pilih janji temu, konfirmasi persetujuan pasien, lalu salin draf pengingat untuk dikirim manual melalui WhatsApp. Draf memuat jadwal kunjungan. Pengiriman dan persetujuan tidak dicatat oleh aplikasi, dan alur ini belum terhubung ke WhatsApp Business API.
+
 ---
 
 ## 8. Roadmap Penyelesaian hingga Siap Diaplikasikan
