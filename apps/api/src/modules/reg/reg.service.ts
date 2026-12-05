@@ -234,7 +234,6 @@ export class RegService {
           visitType: dto.visitType ?? 'NEW_VISIT',
           careType: 'OUTPATIENT',
           payerType: dto.payerType ?? 'SELF_PAY',
-          bpjsSepNumber: dto.bpjsSepNumber?.trim() ?? null,
           chiefComplaint: dto.chiefComplaint?.trim() ?? null,
           status: 'REGISTERED',
           isDummy: true,
