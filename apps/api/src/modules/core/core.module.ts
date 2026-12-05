@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { ACCESS_TOKEN_SECONDS, AuthSessionService } from './auth-session.service';
 import { CoreController } from './core.controller';
 import { CoreService } from './core.service';
 import { AuditService } from './audit.service';
@@ -20,13 +21,13 @@ import { PrismaModule } from '../../prisma/prisma.module';
         }
         return {
           secret,
-          signOptions: { expiresIn: '8h' },
+          signOptions: { expiresIn: ACCESS_TOKEN_SECONDS },
         };
       },
     }),
   ],
   controllers: [CoreController],
-  providers: [CoreService, AuditService, JwtAuthGuard, RolesGuard],
+  providers: [CoreService, AuthSessionService, AuditService, JwtAuthGuard, RolesGuard],
   exports: [CoreService, AuditService, JwtAuthGuard, RolesGuard, JwtModule],
 })
 export class CoreModule {}

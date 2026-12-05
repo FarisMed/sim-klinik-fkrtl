@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useCoreSession } from '../../lib/use-core-session';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
 import { PatientPanel } from '../../components/patient-panel';
 import { RegistrationQueuePanel } from '../../components/registration-queue-panel';
@@ -26,7 +28,7 @@ import {
   fetchBpjsTasks,
 } from '../../lib/bpjs-api';
 import { SatuSehatSyncItem, fetchSatuSehatSyncs } from '../../lib/ss-api';
-import { ClinicUnit, fetchClinicUnits, fetchCurrentUser } from '../../lib/core-api';
+import { ClinicUnit, fetchClinicUnits } from '../../lib/core-api';
 import {
   ExecutiveKpis,
   PolyclinicVisitStat,
@@ -38,15 +40,23 @@ import {
   fetchTopDiagnoses,
 } from '../../lib/bi-api';
 
-const TOKEN_STORAGE_KEY = 'sim_klinik_access_token';
-
 export default function ClinicDashboardPage() {
-  const [token, setToken] = useState('');
+  const { session, restoring, logout } = useCoreSession();
+  if (!session) {
+    return (
+      <main className="max-w-2xl mx-auto p-6">
+        {restoring ? 'Memulihkan sesi…' : <Link className="underline" href="/">Masuk untuk membuka dashboard</Link>}
+      </main>
+    );
+  }
+  return <ClinicDashboard key={session.user.id} token={session.accessToken} roleCode={session.user.roleCode} logout={logout} />;
+}
+
+function ClinicDashboard({ token, roleCode, logout }: { token: string; roleCode: string; logout: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [loading, setLoading] = useState(false);
-  const [roleCode, setRoleCode] = useState('');
   const [units, setUnits] = useState<ClinicUnit[]>([]);
-  const [authLoading, setAuthLoading] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
@@ -63,43 +73,13 @@ export default function ClinicDashboardPage() {
   const [revenue, setRevenue] = useState<RevenueBreakdownResponse | null>(null);
 
   useEffect(() => {
-    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : '';
-    if (saved) setToken(saved);
-  }, []);
-
-  useEffect(() => {
-    if (!token.trim()) {
-      setRoleCode('');
-      setUnits([]);
-      setAuthError(null);
-      setAuthLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setRoleCode('');
-    setUnits([]);
-    setAuthLoading(true);
-    setAuthError(null);
-    Promise.all([fetchCurrentUser(token), fetchClinicUnits(token)])
-      .then(([currentUser, clinicUnits]) => {
-        if (cancelled) return;
-        setRoleCode(currentUser.role.code);
-        setUnits(clinicUnits);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setRoleCode('');
-        setUnits([]);
-        setAuthError(err instanceof Error ? err.message : 'Gagal memvalidasi sesi pengguna');
-      })
-      .finally(() => {
-        if (!cancelled) setAuthLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    let active = true;
+    void fetchClinicUnits(token).then((clinicUnits) => {
+      if (active) setUnits(clinicUnits);
+    }).catch(() => {
+      if (active) setAuthError('Gagal memuat daftar unit layanan.');
+    });
+    return () => { active = false; };
   }, [token]);
 
   useEffect(() => {
@@ -113,14 +93,15 @@ export default function ClinicDashboardPage() {
     if (allowed && !allowed.includes(roleCode)) setActiveTab('overview');
   }, [activeTab, roleCode]);
 
-  function handleSaveToken(val: string) {
-    setToken(val);
-    if (typeof window !== 'undefined') {
-      if (val.trim()) {
-        window.localStorage.setItem(TOKEN_STORAGE_KEY, val.trim());
-      } else {
-        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-      }
+  async function handleLogout() {
+    setLoggingOut(true);
+    setAuthError(null);
+    try {
+      await logout();
+    } catch {
+      setAuthError('Gagal mengakhiri sesi. Coba kembali.');
+    } finally {
+      setLoggingOut(false);
     }
   }
 
@@ -204,13 +185,14 @@ export default function ClinicDashboardPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="password"
-                value={token}
-                onChange={(e) => handleSaveToken(e.target.value)}
-                placeholder="Paste Bearer JWT Token..."
-                className="w-56 sm:w-64 px-3 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleLogout}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold"
+              >
+                {loggingOut ? 'Mengakhiri sesi…' : 'Keluar'}
+              </button>
               <button
                 type="button"
                 disabled={loading || !token.trim()}
@@ -222,14 +204,9 @@ export default function ClinicDashboardPage() {
             </div>
           </header>
 
-          {!token.trim() && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              Masukkan <strong>Bearer JWT Token</strong> dari endpoint login (`/api/v1/core/auth/login`) pada kolom di kanan atas untuk memuat data real-time dari API.
-            </div>
-          )}
           {authError && (
             <div role="alert" className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-sm">
-              Sesi tidak dapat divalidasi: {authError}. Periksa token atau login kembali.
+              {authError}
             </div>
           )}
 
@@ -335,27 +312,12 @@ export default function ClinicDashboardPage() {
             </div>
           )}
 
-          {activeTab === 'patients' && (authLoading || !roleCode) && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul pasien.'}
-            </div>
-          )}
           {activeTab === 'patients' && roleCode && <PatientPanel token={token} roleCode={roleCode} />}
 
-          {activeTab === 'registration' && (authLoading || !roleCode) && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul pendaftaran.'}
-            </div>
-          )}
           {activeTab === 'registration' && roleCode && (
             <RegistrationQueuePanel token={token} roleCode={roleCode} units={units} />
           )}
 
-          {activeTab === 'clinical' && (authLoading || !roleCode) && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              {authLoading ? 'Memvalidasi sesi pengguna...' : 'Masukkan token yang valid untuk membuka modul klinis.'}
-            </div>
-          )}
           {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} />}
 
           {activeTab === 'pharmacy' && (
