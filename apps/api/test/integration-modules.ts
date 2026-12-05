@@ -1,5 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { PrismaClient } from '@prisma/client';
+import { clinicDate, clinicDayStart, DAY_MS } from '../src/clinic-date';
 import { BilService } from '../src/modules/bil/bil.service';
 import { PhaService } from '../src/modules/pha/pha.service';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -16,9 +17,8 @@ const prisma = new PrismaClient();
 const pha = new PhaService(prisma as unknown as PrismaService);
 const bil = new BilService(prisma as unknown as PrismaService);
 const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
-const today = new Date();
-const utcToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
-const futureDate = (days: number) => new Date(utcToday.getTime() + days * 86400000).toISOString().slice(0, 10);
+const today = clinicDate();
+const futureDate = (days: number) => new Date(today.getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
 let roleId: string | undefined;
 let actorId: string | undefined;
@@ -34,7 +34,7 @@ async function createRegistration(registrationNumber: string) {
       registrationNumber,
       patientId: patientId!,
       polyclinicId: clinicId!,
-      registrationDate: utcToday,
+      registrationDate: today,
       payerType: 'SELF_PAY',
       status: 'REGISTERED',
       isDummy: true,
@@ -146,6 +146,34 @@ async function run() {
     const concurrentlyPaid = await prisma.bilInvoice.findUniqueOrThrow({ where: { id: concurrentInvoice.id } });
     assert.ok(Number(concurrentlyPaid.paidAmount) <= Number(concurrentlyPaid.totalAmount), 'pembayaran bersamaan tidak boleh melampaui total invoice');
     assert.equal(concurrentPayments.filter((result) => result.status === 'fulfilled').length, 1, 'hanya satu pembayaran 60 dari dua permintaan bersamaan yang boleh diterima');
+
+    const reportDate = '2026-06-02';
+    const midnightWib = new Date('2026-06-01T17:00:00.000Z');
+    const beforeMidnightWib = new Date('2026-06-01T16:59:59.999Z');
+    const nextMidnightWib = new Date('2026-06-02T17:00:00.000Z');
+    assert.equal(clinicDate(beforeMidnightWib).toISOString().slice(0, 10), '2026-06-01');
+    assert.equal(clinicDate(midnightWib).toISOString().slice(0, 10), reportDate);
+    assert.equal(clinicDayStart(clinicDate(midnightWib)).toISOString(), midnightWib.toISOString());
+    assert.ok(invoice.invoiceNumber.startsWith(`INV-${clinicDate(invoice.createdAt).toISOString().slice(0, 10).replace(/-/g, '')}-`));
+    for (const payment of paid.payments) {
+      assert.ok(payment.receiptNumber.startsWith(`RCP-${clinicDate(payment.paidAt).toISOString().slice(0, 10).replace(/-/g, '')}-`));
+    }
+
+    await prisma.bilInvoice.update({ where: { id: invoice.id }, data: { createdAt: midnightWib } });
+    await prisma.bilPayment.update({ where: { id: partial.payments[0].id }, data: { paidAt: midnightWib } });
+    await prisma.bilPayment.update({
+      where: { id: paid.payments.find((payment) => payment.id !== partial.payments[0].id)!.id },
+      data: { paidAt: nextMidnightWib },
+    });
+    const result = await bil.dailySummary(reportDate);
+    assert.equal(result.date, reportDate);
+    assert.equal(result.totalBilled, 120);
+    assert.equal(result.totalCollected, 45);
+    assert.deepEqual((await bil.listInvoices({ date: reportDate })).map((item) => item.id), [invoice.id]);
+
+    await prisma.phaPrescription.update({ where: { id: prescription.id }, data: { createdAt: midnightWib } });
+    assert.ok((await pha.listPrescriptions({ date: reportDate })).some((item) => item.id === prescription.id));
+    assert.ok(!(await pha.listPrescriptions({ date: '2026-06-01' })).some((item) => item.id === prescription.id));
 
     const auditCount = await prisma.coreAuditLog.count({ where: { actorId: actor.id, moduleCode: { in: ['PHA', 'BIL'] } } });
     assert.ok(auditCount >= 8, 'aksi farmasi dan billing harus tercatat pada audit log');

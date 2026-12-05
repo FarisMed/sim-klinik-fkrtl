@@ -79,6 +79,8 @@ Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap pent
 
 ### Konfigurasi API lokal
 
+Untuk PostgreSQL lokal, tetapkan `POSTGRES_PASSWORD` di environment atau file `.env` di akar repo sebelum menjalankan `docker compose up -d postgres`. Compose hanya membuka port PostgreSQL di `127.0.0.1`. Gunakan sandi yang sama pada `DATABASE_URL` di `apps/api/.env`. Pada volume lama, ubah sandi role di PostgreSQL secara terpisah karena variabel Compose hanya dipakai saat inisialisasi volume.
+
 Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu buat secret JWT acak dengan `openssl rand -base64 48` dan tetapkan nilainya sebagai `JWT_SECRET`. API menolak untuk start jika secret kosong atau lebih pendek dari 32 byte. Untuk provisioning admin pertama, isi `ADMIN_EMAIL` dan `ADMIN_PASSWORD` di environment seed; password harus minimal 16 karakter. Gunakan secret manager pada server dan jangan menaruh password nyata di file contoh, dokumentasi, log, atau Git. Seed menolak konfigurasi admin yang tidak lengkap sebelum menulis ke database, dan tidak mengganti password akun admin yang sudah ada ketika dijalankan ulang. Kredensial demo lama dinonaktifkan oleh seed. Jangan pernah menambahkan file `.env` ke Git.
 
 ---

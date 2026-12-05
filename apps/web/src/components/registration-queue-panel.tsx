@@ -1,5 +1,6 @@
 'use client';
 
+import { clinicDateString } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
@@ -21,7 +22,7 @@ interface RegistrationQueuePanelProps {
 
 export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQueuePanelProps) {
   const polyclinics = units.filter((u) => u.unitType === 'POLYCLINIC');
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = clinicDateString();
 
   const [patients, setPatients] = useState<PatientItem[]>([]);
   const [queues, setQueues] = useState<QueueItem[]>([]);

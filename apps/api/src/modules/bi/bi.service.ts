@@ -1,3 +1,4 @@
+import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -20,16 +21,15 @@ export class BiService {
   }
 
   private period(query: BiQueryDto): Period {
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const today = clinicDate();
     const defaultFrom = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
     const fromValue = query.fromDate ?? query.startDate;
     const toValue = query.toDate ?? query.endDate;
     const from = fromValue ? this.parseDay(fromValue) : defaultFrom;
     const to = toValue ? this.parseDay(toValue) : today;
     if (from > to) throw new BadRequestException('Tanggal mulai tidak boleh setelah tanggal akhir');
-    if (to.getTime() - from.getTime() > 366 * 86400000) throw new BadRequestException('Rentang laporan maksimum 366 hari');
-    return { from, to, toExclusive: new Date(to.getTime() + 86400000) };
+    if (to.getTime() - from.getTime() > 366 * DAY_MS) throw new BadRequestException('Rentang laporan maksimum 366 hari');
+    return { from, to, toExclusive: new Date(to.getTime() + DAY_MS) };
   }
 
   private registrationWhere(query: BiQueryDto, period: Period): Prisma.RegRegistrationWhereInput {
@@ -59,7 +59,7 @@ export class BiService {
       this.prisma.phaPrescription.count({ where: { status: 'DISPENSED', encounter: { registration } } }),
       this.prisma.bilInvoice.aggregate({ where: invoiceWhere, _sum: { totalAmount: true, paidAmount: true, remainingAmount: true } }),
       this.prisma.bpjsSepRecord.count({ where: { status: 'ACTIVE', registration } }),
-      this.prisma.intSsMapping.count({ where: { syncedAt: { gte: period.from, lt: period.toExclusive } } }),
+      this.prisma.intSsMapping.count({ where: { syncedAt: { gte: clinicDayStart(period.from), lt: clinicDayStart(period.toExclusive) } } }),
     ]);
     return {
       period: { from: period.from.toISOString().slice(0, 10), to: period.to.toISOString().slice(0, 10) },
@@ -137,7 +137,7 @@ export class BiService {
       }),
       this.prisma.bilPayment.groupBy({
         by: ['paymentMethod'],
-        where: { invoice: { registration, status: { not: 'VOID' } }, paidAt: { gte: period.from, lt: period.toExclusive } },
+        where: { invoice: { registration, status: { not: 'VOID' } }, paidAt: { gte: clinicDayStart(period.from), lt: clinicDayStart(period.toExclusive) } },
         _sum: { amount: true },
       }),
     ]);
@@ -178,9 +178,8 @@ export class BiService {
 
   async getPerformance(query: BiQueryDto) {
     const period = this.period(query);
-    const to = new Date(period.to.getTime() + 90 * 86400000);
-    const today = new Date();
-    const todayStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const to = new Date(period.to.getTime() + 90 * DAY_MS);
+    const todayStart = clinicDate();
     const [visits, medicines, outbox, bpjsLogs] = await Promise.all([
       this.getVisitsByPolyclinic(query),
       this.prisma.phaMedicine.findMany({

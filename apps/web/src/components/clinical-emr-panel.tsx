@@ -1,5 +1,6 @@
 'use client';
 
+import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
 import { fetchQueues, QueueItem } from '../lib/reg-api';
 import {
@@ -17,7 +18,7 @@ interface ClinicalEmrPanelProps {
 }
 
 export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = clinicDateString();
   const canEditClinical = roleCode === 'ADMIN' || roleCode === 'DOCTOR' || roleCode === 'NURSE';
   const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
   const canSign = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
@@ -602,7 +603,7 @@ export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
                     {encounter.addendums.map((a) => (
                       <li key={a.id}>
                         <strong>{a.reason}:</strong> {a.addendumNote} (
-                        {new Date(a.createdAt).toLocaleString('id-ID')})
+                        {new Date(a.createdAt).toLocaleString('id-ID', { timeZone: CLINIC_TIME_ZONE })})
                       </li>
                     ))}
                   </ul>

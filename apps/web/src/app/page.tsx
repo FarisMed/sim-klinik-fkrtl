@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import {
   AuditLogItem,
   AuthUser,
@@ -190,7 +191,7 @@ export default function HomePage() {
                 <tbody>
                   {logs.map((item) => (
                     <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: 8 }}>{new Date(item.createdAt).toLocaleString('id-ID')}</td>
+                      <td style={{ padding: 8 }}>{new Date(item.createdAt).toLocaleString('id-ID', { timeZone: CLINIC_TIME_ZONE })}</td>
                       <td style={{ padding: 8 }}><code>{item.moduleCode}</code></td>
                       <td style={{ padding: 8 }}>{item.action}</td>
                       <td style={{ padding: 8 }}>{item.entityType}</td>

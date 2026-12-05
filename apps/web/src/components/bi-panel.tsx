@@ -1,5 +1,6 @@
 'use client';
 
+import { clinicDateString } from '../lib/clinic-date';
 import React, { useState } from 'react';
 import {
   ExecutiveKpis,
@@ -45,7 +46,7 @@ export function BiPanel({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `sim-klinik-${dataset}-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `sim-klinik-${dataset}-${clinicDateString()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } finally {
