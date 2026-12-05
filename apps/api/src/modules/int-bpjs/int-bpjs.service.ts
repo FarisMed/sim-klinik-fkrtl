@@ -165,7 +165,7 @@ export class IntBpjsService {
     const started = Date.now();
     const registration = await this.prisma.regRegistration.findUnique({
       where: { id: dto.registrationId },
-      include: { patient: true, polyclinic: true },
+      include: { patient: { select: { fullName: true } } },
     });
     if (!registration) {
       throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
@@ -181,42 +181,29 @@ export class IntBpjsService {
       response: { sep: { noSep: sepNumber, tglSep: sepDateOnly.toISOString().slice(0, 10), status: 'MOCK_ONLY' } },
     };
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const sepRecord = await tx.bpjsSepRecord.create({
-        data: {
-          sepNumber,
-          registrationId: registration.id,
-          noKartu: dto.noKartu,
-          nik: dto.nik ?? null,
-          pesertaNama: dto.pesertaNama ?? registration.patient.fullName,
-          hakKelas: dto.hakKelas ?? 'KELAS_2',
-          jenisPelayanan: dto.jenisPelayanan ?? 'RJTL',
-          poliTujuan: dto.poliTujuan,
-          ppkRujukan: dto.ppkRujukan ?? null,
-          noRujukan: dto.noRujukan ?? null,
-          tglRujukan: dto.tglRujukan ? new Date(dto.tglRujukan) : null,
-          diagAwal: dto.diagAwal ?? null,
-          catatan: dto.catatan ?? null,
-          sepDate: sepDateOnly,
-          status: 'ACTIVE',
-          bridgeMode: 'SANDBOX_MOCK',
-          requestPayload: this.redact(dto) as Prisma.InputJsonValue,
-          responsePayload: this.redact(responsePayload) as Prisma.InputJsonValue,
-          createdBy: actorId,
-          updatedBy: actorId,
-        },
-      });
-
-      await tx.regRegistration.update({
-        where: { id: registration.id },
-        data: {
-          payerType: 'BPJS',
-          bpjsSepNumber: sepNumber,
-          updatedBy: actorId,
-        },
-      });
-
-      return sepRecord;
+    const created = await this.prisma.bpjsSepRecord.create({
+      data: {
+        sepNumber,
+        registrationId: registration.id,
+        noKartu: dto.noKartu,
+        nik: dto.nik ?? null,
+        pesertaNama: dto.pesertaNama ?? registration.patient.fullName,
+        hakKelas: dto.hakKelas ?? 'KELAS_2',
+        jenisPelayanan: dto.jenisPelayanan ?? 'RJTL',
+        poliTujuan: dto.poliTujuan,
+        ppkRujukan: dto.ppkRujukan ?? null,
+        noRujukan: dto.noRujukan ?? null,
+        tglRujukan: dto.tglRujukan ? new Date(dto.tglRujukan) : null,
+        diagAwal: dto.diagAwal ?? null,
+        catatan: dto.catatan ?? null,
+        sepDate: sepDateOnly,
+        status: 'ACTIVE',
+        bridgeMode: 'SANDBOX_MOCK',
+        requestPayload: this.redact(dto) as Prisma.InputJsonValue,
+        responsePayload: this.redact(responsePayload) as Prisma.InputJsonValue,
+        createdBy: actorId,
+        updatedBy: actorId,
+      },
     });
 
     await this.logBridge({
@@ -270,28 +257,19 @@ export class IntBpjsService {
   async deleteSep(sepId: string, dto: DeleteSepDto, actorId: string, ip?: string) {
     this.assertMockMode();
     const started = Date.now();
-    const sep = await this.prisma.bpjsSepRecord.findUnique({ where: { id: sepId } });
+    const sep = await this.prisma.bpjsSepRecord.findUnique({ where: { id: sepId, bridgeMode: 'SANDBOX_MOCK' } });
     if (!sep) {
       throw new NotFoundException('Data SEP tidak ditemukan');
     }
     if (sep.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const res = await tx.bpjsSepRecord.update({
-        where: { id: sepId },
-        data: {
-          status: 'DELETED',
-          deleteReason: dto.deleteReason.trim(),
-          updatedBy: actorId,
-        },
-      });
-
-      await tx.regRegistration.update({
-        where: { id: sep.registrationId },
-        data: { bpjsSepNumber: null, updatedBy: actorId },
-      });
-
-      return res;
+    const updated = await this.prisma.bpjsSepRecord.update({
+      where: { id: sepId },
+      data: {
+        status: 'DELETED',
+        deleteReason: dto.deleteReason.trim(),
+        updatedBy: actorId,
+      },
     });
 
     await this.logBridge({

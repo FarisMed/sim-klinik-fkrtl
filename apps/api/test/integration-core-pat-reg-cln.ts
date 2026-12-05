@@ -23,6 +23,7 @@ if (
 
 // Secret default ini hanya untuk proses test lokal/CI yang dibatasi ke database *_test.
 process.env.JWT_SECRET ??= 'integration-test-only-secret-never-use-outside-disposable-test';
+process.env.BPJS_BRIDGE_MODE = 'SANDBOX_MOCK';
 
 const prisma = new PrismaClient();
 const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1_000_000).toString(36)}`;
@@ -113,6 +114,7 @@ async function cleanup() {
     await prisma.coreLoginThrottle.deleteMany({ where: { key: { in: loginThrottleKeys } } });
   }
   if (userIds.length) {
+    await prisma.bpjsBridgeLog.deleteMany({ where: { actorId: { in: userIds } } });
     await prisma.coreAuditLog.deleteMany({ where: { actorId: { in: userIds } } });
   }
   if (encounterId) {
@@ -421,6 +423,66 @@ async function run() {
       409,
       'registrasi aktif ganda pasien pada hari/poli yang sama harus ditolak',
     );
+
+    const bpjsVisitPayload = {
+      patientId: patient.id,
+      polyclinicId: clinic.id,
+      registrationDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
+      payerType: 'BPJS',
+    };
+    const manualSep = expectStatus(
+      await api('/reg/registrations', {
+        method: 'POST', token: registrationToken,
+        body: { ...bpjsVisitPayload, bpjsSepNumber: 'SYNTHETIC-UNVERIFIED' },
+      }),
+      400,
+      'registrasi BPJS harus menolak input SEP manual',
+    );
+    assert.ok((manualSep.message as string[]).some((message) => message.includes('bpjsSepNumber')));
+    const bpjsVisit = expectStatus(
+      await api('/reg/registrations', { method: 'POST', token: registrationToken, body: bpjsVisitPayload }),
+      201,
+      'registrasi BPJS dapat dibuat sambil menunggu SEP resmi',
+    );
+    registrationIds.push(bpjsVisit.id);
+    assert.equal(bpjsVisit.payerType, 'BPJS');
+    assert.equal(bpjsVisit.bpjsSepNumber, null);
+
+    for (const [registration, payerType] of [[visit, 'SELF_PAY'], [bpjsVisit, 'BPJS']] as const) {
+      const mockSep = expectStatus(
+        await api('/int-bpjs/vclaim/sep', {
+          method: 'POST', token: registrationToken,
+          body: { registrationId: registration.id, noKartu: '0000000000000', poliTujuan: 'DUMMY' },
+        }),
+        201,
+        'simulasi SEP harus tersedia di modul BPJS',
+      );
+      assert.equal(mockSep.bridgeMode, 'SANDBOX_MOCK');
+      assert.match(mockSep.sepNumber, /^MOCK-SEP-/);
+
+      const invoice = expectStatus(
+        await api('/bil/invoices/generate', {
+          method: 'POST', token: cashierToken, body: { registrationId: registration.id, registrationFee: 100 },
+        }),
+        201,
+        'invoice dapat dibuat tanpa menyertakan nomor SEP simulasi',
+      );
+      assert.equal(invoice.payerType, payerType);
+      assert.equal(invoice.registration.bpjsSepNumber, null);
+
+      const cancelled = expectStatus(
+        await api(`/int-bpjs/vclaim/sep/${mockSep.id}`, {
+          method: 'DELETE', token: registrationToken, body: { deleteReason: 'Pembatalan simulasi uji' },
+        }),
+        200,
+        'pembatalan simulasi hanya memengaruhi record sandbox',
+      );
+      assert.equal(cancelled.status, 'DELETED');
+      const persisted = await prisma.regRegistration.findUniqueOrThrow({ where: { id: registration.id } });
+      assert.equal(persisted.payerType, payerType);
+      assert.equal(persisted.bpjsSepNumber, null);
+      assert.equal(persisted.updatedAt.toISOString(), registration.updatedAt);
+    }
 
     expectStatus(
       await api(`/reg/queues/${visit.queue.id}/status`, {

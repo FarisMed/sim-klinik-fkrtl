@@ -68,8 +68,7 @@ export class IntBpjsController {
     return this.bpjsService.listSeps();
   }
 
-  @Post('seps')
-  @Post('vclaim/sep')
+  @Post(['seps', 'vclaim/sep'])
   @Roles('ADMIN', 'REGISTRATION')
   createSep(@Body() dto: CreateSepDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');

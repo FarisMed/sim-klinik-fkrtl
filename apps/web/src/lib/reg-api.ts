@@ -61,7 +61,6 @@ export interface CreateRegistrationPayload {
   polyclinicId: string;
   visitType?: VisitType;
   payerType?: PayerType;
-  bpjsSepNumber?: string;
   chiefComplaint?: string;
 }
 
