@@ -5,6 +5,7 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { clinicDate, DAY_MS } from '../src/clinic-date';
 import { configureHttp } from '../src/configure-http';
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -469,10 +470,8 @@ async function run() {
     );
     assert.ok(!doctorIdentitySearch.some((item: any) => item.id === patient.id));
 
-    const today = new Date();
-    const registrationDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
-      .toISOString()
-      .slice(0, 10);
+    const today = clinicDate();
+    const registrationDate = today.toISOString().slice(0, 10);
     const additionalPatients = await Promise.all(
       [registrationToken, adminToken].map((token, index) => api('/pat/patients', {
         method: 'POST',
@@ -535,7 +534,7 @@ async function run() {
         token,
         body: {
           patientId: firstAdditional.id, polyclinicId: clinic.id,
-          scheduledDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
+          scheduledDate: new Date(today.getTime() + DAY_MS).toISOString().slice(0, 10),
         },
       })),
     );
@@ -556,7 +555,7 @@ async function run() {
     const bpjsVisitPayload = {
       patientId: patient.id,
       polyclinicId: clinic.id,
-      registrationDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
+      registrationDate: new Date(today.getTime() + DAY_MS).toISOString().slice(0, 10),
       payerType: 'BPJS',
     };
     const manualSep = expectStatus(
@@ -911,7 +910,7 @@ async function run() {
           patientId: patient.id,
           polyclinicId: clinic.id,
           practitionerId: doctor.id,
-          registrationDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
+          registrationDate: new Date(today.getTime() + 2 * DAY_MS).toISOString().slice(0, 10),
           visitType: 'FOLLOW_UP',
           payerType: 'SELF_PAY',
         },
