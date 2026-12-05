@@ -53,8 +53,10 @@ export class CoreService {
     await this.cleanupExpiredLoginThrottleBuckets();
     await this.rejectIfLoginThrottled(throttleKeys);
 
-    const user = await this.prisma.coreUser.findUnique({
-      where: { username },
+    const user = await this.prisma.coreUser.findFirst({
+      where: {
+        OR: [{ username: normalizedUsername }, { email: normalizedUsername }],
+      },
       include: { role: true },
     });
 
