@@ -81,6 +81,7 @@ export class RegService {
     const { dateObj, yyyymmdd } = this.normalizeDateOnly(dto.scheduledDate);
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`REG:APT:${yyyymmdd}`}))::text AS lock_status`;
       const appointmentCode = await this.generateAppointmentCode(tx, dateObj, yyyymmdd);
       return tx.regAppointment.create({
         data: {
@@ -102,7 +103,7 @@ export class RegService {
           polyclinic: { select: { id: true, code: true, name: true } },
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     await this.auditService.record({
       actorId,
@@ -184,25 +185,28 @@ export class RegService {
 
     const { dateObj, yyyymmdd } = this.normalizeDateOnly(dto.registrationDate);
 
-    if (!dto.forceDuplicateSameDay) {
-      const activeSameDay = await this.prisma.regRegistration.findFirst({
-        where: {
-          patientId: dto.patientId,
-          polyclinicId: dto.polyclinicId,
-          registrationDate: dateObj,
-          status: { in: ['REGISTERED', 'IN_PROGRESS'] },
-        },
-      });
-      if (activeSameDay) {
-        throw new ConflictException(
-          `Pasien sudah memiliki registrasi aktif hari ini pada poli tersebut (${activeSameDay.registrationNumber})`,
-        );
-      }
-    }
-
     const prefix = this.buildQueuePrefix(polyclinic.code);
 
     const created = await this.prisma.$transaction(async (tx) => {
+      // Registration numbers share one daily sequence across clinics.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`REG:VISIT:${yyyymmdd}`}))::text AS lock_status`;
+
+      if (!dto.forceDuplicateSameDay) {
+        const activeSameDay = await tx.regRegistration.findFirst({
+          where: {
+            patientId: dto.patientId,
+            polyclinicId: dto.polyclinicId,
+            registrationDate: dateObj,
+            status: { in: ['REGISTERED', 'IN_PROGRESS'] },
+          },
+        });
+        if (activeSameDay) {
+          throw new ConflictException(
+            `Pasien sudah memiliki registrasi aktif hari ini pada poli tersebut (${activeSameDay.registrationNumber})`,
+          );
+        }
+      }
+
       const registrationNumber = await this.generateRegistrationNumber(tx, dateObj, yyyymmdd);
 
       const maxQueue = await tx.regQueue.aggregate({
@@ -217,10 +221,17 @@ export class RegService {
       const displayNumber = `${prefix}-${String(nextQueueNumber).padStart(3, '0')}`;
 
       if (dto.appointmentId) {
-        await tx.regAppointment.update({
-          where: { id: dto.appointmentId },
+        const checkedIn = await tx.regAppointment.updateMany({
+          where: {
+            id: dto.appointmentId,
+            status: 'BOOKED',
+            patientId: dto.patientId,
+            polyclinicId: dto.polyclinicId,
+            registration: null,
+          },
           data: { status: 'CHECKED_IN', updatedBy: actorId },
         });
+        if (checkedIn.count !== 1) throw new ConflictException('Janji temu tidak tersedia untuk check-in ini');
       }
 
       return tx.regRegistration.create({
@@ -256,7 +267,7 @@ export class RegService {
           queue: true,
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     await this.auditService.record({
       actorId,
