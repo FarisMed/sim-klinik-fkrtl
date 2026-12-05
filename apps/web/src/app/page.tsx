@@ -15,8 +15,8 @@ import { RegistrationQueuePanel } from '../components/registration-queue-panel';
 import { ClinicalEmrPanel } from '../components/clinical-emr-panel';
 
 export default function HomePage() {
-  const [username, setUsername] = useState('admin.dummy');
-  const [password, setPassword] = useState('AdminKlinik123!');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -72,12 +72,14 @@ export default function HomePage() {
 
       {!user ? (
         <section style={{ background: '#fff', padding: 24, borderRadius: 8, border: '1px solid #e2e8f0', maxWidth: 420 }}>
-          <h2 style={{ marginTop: 0 }}>Masuk Sistem (Dummy)</h2>
+          <h2 style={{ marginTop: 0 }}>Masuk Sistem</h2>
           <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span>Username</span>
+              <span>Username atau email</span>
               <input
                 type="text"
+                autoComplete="username"
+                placeholder="Masukkan username atau email"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -88,6 +90,7 @@ export default function HomePage() {
               <span>Password</span>
               <input
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required

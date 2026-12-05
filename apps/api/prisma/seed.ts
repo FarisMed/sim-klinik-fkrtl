@@ -3,11 +3,27 @@ import * as bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
-function hashDummyPassword(plain: string): string {
-  return bcrypt.hashSync(plain, 10);
+class SeedConfigurationError extends Error {}
+
+function getInitialAdminCredentials() {
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new SeedConfigurationError('ADMIN_EMAIL must be configured with a valid email address before seeding.');
+  }
+  if (!password || password.trim().length < 16) {
+    throw new SeedConfigurationError('ADMIN_PASSWORD must be configured with at least 16 non-whitespace characters before seeding.');
+  }
+
+  return { email, password };
 }
 
 async function main() {
+  // Validate before making any database changes. Use the email as the initial username
+  // so the configured address can also be used on the existing username login form.
+  const adminCredentials = getInitialAdminCredentials();
+
   const roles = [
     { code: 'ADMIN', name: 'Administrator Sistem', description: 'Akses penuh konfigurasi & master data' },
     { code: 'REGISTRATION', name: 'Petugas Pendaftaran', description: 'Master pasien, registrasi & antrean' },
@@ -58,41 +74,35 @@ async function main() {
   }
 
   const adminRoleId = roleMap.get('ADMIN');
-  const doctorRoleId = roleMap.get('DOCTOR');
   if (!adminRoleId) {
     throw new Error('Role ADMIN gagal diinisialisasi');
   }
 
-  const adminUser = await prisma.coreUser.upsert({
+  // Retire the previously shipped, publicly known demo administrator.
+  await prisma.coreUser.updateMany({
     where: { username: 'admin.dummy' },
-    update: { isActive: true, isDummy: true },
+    data: { isActive: false, isDummy: true },
+  });
+
+  const adminUser = await prisma.coreUser.upsert({
+    where: { username: adminCredentials.email },
+    update: { isActive: true, isDummy: false, roleId: adminRoleId },
     create: {
-      username: 'admin.dummy',
-      email: 'admin.dummy@klinik-fkrtl.local',
-      fullName: 'Administrator Dummy Klinik',
-      passwordHash: hashDummyPassword('AdminKlinik123!'),
+      username: adminCredentials.email,
+      email: adminCredentials.email,
+      fullName: 'Administrator Klinik',
+      passwordHash: await bcrypt.hash(adminCredentials.password, 10),
       roleId: adminRoleId,
       isActive: true,
-      isDummy: true,
+      isDummy: false,
     },
   });
 
-  if (doctorRoleId) {
-    await prisma.coreUser.upsert({
-      where: { username: 'dr.dummy' },
-      update: { isActive: true, isDummy: true },
-      create: {
-        username: 'dr.dummy',
-        email: 'dr.dummy@klinik-fkrtl.local',
-        fullName: 'dr. Budi Dummy, Sp.PD',
-        passwordHash: hashDummyPassword('DokterKlinik123!'),
-        roleId: doctorRoleId,
-        sipNumber: 'SIP-DUMMY-001',
-        isActive: true,
-        isDummy: true,
-      },
-    });
-  }
+  // Retire the old demo clinician whose password was also shipped in the seed.
+  await prisma.coreUser.updateMany({
+    where: { username: 'dr.dummy' },
+    data: { isActive: false, isDummy: true },
+  });
 
   const dummyPatient = await prisma.patPatient.upsert({
     where: { mrn: 'RM-000001' },
@@ -165,8 +175,13 @@ async function main() {
 }
 
 main()
-  .catch((err) => {
-    console.error('Gagal menjalankan Prisma seed:', err);
+  .catch((err: unknown) => {
+    // Avoid logging exception details from database/client libraries during provisioning.
+    console.error(
+      err instanceof SeedConfigurationError
+        ? err.message
+        : 'Gagal menjalankan Prisma seed. Periksa konfigurasi dan koneksi database.',
+    );
     process.exit(1);
   })
   .finally(async () => {

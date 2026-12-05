@@ -79,7 +79,7 @@ Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap pent
 
 ### Konfigurasi API lokal
 
-Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu buat secret JWT acak dengan `openssl rand -base64 48` dan tetapkan nilainya sebagai `JWT_SECRET`. API menolak untuk start jika secret kosong atau lebih pendek dari 32 byte. Jangan pernah menambahkan file `.env` ke Git.
+Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu buat secret JWT acak dengan `openssl rand -base64 48` dan tetapkan nilainya sebagai `JWT_SECRET`. API menolak untuk start jika secret kosong atau lebih pendek dari 32 byte. Untuk provisioning admin pertama, isi `ADMIN_EMAIL` dan `ADMIN_PASSWORD` di environment seed; password harus minimal 16 karakter. Gunakan secret manager pada server dan jangan menaruh password nyata di file contoh, dokumentasi, log, atau Git. Seed menolak konfigurasi admin yang tidak lengkap sebelum menulis ke database, dan tidak mengganti password akun admin yang sudah ada ketika dijalankan ulang. Kredensial demo lama dinonaktifkan oleh seed. Jangan pernah menambahkan file `.env` ke Git.
 
 ---
 
