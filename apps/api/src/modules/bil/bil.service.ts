@@ -1,3 +1,4 @@
+import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
 import {
   BadRequestException,
   ConflictException,
@@ -27,11 +28,6 @@ const INVOICE_INCLUDE = {
   payments: { orderBy: { paidAt: 'asc' as const } },
 };
 
-const utcToday = () => {
-  const date = new Date();
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-};
-
 @Injectable()
 export class BilService {
   constructor(private readonly prisma: PrismaService) {}
@@ -59,7 +55,7 @@ export class BilService {
   }
 
   private parseDate(value?: string): Date {
-    if (!value) return utcToday();
+    if (!value) return clinicDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Tanggal harus berformat YYYY-MM-DD');
     const date = new Date(`${value}T00:00:00.000Z`);
     if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
@@ -96,7 +92,7 @@ export class BilService {
     if (filters.payerType) where.payerType = filters.payerType;
     if (filters.date) {
       const day = this.parseDate(filters.date);
-      where.createdAt = { gte: day, lt: new Date(day.getTime() + 86400000) };
+      where.createdAt = { gte: clinicDayStart(day), lt: clinicDayStart(new Date(day.getTime() + DAY_MS)) };
     }
     const q = filters.q?.trim();
     if (q) {
@@ -233,11 +229,13 @@ export class BilService {
       const discount = new Prisma.Decimal(dto.discountAmount ?? 0);
       if (discount.greaterThan(subtotal)) throw new BadRequestException('Diskon tidak boleh melebihi subtotal invoice');
       const total = subtotal.sub(discount);
-      const today = utcToday().toISOString().slice(0, 10).replace(/-/g, '');
+      const createdAt = new Date();
+      const today = clinicDate(createdAt).toISOString().slice(0, 10).replace(/-/g, '');
       const invoiceNumber = await this.nextInvoiceNumber(tx, `INV-${today}-`);
       const invoice = await tx.bilInvoice.create({
         data: {
           invoiceNumber,
+          createdAt,
           registrationId: registration.id,
           payerType: registration.payerType,
           subtotalAmount: subtotal,
@@ -319,11 +317,13 @@ export class BilService {
       const paidAmount = new Prisma.Decimal(invoice.paidAmount).add(amount);
       const remainingAmount = new Prisma.Decimal(invoice.totalAmount).sub(paidAmount);
       const status = this.issuedStatus(remainingAmount, paidAmount);
-      const today = utcToday().toISOString().slice(0, 10).replace(/-/g, '');
+      const paidAt = new Date();
+      const today = clinicDate(paidAt).toISOString().slice(0, 10).replace(/-/g, '');
       const receiptNumber = await this.nextReceiptNumber(tx, `RCP-${today}-`);
       const payment = await tx.bilPayment.create({
         data: {
           receiptNumber,
+          paidAt,
           invoiceId: invoice.id,
           idempotencyKey: dto.idempotencyKey,
           paymentMethod: dto.paymentMethod,
@@ -376,14 +376,14 @@ export class BilService {
 
   async dailySummary(date?: string) {
     const day = this.parseDate(date);
-    const nextDay = new Date(day.getTime() + 86400000);
+    const range = { gte: clinicDayStart(day), lt: clinicDayStart(new Date(day.getTime() + DAY_MS)) };
     const [invoices, payments] = await Promise.all([
       this.prisma.bilInvoice.findMany({
-        where: { createdAt: { gte: day, lt: nextDay }, status: { not: 'VOID' } },
+        where: { createdAt: range, status: { not: 'VOID' } },
         select: { totalAmount: true },
       }),
       this.prisma.bilPayment.findMany({
-        where: { paidAt: { gte: day, lt: nextDay }, invoice: { status: { not: 'VOID' } } },
+        where: { paidAt: range, invoice: { status: { not: 'VOID' } } },
         select: { paymentMethod: true, amount: true },
       }),
     ]);

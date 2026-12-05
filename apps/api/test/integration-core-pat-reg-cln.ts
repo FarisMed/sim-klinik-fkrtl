@@ -124,6 +124,7 @@ async function cleanup() {
     await prisma.clnEncounter.deleteMany({ where: { id: encounterId } });
   }
   if (medicineId) {
+    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
     await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
   }
   if (registrationIds.length) {
@@ -369,12 +370,33 @@ async function run() {
           name: `Dummy Ownership Test Medicine ${suffix.slice(-8)}`,
           unitPrice: 100,
           minStock: 0,
+          initialBatchNumber: `IT-${suffix}`,
+          initialExpiredDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+          initialQty: 3,
+          purchasePrice: 25,
         },
       }),
       201,
       'farmasi harus dapat menyediakan obat sintetis untuk uji resep',
     );
     medicineId = medicine.id;
+
+    for (const [token, canSeePurchasePrice] of [
+      [adminToken, true], [pharmacyToken, true], [nurseToken, false], [cashierToken, false], [doctorToken, false],
+    ] as const) {
+      for (const route of ['medicines', 'items']) {
+        const medicines = expectStatus(
+          await api(`/pha/${route}?q=${encodeURIComponent(medicine.code)}`, { token }),
+          200,
+          'katalog obat tersedia untuk petugas sesuai peran',
+        );
+        const item = medicines.find((entry: { id: string }) => entry.id === medicine.id);
+        assert.equal(Number(item.unitPrice), 100);
+        assert.equal(item.totalStock, 3);
+        assert.equal('purchasePrice' in item.batches[0], canSeePurchasePrice);
+        if (canSeePurchasePrice) assert.equal(Number(item.batches[0].purchasePrice), 25);
+      }
+    }
 
     const currentUser = expectStatus(
       await api('/core/auth/me', { token: registrationToken }),

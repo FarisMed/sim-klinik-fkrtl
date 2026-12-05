@@ -31,8 +31,8 @@ export class PhaController {
 
   @Get(['medicines', 'items'])
   @Roles('ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
-  listMedicines(@Query('q') q?: string) {
-    return this.phaService.listMedicines(q);
+  listMedicines(@Req() req: AuthenticatedRequest, @Query('q') q?: string) {
+    return this.phaService.listMedicines(q, req.user?.role);
   }
 
   @Post(['medicines', 'items'])

@@ -1,3 +1,4 @@
+import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
 import {
   BadRequestException,
   ConflictException,
@@ -58,11 +59,6 @@ const PRESCRIPTION_INCLUDE = {
 };
 
 const ALLOWED_PRESCRIPTION_STATUS = ['ORDERED', 'VERIFIED', 'DISPENSED', 'CANCELLED'];
-const utcToday = () => {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-};
-
 @Injectable()
 export class PhaService {
   constructor(
@@ -125,7 +121,7 @@ export class PhaService {
     }
   }
 
-  async listMedicines(query?: string) {
+  async listMedicines(query?: string, roleCode?: string) {
     const trimmed = query?.trim();
     if (trimmed && trimmed.length > 100) throw new BadRequestException('Pencarian maksimal 100 karakter');
     const medicines = await this.prisma.phaMedicine.findMany({
@@ -142,7 +138,19 @@ export class PhaService {
       orderBy: { name: 'asc' },
       include: {
         batches: {
-          where: { remainingQty: { gt: 0 }, expiredDate: { gt: utcToday() } },
+          where: { remainingQty: { gt: 0 }, expiredDate: { gt: clinicDate() } },
+          select: {
+            id: true,
+            medicineId: true,
+            batchNumber: true,
+            expiredDate: true,
+            initialQty: true,
+            remainingQty: true,
+            purchasePrice: roleCode === 'ADMIN' || roleCode === 'PHARMACY',
+            receivedAt: true,
+            createdAt: true,
+            updatedAt: true,
+          },
           orderBy: [{ expiredDate: 'asc' }, { receivedAt: 'asc' }],
         },
       },
@@ -165,7 +173,7 @@ export class PhaService {
       throw new BadRequestException('Tanggal kedaluwarsa wajib diisi untuk batch awal');
     }
     const expDate = dto.initialExpiredDate ? this.parseExpiry(dto.initialExpiredDate) : undefined;
-    if (expDate && expDate <= utcToday()) throw new BadRequestException('Batch awal harus belum kedaluwarsa');
+    if (expDate && expDate <= clinicDate()) throw new BadRequestException('Batch awal harus belum kedaluwarsa');
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -273,7 +281,7 @@ export class PhaService {
 
   async receiveStock(medicineId: string, dto: ReceiveStockDto, actorId: string, ip?: string) {
     const expDate = this.parseExpiry(dto.expiredDate);
-    if (expDate <= utcToday()) throw new BadRequestException('Tanggal kedaluwarsa penerimaan harus di masa depan');
+    if (expDate <= clinicDate()) throw new BadRequestException('Tanggal kedaluwarsa penerimaan harus di masa depan');
     const normalizedBatch = dto.batchNumber.trim().toUpperCase();
     const received = await this.prisma.$transaction(async (tx) => {
       await this.lockMedicine(tx, medicineId);
@@ -327,7 +335,7 @@ export class PhaService {
       await this.lockMedicine(tx, medicineId);
       const batch = await tx.phaStockBatch.findFirst({ where: { id: dto.batchId, medicineId } });
       if (!batch) throw new NotFoundException('Batch obat tidak ditemukan');
-      if (dto.movementType === 'EXPIRED_WRITE_OFF' && batch.expiredDate > utcToday()) {
+      if (dto.movementType === 'EXPIRED_WRITE_OFF' && batch.expiredDate > clinicDate()) {
         throw new BadRequestException('Write-off hanya diperbolehkan untuk batch yang sudah kedaluwarsa');
       }
       const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -373,13 +381,14 @@ export class PhaService {
     const medicines = await this.prisma.phaMedicine.findMany({ where: { id: { in: medicineIds }, isActive: true } });
     if (medicines.length !== medicineIds.length) throw new BadRequestException('Sebagian obat tidak ditemukan atau nonaktif');
     const medicineMap = new Map(medicines.map((medicine) => [medicine.id, medicine]));
-    const yyyymmdd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const createdAt = new Date();
+    const yyyymmdd = clinicDate(createdAt).toISOString().slice(0, 10).replace(/-/g, '');
 
     return this.prisma.$transaction(async (tx) => {
       const prescriptionNumber = await this.generatePrescriptionNumber(tx, yyyymmdd);
       const created = await tx.phaPrescription.create({
         data: {
-          prescriptionNumber, encounterId: encounter.id,
+          prescriptionNumber, encounterId: encounter.id, createdAt,
           prescriberId: encounter.practitionerId ?? actorId,
           status: 'ORDERED', notes: dto.notes?.trim() || null,
           isDummy: true, createdBy: actorId, updatedBy: actorId,
@@ -419,8 +428,7 @@ export class PhaService {
     let createdAt: Prisma.DateTimeFilter | undefined;
     if (filters.date) {
       const day = this.parseExpiry(filters.date);
-      const nextDay = new Date(day.getTime() + 86400000);
-      createdAt = { gte: day, lt: nextDay };
+      createdAt = { gte: clinicDayStart(day), lt: clinicDayStart(new Date(day.getTime() + DAY_MS)) };
     }
     return this.prisma.phaPrescription.findMany({
       where: {
@@ -507,7 +515,7 @@ export class PhaService {
       for (const medicineId of medicineIds) await this.lockMedicine(tx, medicineId);
       for (const item of rx.items) {
         const batches = await tx.phaStockBatch.findMany({
-          where: { medicineId: item.medicineId, remainingQty: { gt: 0 }, expiredDate: { gt: utcToday() } },
+          where: { medicineId: item.medicineId, remainingQty: { gt: 0 }, expiredDate: { gt: clinicDate() } },
           orderBy: [{ expiredDate: 'asc' }, { receivedAt: 'asc' }, { id: 'asc' }],
         });
         const totalAvailable = batches.reduce((sum, batch) => sum + batch.remainingQty, 0);
@@ -519,7 +527,7 @@ export class PhaService {
           if (remaining <= 0) break;
           const take = Math.min(batch.remainingQty, remaining);
           const update = await tx.phaStockBatch.updateMany({
-            where: { id: batch.id, remainingQty: { gte: take }, expiredDate: { gt: utcToday() } },
+            where: { id: batch.id, remainingQty: { gte: take }, expiredDate: { gt: clinicDate() } },
             data: { remainingQty: { decrement: take } },
           });
           if (update.count !== 1) throw new ConflictException('Stok batch berubah bersamaan; silakan ulangi dispensing');
@@ -564,8 +572,8 @@ export class PhaService {
     const from = filters.from ? this.parseExpiry(filters.from) : undefined;
     const to = filters.to ? this.parseExpiry(filters.to) : undefined;
     if (from && to && from > to) throw new BadRequestException('Rentang tanggal mutasi tidak valid');
-    if (from) createdAt.gte = from;
-    if (to) createdAt.lt = new Date(to.getTime() + 86400000);
+    if (from) createdAt.gte = clinicDayStart(from);
+    if (to) createdAt.lt = clinicDayStart(new Date(to.getTime() + DAY_MS));
     return this.prisma.phaStockMovement.findMany({
       where: {
         ...(filters.medicineId ? { medicineId: filters.medicineId } : {}),
@@ -585,7 +593,7 @@ export class PhaService {
   private parseExpiry(value: string): Date {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) throw new BadRequestException('Format tanggal tidak valid');
-    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    return clinicDate(date);
   }
 
   private assertUuid(value: string, field: string) {

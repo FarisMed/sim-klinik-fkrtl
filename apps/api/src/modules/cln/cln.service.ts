@@ -1,3 +1,4 @@
+import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
   ConflictException,
@@ -72,8 +73,7 @@ export class ClnService {
         if (Number.isNaN(parsed.getTime())) {
           throw new BadRequestException('Format tanggal tidak valid');
         }
-        const isoDate = parsed.toISOString().slice(0, 10);
-        where.registration.registrationDate = new Date(`${isoDate}T00:00:00.000Z`);
+        where.registration.registrationDate = clinicDate(parsed);
       }
       if (polyclinicId) {
         where.registration.polyclinicId = polyclinicId;

@@ -1,3 +1,4 @@
+import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
   ConflictException,
@@ -24,8 +25,8 @@ export class RegService {
     if (Number.isNaN(raw.getTime())) {
       throw new BadRequestException('Format tanggal tidak valid');
     }
-    const isoDate = raw.toISOString().slice(0, 10); // YYYY-MM-DD
-    const dateObj = new Date(`${isoDate}T00:00:00.000Z`);
+    const dateObj = clinicDate(raw);
+    const isoDate = dateObj.toISOString().slice(0, 10);
     const yyyymmdd = isoDate.replace(/-/g, '');
     return { dateObj, yyyymmdd };
   }

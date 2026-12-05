@@ -271,7 +271,7 @@ export function PatientPanel({ token, roleCode }: PatientPanelProps) {
                     <code>{p.mrn}</code>
                   </td>
                   <td style={{ padding: 8 }}>{p.fullName}</td>
-                  <td style={{ padding: 8 }}>{new Date(p.birthDate).toLocaleDateString('id-ID')}</td>
+                  <td style={{ padding: 8 }}>{new Date(p.birthDate).toLocaleDateString('id-ID', { timeZone: 'UTC' })}</td>
                   <td style={{ padding: 8 }}>
                     {p.identities.length > 0
                       ? p.identities.map((idn) => `${idn.identityType}: ${idn.identityNumber}`).join(' | ')

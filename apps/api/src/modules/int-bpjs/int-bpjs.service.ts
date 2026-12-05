@@ -1,3 +1,4 @@
+import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
   Injectable,
@@ -108,7 +109,7 @@ export class IntBpjsService {
   async lookupPesertaByKartu(noKartu: string, tglPelayanan?: string, actorId?: string, ip?: string) {
     this.assertMockMode();
     const started = Date.now();
-    const serviceDate = tglPelayanan || new Date().toISOString().slice(0, 10);
+    const serviceDate = tglPelayanan || clinicDate().toISOString().slice(0, 10);
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
       metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
@@ -126,7 +127,7 @@ export class IntBpjsService {
   async lookupPesertaByNik(nik: string, tglPelayanan?: string, actorId?: string, ip?: string) {
     this.assertMockMode();
     const started = Date.now();
-    const serviceDate = tglPelayanan || new Date().toISOString().slice(0, 10);
+    const serviceDate = tglPelayanan || clinicDate().toISOString().slice(0, 10);
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
       metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
@@ -173,7 +174,7 @@ export class IntBpjsService {
 
     const now = new Date();
     const sepNumber = `MOCK-SEP-${now.getTime()}-${Math.floor(Math.random() * 100000)}`;
-    const sepDateOnly = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const sepDateOnly = clinicDate(now);
 
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
