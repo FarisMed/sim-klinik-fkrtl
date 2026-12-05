@@ -460,6 +460,17 @@ async function run() {
       403,
       'perawat tidak boleh mengisi SOAP dokter',
     );
+    const unassignedEncounter = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: doctorToken,
+        body: { registrationId: visit.id, vitalSign: { heartRate: 80 } },
+      }),
+      201,
+      'dokter dapat mencatat TTV pada encounter yang belum ditugaskan',
+    );
+    assert.equal(unassignedEncounter.practitioner, null, 'pencatatan TTV saja tidak menetapkan dokter penanggung jawab');
+
     const doctorDraft = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
@@ -524,6 +535,27 @@ async function run() {
     assert.equal(encounterAfterRejectedEdit.practitionerId, doctor.id, 'dokter pemilik tidak boleh berubah setelah penolakan');
     assert.equal(encounterAfterRejectedEdit.subjective, 'Keluhan sintetis yang dinilai dokter', 'SOAP tidak boleh berubah setelah penolakan');
 
+    for (const [token, actorId, heartRate] of [
+      [otherDoctorToken, otherDoctor.id, 81],
+      [adminToken, admin.id, 82],
+    ] as const) {
+      const updatedEncounter = expectStatus(
+        await api('/cln/encounters', {
+          method: 'POST',
+          token,
+          body: { registrationId: visit.id, vitalSign: { heartRate } },
+        }),
+        201,
+        'pembaruan TTV yang diizinkan harus berhasil',
+      );
+      assert.equal(updatedEncounter.practitioner.id, doctor.id, 'penanggung jawab tetap tercatat setelah pembaruan TTV');
+      assert.equal(updatedEncounter.updatedBy, actorId);
+      assert.ok(updatedEncounter.vitalSigns.some((vital: any) =>
+        vital.heartRate === heartRate && vital.recordedBy === actorId,
+      ));
+      assert.equal(updatedEncounter.subjective, doctorEncounter.subjective);
+    }
+
     const prescriptionPayload = {
       encounterId,
       items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test only' }],
@@ -554,7 +586,7 @@ async function run() {
     );
     assert.equal(reread.registration.patient.id, patient.id);
     assert.equal(reread.registration.patient.allergiesNote, patient.allergiesNote);
-    assert.equal(reread.vitalSigns.length, 1);
+    assert.equal(reread.vitalSigns.length, 4);
     assert.equal(reread.subjective, 'Keluhan sintetis yang dinilai dokter');
     assert.equal(reread.diagnoses[0].icd10Code, 'J06.9');
 
@@ -638,6 +670,37 @@ async function run() {
     );
     assert.equal(amended.status, 'AMENDED');
     assert.equal(amended.addendums.length, 1);
+
+    const assignedVisit = expectStatus(
+      await api('/reg/registrations', {
+        method: 'POST',
+        token: registrationToken,
+        body: {
+          patientId: patient.id,
+          polyclinicId: clinic.id,
+          practitionerId: doctor.id,
+          registrationDate: new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10),
+          visitType: 'FOLLOW_UP',
+          payerType: 'SELF_PAY',
+        },
+      }),
+      201,
+      'petugas dapat membuat registrasi dengan dokter penanggung jawab',
+    );
+    registrationIds.push(assignedVisit.id);
+
+    const assignedEncounter = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: adminToken,
+        body: { registrationId: assignedVisit.id, vitalSign: { heartRate: 83 } },
+      }),
+      201,
+      'ADMIN dapat membuka encounter pada registrasi yang telah ditugaskan',
+    );
+    assert.equal(assignedEncounter.practitioner.id, doctor.id);
+    assert.equal(assignedEncounter.createdBy, admin.id);
+    assert.equal(assignedEncounter.updatedBy, admin.id);
 
     const history = expectStatus(
       await api(`/cln/patients/${patient.id}/history`, { token: doctorToken }),
