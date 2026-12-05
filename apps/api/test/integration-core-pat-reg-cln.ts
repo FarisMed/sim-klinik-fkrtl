@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
-import type { INestApplication } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { clinicDate, DAY_MS } from '../src/clinic-date';
+import { configureHttp } from '../src/configure-http';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL wajib menunjuk database integration test lokal.');
@@ -23,6 +24,9 @@ if (
 
 // Secret default ini hanya untuk proses test lokal/CI yang dibatasi ke database *_test.
 process.env.JWT_SECRET ??= 'integration-test-only-secret-never-use-outside-disposable-test';
+process.env.BPJS_BRIDGE_MODE = 'SANDBOX_MOCK';
+process.env.CORS_ALLOWED_ORIGINS = 'https://clinic.example.test';
+process.env.TRUSTED_PROXY_CIDRS = '';
 
 const prisma = new PrismaClient();
 const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1_000_000).toString(36)}`;
@@ -34,10 +38,11 @@ const registrationIds: string[] = [];
 const loginThrottleKeys: string[] = [];
 
 let clinicUnitId: string | undefined;
-let patientId: string | undefined;
+const patientIds: string[] = [];
+const appointmentIds: string[] = [];
 let encounterId: string | undefined;
 let medicineId: string | undefined;
-let app: INestApplication | undefined;
+let app: NestExpressApplication | undefined;
 let baseUrl = '';
 
 interface ApiResult {
@@ -48,9 +53,9 @@ interface ApiResult {
 
 async function api(
   path: string,
-  options: { method?: string; token?: string; body?: unknown } = {},
+  options: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<ApiResult> {
-  const headers: Record<string, string> = {};
+  const headers = { ...options.headers };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
 
@@ -113,21 +118,26 @@ async function cleanup() {
     await prisma.coreLoginThrottle.deleteMany({ where: { key: { in: loginThrottleKeys } } });
   }
   if (userIds.length) {
+    await prisma.bpjsBridgeLog.deleteMany({ where: { actorId: { in: userIds } } });
     await prisma.coreAuditLog.deleteMany({ where: { actorId: { in: userIds } } });
   }
   if (encounterId) {
     await prisma.clnEncounter.deleteMany({ where: { id: encounterId } });
   }
   if (medicineId) {
+    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
     await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
   }
   if (registrationIds.length) {
     await prisma.regQueue.deleteMany({ where: { registrationId: { in: registrationIds } } });
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
   }
-  if (patientId) {
-    await prisma.patPatientIdentity.deleteMany({ where: { patientId } });
-    await prisma.patPatient.deleteMany({ where: { id: patientId } });
+  if (appointmentIds.length) {
+    await prisma.regAppointment.deleteMany({ where: { id: { in: appointmentIds } } });
+  }
+  if (patientIds.length) {
+    await prisma.patPatientIdentity.deleteMany({ where: { patientId: { in: patientIds } } });
+    await prisma.patPatient.deleteMany({ where: { id: { in: patientIds } } });
   }
   if (clinicUnitId) {
     await prisma.coreClinicUnit.deleteMany({ where: { id: clinicUnitId } });
@@ -159,20 +169,29 @@ async function run() {
     const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
 
     const { AppModule } = await import('../src/app.module');
-    app = await NestFactory.create(AppModule, { logger: false });
-    app.setGlobalPrefix('api/v1');
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
+    app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+    configureHttp(app);
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
     expectStatus(await api('/core/auth/me'), 401, 'endpoint CORE harus menolak request tanpa token');
+
+    const allowedOrigin = 'https://clinic.example.test';
+    const preflight = await api('/core/auth/login', {
+      method: 'OPTIONS',
+      headers: { Origin: allowedOrigin, 'Access-Control-Request-Method': 'POST' },
+    });
+    expectStatus(preflight, 204, 'origin klinik harus dapat memakai CORS');
+    assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+    const rejectedOrigin = await api('/core/auth/logout', {
+      method: 'POST', headers: { Origin: 'https://external.example.test' },
+    });
+    expectStatus(rejectedOrigin, 403, 'origin di luar konfigurasi harus ditolak sebelum handler');
+    assert.equal(rejectedOrigin.headers.get('access-control-allow-origin'), null);
+    assert.equal(rejectedOrigin.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(rejectedOrigin.headers.get('x-frame-options'), 'SAMEORIGIN');
 
     const jwtSecret = process.env.JWT_SECRET!;
     for (const scope of [
@@ -221,6 +240,58 @@ async function run() {
       201,
       'login sah harus kembali diizinkan setelah lockout 15 menit berakhir',
     );
+
+    const clientIp = '192.0.2.10';
+    const clientKey = createHmac('sha256', jwtSecret).update(`ip:${clientIp}`).digest('hex');
+    loginThrottleKeys.push(clientKey);
+    await prisma.coreLoginThrottle.create({
+      data: { key: clientKey, failedAttempts: 100, windowStartedAt: new Date(), lockedUntil: new Date(Date.now() + 60_000) },
+    });
+    const browserLogin = (ip: string) => api('/core/auth/login', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'X-Forwarded-For': ip, 'X-Forwarded-Proto': 'https' },
+      body: { username: rateLimitedUser.username, password },
+    });
+    expectStatus(await browserLogin(clientIp), 201, 'server langsung harus mengabaikan alamat terusan');
+    app.set('trust proxy', ['127.0.0.1']);
+    expectStatus(await browserLogin(clientIp), 429, 'alamat klien dari proxy tepercaya memakai bucket tersendiri');
+    const browserResponse = await browserLogin('192.0.2.11');
+    const browserSession = expectStatus(browserResponse, 201, 'klien lain dari proxy yang sama tetap dapat login');
+    assert.equal(browserSession.expiresIn, 900);
+    assert.equal(browserSession.refreshToken, undefined);
+    assert.equal(browserResponse.headers.get('cache-control'), 'no-store');
+    const issuedJwt = JSON.parse(Buffer.from(browserSession.accessToken.split('.')[1], 'base64url').toString());
+    assert.equal(issuedJwt.exp - issuedJwt.iat, 900);
+    const initialCookie = browserResponse.headers.get('set-cookie')!;
+    assert.match(initialCookie, /; HttpOnly/i);
+    assert.match(initialCookie, /; Secure/i);
+    assert.match(initialCookie, /; SameSite=Strict/i);
+    assert.match(initialCookie, /Path=\/api\/v1\/core\/auth/i);
+
+    const refreshOptions = {
+      method: 'POST', headers: { Origin: allowedOrigin, Cookie: initialCookie.split(';')[0], 'X-Forwarded-Proto': 'https' },
+    };
+    const rotations = await Promise.all([
+      api('/core/auth/refresh', refreshOptions),
+      api('/core/auth/refresh', refreshOptions),
+    ]);
+    assert.deepEqual(rotations.map((response) => response.status).sort(), [200, 401]);
+    const refreshed = rotations.find((response) => response.status === 200)!;
+    const refreshedCookie = refreshed.headers.get('set-cookie')!.split(';')[0];
+    assert.notEqual(refreshedCookie, refreshOptions.headers.Cookie);
+    expectStatus(await api('/core/auth/me', { token: refreshed.body.accessToken }), 200, 'token hasil rotasi dapat dipakai');
+    expectStatus(await api('/core/auth/refresh', refreshOptions), 401, 'refresh token lama sudah tidak berlaku');
+
+    const loggedOut = await api('/core/auth/logout', {
+      method: 'POST', headers: { Origin: allowedOrigin, Cookie: refreshedCookie, 'X-Forwarded-Proto': 'https' },
+    });
+    expectStatus(loggedOut, 204, 'logout mencabut sesi aktif');
+    assert.match(loggedOut.headers.get('set-cookie')!, /sim_klinik_refresh=;/i);
+    expectStatus(await api('/core/auth/me', { token: refreshed.body.accessToken }), 401, 'access token ditolak setelah logout');
+    expectStatus(await api('/core/auth/refresh', {
+      method: 'POST', headers: { Cookie: refreshedCookie },
+    }), 401, 'refresh token ditolak setelah logout');
+    app.set('trust proxy', false);
 
     const adminLogin = expectStatus(
       await api('/core/auth/login', {
@@ -300,12 +371,33 @@ async function run() {
           name: `Dummy Ownership Test Medicine ${suffix.slice(-8)}`,
           unitPrice: 100,
           minStock: 0,
+          initialBatchNumber: `IT-${suffix}`,
+          initialExpiredDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+          initialQty: 3,
+          purchasePrice: 25,
         },
       }),
       201,
       'farmasi harus dapat menyediakan obat sintetis untuk uji resep',
     );
     medicineId = medicine.id;
+
+    for (const [token, canSeePurchasePrice] of [
+      [adminToken, true], [pharmacyToken, true], [nurseToken, false], [cashierToken, false], [doctorToken, false],
+    ] as const) {
+      for (const route of ['medicines', 'items']) {
+        const medicines = expectStatus(
+          await api(`/pha/${route}?q=${encodeURIComponent(medicine.code)}`, { token }),
+          200,
+          'katalog obat tersedia untuk petugas sesuai peran',
+        );
+        const item = medicines.find((entry: { id: string }) => entry.id === medicine.id);
+        assert.equal(Number(item.unitPrice), 100);
+        assert.equal(item.totalStock, 3);
+        assert.equal('purchasePrice' in item.batches[0], canSeePurchasePrice);
+        if (canSeePurchasePrice) assert.equal(Number(item.batches[0].purchasePrice), 25);
+      }
+    }
 
     const currentUser = expectStatus(
       await api('/core/auth/me', { token: registrationToken }),
@@ -353,7 +445,7 @@ async function run() {
       201,
       'REGISTRATION harus dapat membuat master pasien PAT',
     );
-    patientId = patient.id;
+    patientIds.push(patient.id);
     assert.match(patient.mrn, /^RM-\d{6}$/);
     assert.equal(patient.isDummy, true);
     assert.equal(patient.identities[0].identityNumber, dummyIdentity);
@@ -378,49 +470,147 @@ async function run() {
     );
     assert.ok(!doctorIdentitySearch.some((item: any) => item.id === patient.id));
 
-    const today = new Date();
-    const registrationDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
-      .toISOString()
-      .slice(0, 10);
-    const visit = expectStatus(
-      await api('/reg/registrations', {
+    const today = clinicDate();
+    const registrationDate = today.toISOString().slice(0, 10);
+    const additionalPatients = await Promise.all(
+      [registrationToken, adminToken].map((token, index) => api('/pat/patients', {
         method: 'POST',
-        token: registrationToken,
-        body: {
-          patientId: patient.id,
-          polyclinicId: clinic.id,
-          registrationDate,
-          visitType: 'NEW_VISIT',
-          payerType: 'SELF_PAY',
-          chiefComplaint: 'Keluhan dummy untuk validasi alur klinik',
-        },
-      }),
-      201,
-      'pasien PAT harus dapat didaftarkan ke kunjungan REG',
+        token,
+        body: { fullName: `Dummy Concurrent Patient ${index} ${suffix}`, gender: 'UNKNOWN', birthDate: '2000-01-15' },
+      })),
     );
-    registrationIds.push(visit.id);
+    patientIds.push(...additionalPatients.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const [firstAdditional, secondAdditional] = additionalPatients.map((result) =>
+      expectStatus(result, 201, 'pembuatan pasien bersamaan harus sama-sama berhasil'),
+    );
+    assert.equal(new Set([patient.mrn, firstAdditional.mrn, secondAdditional.mrn]).size, 3);
+
+    const registrationPayload = {
+      patientId: patient.id,
+      polyclinicId: clinic.id,
+      registrationDate,
+      visitType: 'NEW_VISIT',
+      payerType: 'SELF_PAY',
+      chiefComplaint: 'Keluhan dummy untuk validasi alur klinik',
+    };
+    const register = (token: string, body: object) => api('/reg/registrations', { method: 'POST', token, body });
+    const competingVisits = await Promise.all([
+      register(registrationToken, registrationPayload),
+      register(adminToken, registrationPayload),
+    ]);
+    registrationIds.push(...competingVisits.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    assert.deepEqual(competingVisits.map(({ status }) => status).sort(), [201, 409]);
+    const visit = competingVisits.find(({ status }) => status === 201)!.body;
     assert.match(visit.registrationNumber, /^REG-\d{8}-\d{4}$/);
     assert.equal(visit.status, 'REGISTERED');
     assert.equal(visit.patient.id, patient.id);
     assert.equal(visit.patient.allergiesNote, patient.allergiesNote);
     assert.equal(visit.queue.status, 'WAITING');
     assert.match(visit.queue.displayNumber, /^[A-Z0-9]+-\d{3}$/);
+    assert.equal(await prisma.regRegistration.count({
+      where: { patientId: patient.id, polyclinicId: clinic.id, registrationDate: new Date(registrationDate) },
+    }), 1);
 
-    expectStatus(
-      await api('/reg/registrations', {
+    const independentVisits = await Promise.all([
+      register(registrationToken, { ...registrationPayload, patientId: firstAdditional.id }),
+      register(adminToken, { ...registrationPayload, patientId: secondAdditional.id }),
+    ]);
+    registrationIds.push(...independentVisits.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const additionalVisits = independentVisits.map((result) => expectStatus(result, 201, 'registrasi pasien berbeda harus berhasil'));
+    assert.equal(new Set([visit, ...additionalVisits].map((item) => item.registrationNumber)).size, 3);
+    assert.deepEqual(additionalVisits.map((item) => item.queue.queueNumber).sort((a, b) => a - b), [
+      visit.queue.queueNumber + 1, visit.queue.queueNumber + 2,
+    ]);
+
+    const additionalVisit = expectStatus(await register(adminToken, {
+      ...registrationPayload, patientId: firstAdditional.id, forceDuplicateSameDay: true,
+    }), 201, 'permintaan registrasi ganda yang eksplisit tetap tersedia');
+    registrationIds.push(additionalVisit.id);
+    assert.equal(additionalVisit.queue.queueNumber, visit.queue.queueNumber + 3);
+
+    const appointments = await Promise.all(
+      [registrationToken, adminToken].map((token) => api('/reg/appointments', {
         method: 'POST',
-        token: registrationToken,
+        token,
         body: {
-          patientId: patient.id,
-          polyclinicId: clinic.id,
-          registrationDate,
-          visitType: 'NEW_VISIT',
-          payerType: 'SELF_PAY',
+          patientId: firstAdditional.id, polyclinicId: clinic.id,
+          scheduledDate: new Date(today.getTime() + DAY_MS).toISOString().slice(0, 10),
         },
-      }),
-      409,
-      'registrasi aktif ganda pasien pada hari/poli yang sama harus ditolak',
+      })),
     );
+    appointmentIds.push(...appointments.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    const [firstAppointment, secondAppointment] = appointments.map((result) =>
+      expectStatus(result, 201, 'pembuatan janji temu bersamaan harus sama-sama berhasil'),
+    );
+    assert.notEqual(firstAppointment.appointmentCode, secondAppointment.appointmentCode);
+    const checkIns = await Promise.all(
+      [registrationToken, adminToken].map((token) => api(`/reg/appointments/${firstAppointment.id}/check-in`, {
+        method: 'POST', token,
+      })),
+    );
+    registrationIds.push(...checkIns.filter(({ status }) => status === 201).map(({ body }) => body.id));
+    assert.deepEqual(checkIns.map(({ status }) => status).sort(), [201, 409]);
+    assert.equal(await prisma.regRegistration.count({ where: { appointmentId: firstAppointment.id } }), 1);
+
+    const bpjsVisitPayload = {
+      patientId: patient.id,
+      polyclinicId: clinic.id,
+      registrationDate: new Date(today.getTime() + DAY_MS).toISOString().slice(0, 10),
+      payerType: 'BPJS',
+    };
+    const manualSep = expectStatus(
+      await api('/reg/registrations', {
+        method: 'POST', token: registrationToken,
+        body: { ...bpjsVisitPayload, bpjsSepNumber: 'SYNTHETIC-UNVERIFIED' },
+      }),
+      400,
+      'registrasi BPJS harus menolak input SEP manual',
+    );
+    assert.ok((manualSep.message as string[]).some((message) => message.includes('bpjsSepNumber')));
+    const bpjsVisit = expectStatus(
+      await api('/reg/registrations', { method: 'POST', token: registrationToken, body: bpjsVisitPayload }),
+      201,
+      'registrasi BPJS dapat dibuat sambil menunggu SEP resmi',
+    );
+    registrationIds.push(bpjsVisit.id);
+    assert.equal(bpjsVisit.payerType, 'BPJS');
+    assert.equal(bpjsVisit.bpjsSepNumber, null);
+
+    for (const [registration, payerType] of [[visit, 'SELF_PAY'], [bpjsVisit, 'BPJS']] as const) {
+      const mockSep = expectStatus(
+        await api('/int-bpjs/vclaim/sep', {
+          method: 'POST', token: registrationToken,
+          body: { registrationId: registration.id, noKartu: '0000000000000', poliTujuan: 'DUMMY' },
+        }),
+        201,
+        'simulasi SEP harus tersedia di modul BPJS',
+      );
+      assert.equal(mockSep.bridgeMode, 'SANDBOX_MOCK');
+      assert.match(mockSep.sepNumber, /^MOCK-SEP-/);
+
+      const invoice = expectStatus(
+        await api('/bil/invoices/generate', {
+          method: 'POST', token: cashierToken, body: { registrationId: registration.id, registrationFee: 100 },
+        }),
+        201,
+        'invoice dapat dibuat tanpa menyertakan nomor SEP simulasi',
+      );
+      assert.equal(invoice.payerType, payerType);
+      assert.equal(invoice.registration.bpjsSepNumber, null);
+
+      const cancelled = expectStatus(
+        await api(`/int-bpjs/vclaim/sep/${mockSep.id}`, {
+          method: 'DELETE', token: registrationToken, body: { deleteReason: 'Pembatalan simulasi uji' },
+        }),
+        200,
+        'pembatalan simulasi hanya memengaruhi record sandbox',
+      );
+      assert.equal(cancelled.status, 'DELETED');
+      const persisted = await prisma.regRegistration.findUniqueOrThrow({ where: { id: registration.id } });
+      assert.equal(persisted.payerType, payerType);
+      assert.equal(persisted.bpjsSepNumber, null);
+      assert.equal(persisted.updatedAt.toISOString(), registration.updatedAt);
+    }
 
     expectStatus(
       await api(`/reg/queues/${visit.queue.id}/status`, {
@@ -460,16 +650,65 @@ async function run() {
       403,
       'perawat tidak boleh mengisi SOAP dokter',
     );
+    const unassignedEncounter = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: doctorToken,
+        body: { registrationId: visit.id, vitalSign: { heartRate: 80 } },
+      }),
+      201,
+      'dokter dapat mencatat TTV pada encounter yang belum ditugaskan',
+    );
+    assert.equal(unassignedEncounter.practitioner, null, 'pencatatan TTV saja tidak menetapkan dokter penanggung jawab');
+
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: nurseToken,
+        body: { registrationId: visit.id, obstetricAssessment: { gravida: 2 } },
+      }),
+      403,
+      'perawat tidak dapat mengubah asesmen obstetri',
+    );
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: doctorToken,
+        body: { registrationId: visit.id, obstetricAssessment: { hpht: '2026-02-30', gestationalAgeDays: 7 } },
+      }),
+      400,
+      'tanggal HPHT dan komponen hari usia kehamilan harus divalidasi',
+    );
+    const obstetricAssessment = {
+      hpht: '2026-05-04',
+      gravida: 2, para: 1, abortus: 0,
+      gestationalAgeWeeks: 22, gestationalAgeDays: 3,
+      fundalHeightCm: 21.5, fetalHeartRateBpm: 144,
+      ultrasoundFindings: 'Temuan USG sintetis untuk uji integrasi.',
+    };
+
     const doctorDraft = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
         token: doctorToken,
-        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis' },
+        body: { registrationId: visit.id, subjective: 'Draft sintetis sebelum validasi diagnosis', obstetricAssessment },
       }),
       201,
       'dokter pertama harus dapat mengklaim encounter baru dengan mencatat draft SOAP',
     );
     assert.equal(doctorDraft.practitioner.id, doctor.id);
+    const savedAssessment = doctorDraft.obstetricAssessment;
+    assert.deepEqual({
+      ...savedAssessment,
+      hpht: savedAssessment.hpht.slice(0, 10),
+      fundalHeightCm: Number(savedAssessment.fundalHeightCm),
+    }, { encounterId, ...obstetricAssessment });
+    expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST', token: otherDoctorToken,
+        body: { registrationId: visit.id, obstetricAssessment: { fetalHeartRateBpm: 150 } },
+      }),
+      403,
+      'dokter lain tidak dapat mengubah asesmen obstetri encounter ini',
+    );
     expectStatus(
       await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
       400,
@@ -484,6 +723,7 @@ async function run() {
           registrationId: visit.id,
           subjective: 'Keluhan sintetis yang dinilai dokter',
           objective: 'Temuan pemeriksaan dummy',
+          obstetricAssessment: { fetalHeartRateBpm: 146 },
           assessment: 'Assessment sintetis untuk test; bukan rekomendasi klinis',
           plan: 'Plan dummy tanpa terapi nyata',
           diagnoses: [
@@ -524,6 +764,27 @@ async function run() {
     assert.equal(encounterAfterRejectedEdit.practitionerId, doctor.id, 'dokter pemilik tidak boleh berubah setelah penolakan');
     assert.equal(encounterAfterRejectedEdit.subjective, 'Keluhan sintetis yang dinilai dokter', 'SOAP tidak boleh berubah setelah penolakan');
 
+    for (const [token, actorId, heartRate] of [
+      [otherDoctorToken, otherDoctor.id, 81],
+      [adminToken, admin.id, 82],
+    ] as const) {
+      const updatedEncounter = expectStatus(
+        await api('/cln/encounters', {
+          method: 'POST',
+          token,
+          body: { registrationId: visit.id, vitalSign: { heartRate } },
+        }),
+        201,
+        'pembaruan TTV yang diizinkan harus berhasil',
+      );
+      assert.equal(updatedEncounter.practitioner.id, doctor.id, 'penanggung jawab tetap tercatat setelah pembaruan TTV');
+      assert.equal(updatedEncounter.updatedBy, actorId);
+      assert.ok(updatedEncounter.vitalSigns.some((vital: any) =>
+        vital.heartRate === heartRate && vital.recordedBy === actorId,
+      ));
+      assert.equal(updatedEncounter.subjective, doctorEncounter.subjective);
+    }
+
     const prescriptionPayload = {
       encounterId,
       items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test only' }],
@@ -554,9 +815,10 @@ async function run() {
     );
     assert.equal(reread.registration.patient.id, patient.id);
     assert.equal(reread.registration.patient.allergiesNote, patient.allergiesNote);
-    assert.equal(reread.vitalSigns.length, 1);
+    assert.equal(reread.vitalSigns.length, 4);
     assert.equal(reread.subjective, 'Keluhan sintetis yang dinilai dokter');
     assert.equal(reread.diagnoses[0].icd10Code, 'J06.9');
+    assert.deepEqual(reread.obstetricAssessment, { ...savedAssessment, fetalHeartRateBpm: 146 });
 
     for (const [roleName, token] of [
       ['REGISTRATION', registrationToken],
@@ -618,11 +880,23 @@ async function run() {
       await api('/cln/encounters', {
         method: 'POST',
         token: doctorToken,
-        body: { registrationId: visit.id, plan: 'Perubahan langsung pasca-sign harus ditolak' },
+        body: { registrationId: visit.id, obstetricAssessment: { ultrasoundFindings: 'Perubahan pasca-sign' } },
       }),
       409,
       'rekam medis SIGNED harus terkunci dari perubahan langsung',
     );
+
+    for (const token of [adminToken, otherDoctorToken]) {
+      expectStatus(
+        await api(`/cln/encounters/${encounterId}/addendums`, {
+          method: 'POST', token,
+          body: { reason: 'Koreksi sintetis', addendumNote: 'Uji batas akses addendum.' },
+        }),
+        403,
+        'penulisan addendum hanya diizinkan bagi dokter penanggung jawab',
+      );
+    }
+    assert.equal(await prisma.clnAddendum.count({ where: { encounterId } }), 0);
 
     const amended = expectStatus(
       await api(`/cln/encounters/${encounterId}/addendums`, {
@@ -638,6 +912,38 @@ async function run() {
     );
     assert.equal(amended.status, 'AMENDED');
     assert.equal(amended.addendums.length, 1);
+    assert.deepEqual(amended.obstetricAssessment, reread.obstetricAssessment);
+
+    const assignedVisit = expectStatus(
+      await api('/reg/registrations', {
+        method: 'POST',
+        token: registrationToken,
+        body: {
+          patientId: patient.id,
+          polyclinicId: clinic.id,
+          practitionerId: doctor.id,
+          registrationDate: new Date(today.getTime() + 2 * DAY_MS).toISOString().slice(0, 10),
+          visitType: 'FOLLOW_UP',
+          payerType: 'SELF_PAY',
+        },
+      }),
+      201,
+      'petugas dapat membuat registrasi dengan dokter penanggung jawab',
+    );
+    registrationIds.push(assignedVisit.id);
+
+    const assignedEncounter = expectStatus(
+      await api('/cln/encounters', {
+        method: 'POST',
+        token: adminToken,
+        body: { registrationId: assignedVisit.id, vitalSign: { heartRate: 83 } },
+      }),
+      201,
+      'ADMIN dapat membuka encounter pada registrasi yang telah ditugaskan',
+    );
+    assert.equal(assignedEncounter.practitioner.id, doctor.id);
+    assert.equal(assignedEncounter.createdBy, admin.id);
+    assert.equal(assignedEncounter.updatedBy, admin.id);
 
     const history = expectStatus(
       await api(`/cln/patients/${patient.id}/history`, { token: doctorToken }),
@@ -646,13 +952,30 @@ async function run() {
     );
     assert.ok(history.some((item: any) => item.id === encounterId));
 
+    const invoice = expectStatus(
+      await api('/bil/invoices/generate', {
+        method: 'POST', token: cashierToken,
+        body: { registrationId: visit.id, registrationFee: 100 },
+      }),
+      201,
+      'kasir dapat menerbitkan invoice untuk uji kontrak pembayaran',
+    );
+    expectStatus(
+      await api(`/bil/invoices/${invoice.id}/payments`, {
+        method: 'POST', token: cashierToken, body: { paymentMethod: 'CASH', amount: 25 },
+      }),
+      400,
+      'API pembayaran mewajibkan idempotency key',
+    );
+    assert.equal(await prisma.bilPayment.count({ where: { invoiceId: invoice.id } }), 0);
+
     const auditLogs = expectStatus(
       await api('/core/audit-logs?limit=200', { token: adminToken }),
       200,
       'ADMIN harus dapat meninjau audit lintas modul',
     );
     const relevantAuditLogs = auditLogs.filter((entry: any) =>
-      [clinicUnitId, patientId, registrationIds[0], encounterId].includes(entry.entityId),
+      [clinicUnitId, patient.id, visit.id, encounterId].includes(entry.entityId),
     );
     const auditedModules = new Set(relevantAuditLogs.map((entry: any) => entry.moduleCode));
     for (const moduleCode of ['CORE', 'PAT', 'REG', 'CLN']) {
@@ -664,7 +987,7 @@ async function run() {
     );
 
     console.log(
-      'PASS: CORE login lockout (429) dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
+      'PASS: CORE CORS, proxy, login lockout, rotasi sesi, logout, dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean serentak → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
     );
   } finally {
     try {

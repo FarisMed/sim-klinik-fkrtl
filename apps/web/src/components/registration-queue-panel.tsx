@@ -1,6 +1,8 @@
 'use client';
 
+import { clinicDateString } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
+import { AppointmentReminders } from './appointment-reminders';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
 import {
@@ -21,7 +23,7 @@ interface RegistrationQueuePanelProps {
 
 export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQueuePanelProps) {
   const polyclinics = units.filter((u) => u.unitType === 'POLYCLINIC');
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = clinicDateString();
 
   const [patients, setPatients] = useState<PatientItem[]>([]);
   const [queues, setQueues] = useState<QueueItem[]>([]);
@@ -29,7 +31,6 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   const [selectedPoliId, setSelectedPoliId] = useState(polyclinics[0]?.id ?? '');
   const [visitType, setVisitType] = useState<VisitType>('NEW_VISIT');
   const [payerType, setPayerType] = useState<PayerType>('SELF_PAY');
-  const [bpjsSepNumber, setBpjsSepNumber] = useState('');
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [filterPoliId, setFilterPoliId] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -82,7 +83,6 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         polyclinicId: selectedPoliId,
         visitType,
         payerType,
-        bpjsSepNumber: payerType === 'BPJS' && bpjsSepNumber.trim() ? bpjsSepNumber.trim() : undefined,
         chiefComplaint: chiefComplaint.trim() || undefined,
       });
 
@@ -90,7 +90,6 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         `Registrasi ${created.registrationNumber} berhasil — No. Antrean ${created.queue?.displayNumber ?? '-'}`,
       );
       setChiefComplaint('');
-      setBpjsSepNumber('');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mendaftarkan kunjungan');
@@ -187,19 +186,6 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             </select>
           </label>
 
-          {payerType === 'BPJS' && (
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span>No. SEP Dummy (Opsional)</span>
-              <input
-                type="text"
-                value={bpjsSepNumber}
-                onChange={(e) => setBpjsSepNumber(e.target.value)}
-                placeholder="0001R0011226V000001"
-                style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-              />
-            </label>
-          )}
-
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}>
             <span>Keluhan Utama</span>
             <input
@@ -243,6 +229,10 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
           </div>
         </form>
+      )}
+
+      {canRegister && (
+        <AppointmentReminders token={token} patientId={selectedPatientId} polyclinicId={selectedPoliId} payerType={payerType} />
       )}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>

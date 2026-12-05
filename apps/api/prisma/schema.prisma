@@ -56,6 +56,7 @@ model CoreUser {
   lastLoginAt         DateTime?         @map("last_login_at")
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
+  authSessions        CoreAuthSession[]
   auditLogs           CoreAuditLog[]
   doctorAppointments  RegAppointment[]  @relation("DoctorAppointments")
   doctorRegistrations RegRegistration[] @relation("DoctorRegistrations")
@@ -63,6 +64,18 @@ model CoreUser {
   prescriptions       PhaPrescription[] @relation("DoctorPrescriptions")
 
   @@map("core_users")
+}
+
+model CoreAuthSession {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  user         CoreUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash  String   @unique @map("refresh_hash") @db.VarChar(64)
+  expiresAt    DateTime @map("expires_at")
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("core_auth_sessions")
 }
 
 model CoreLoginThrottle {
@@ -197,7 +210,7 @@ model RegRegistration {
   isDummy            Boolean          @default(true) @map("is_dummy")
   queue              RegQueue?
   encounter          ClnEncounter?
-  invoice            BilInvoice?
+  invoices           BilInvoice[]
   bpjsSepRecords     BpjsSepRecord[]
   bpjsQueueTasks     BpjsQueueTask[]
   createdBy          String?          @map("created_by")
@@ -256,6 +269,7 @@ model ClnEncounter {
   updatedBy           String?           @map("updated_by")
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
+  obstetricAssessment ClnObstetricAssessment?
   vitalSigns          ClnVitalSign[]
   diagnoses           ClnDiagnosis[]
   procedures          ClnProcedure[]
@@ -264,6 +278,22 @@ model ClnEncounter {
 
   @@index([status, createdAt])
   @@map("cln_encounters")
+}
+
+model ClnObstetricAssessment {
+  encounterId         String       @id @map("encounter_id")
+  encounter           ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  hpht                DateTime?    @db.Date
+  gravida             Int?
+  para                Int?
+  abortus             Int?
+  gestationalAgeWeeks Int?         @map("gestational_age_weeks")
+  gestationalAgeDays  Int?         @map("gestational_age_days")
+  fundalHeightCm      Decimal?     @map("fundal_height_cm") @db.Decimal(6, 2)
+  fetalHeartRateBpm   Int?         @map("fetal_heart_rate_bpm")
+  ultrasoundFindings  String?      @map("ultrasound_findings") @db.Text
+
+  @@map("cln_obstetric_assessments")
 }
 
 model ClnVitalSign {
@@ -446,7 +476,7 @@ model PhaPrescriptionItem {
 model BilInvoice {
   id              String           @id @default(uuid())
   invoiceNumber   String           @unique @map("invoice_number")
-  registrationId  String           @unique @map("registration_id")
+  registrationId  String           @map("registration_id")
   registration    RegRegistration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   payerType       String           @default("SELF_PAY") @map("payer_type")
   subtotalAmount  Decimal          @default(0) @db.Decimal(14, 2) @map("subtotal_amount")
@@ -468,6 +498,7 @@ model BilInvoice {
   items           BilInvoiceItem[]
   payments        BilPayment[]
 
+  @@index([registrationId])
   @@index([status, createdAt])
   @@map("bil_invoices")
 }
@@ -494,6 +525,7 @@ model BilPayment {
   receiptNumber   String     @unique @map("receipt_number")
   invoiceId       String     @map("invoice_id")
   invoice         BilInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  idempotencyKey  String?    @db.Uuid @map("idempotency_key")
   paymentMethod   String     @map("payment_method")
   amount          Decimal    @db.Decimal(14, 2)
   referenceNumber String?    @map("reference_number")
@@ -502,6 +534,7 @@ model BilPayment {
   receivedBy      String?    @map("received_by")
   createdAt       DateTime   @default(now()) @map("created_at")
 
+  @@unique([invoiceId, idempotencyKey])
   @@index([invoiceId])
   @@index([paidAt])
   @@map("bil_payments")

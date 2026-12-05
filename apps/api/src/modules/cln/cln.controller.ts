@@ -66,7 +66,7 @@ export class ClnController {
   }
 
   @Post('encounters/:id/addendums')
-  @Roles('ADMIN', 'DOCTOR')
+  @Roles('DOCTOR')
   createAddendum(
     @Param('id') id: string,
     @Body() dto: CreateAddendumDto,

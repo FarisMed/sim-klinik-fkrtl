@@ -53,17 +53,13 @@ export class PatService {
     }
   }
 
-  async createPatient(dto: CreatePatientDto, actorId: string, ip?: string) {
-    const normalizedIdentities = (dto.identities ?? []).map((item, idx) => ({
-      identityType: item.identityType,
-      identityNumber: item.identityNumber.trim(),
-      isPrimary: item.isPrimary ?? idx === 0,
-      notes: item.notes?.trim() ?? null,
-    }));
-
+  private async assertIdentitiesAvailable(
+    tx: Prisma.TransactionClient,
+    normalizedIdentities: Pick<Prisma.PatPatientIdentityCreateWithoutPatientInput, 'identityType' | 'identityNumber'>[],
+  ) {
     const nikIdentity = normalizedIdentities.find((i) => i.identityType === 'NIK');
     if (nikIdentity) {
-      const existingNik = await this.prisma.patPatientIdentity.findUnique({
+      const existingNik = await tx.patPatientIdentity.findUnique({
         where: {
           identityType_identityNumber: {
             identityType: 'NIK',
@@ -82,8 +78,12 @@ export class PatService {
       }
     }
 
+    const seen = new Set<string>();
     for (const ident of normalizedIdentities) {
-      const dup = await this.prisma.patPatientIdentity.findUnique({
+      const key = JSON.stringify([ident.identityType, ident.identityNumber]);
+      if (seen.has(key)) throw new ConflictException(`Identitas ${ident.identityType} tercantum lebih dari sekali`);
+      seen.add(key);
+      const dup = await tx.patPatientIdentity.findUnique({
         where: {
           identityType_identityNumber: {
             identityType: ident.identityType,
@@ -97,6 +97,15 @@ export class PatService {
         );
       }
     }
+  }
+
+  async createPatient(dto: CreatePatientDto, actorId: string, ip?: string) {
+    const normalizedIdentities = (dto.identities ?? []).map((item, idx) => ({
+      identityType: item.identityType,
+      identityNumber: item.identityNumber.trim(),
+      isPrimary: item.isPrimary ?? idx === 0,
+      notes: item.notes?.trim() ?? null,
+    }));
 
     const birthDateObj = new Date(dto.birthDate);
     if (Number.isNaN(birthDateObj.getTime())) {
@@ -104,6 +113,8 @@ export class PatService {
     }
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('PAT:MRN'))::text AS lock_status`;
+      await this.assertIdentitiesAvailable(tx, normalizedIdentities);
       const mrn = await this.generateNextMrn(tx);
       return tx.patPatient.create({
         data: {
@@ -130,7 +141,7 @@ export class PatService {
           identities: true,
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     await this.auditService.record({
       actorId,

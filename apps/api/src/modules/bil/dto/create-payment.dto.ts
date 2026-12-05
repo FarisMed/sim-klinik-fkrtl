@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 
 export const PAYMENT_METHODS = [
   'CASH',
@@ -12,6 +12,9 @@ export const PAYMENT_METHODS = [
 ] as const;
 
 export class CreatePaymentDto {
+  @IsUUID('4')
+  idempotencyKey!: string;
+
   @IsIn(PAYMENT_METHODS)
   paymentMethod!: (typeof PAYMENT_METHODS)[number];
 

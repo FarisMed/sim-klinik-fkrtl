@@ -37,6 +37,22 @@ export interface AddendumItem {
   createdAt: string;
 }
 
+export interface ObstetricAssessmentInput {
+  hpht?: string | null;
+  gravida?: number | null;
+  para?: number | null;
+  abortus?: number | null;
+  gestationalAgeWeeks?: number | null;
+  gestationalAgeDays?: number | null;
+  fundalHeightCm?: number | null;
+  fetalHeartRateBpm?: number | null;
+  ultrasoundFindings?: string | null;
+}
+
+export type ObstetricAssessment = Omit<ObstetricAssessmentInput, 'fundalHeightCm'> & {
+  fundalHeightCm?: string | number | null;
+};
+
 export interface EncounterItem {
   id: string;
   encounterNumber: string;
@@ -49,6 +65,7 @@ export interface EncounterItem {
   clinicalInstruction: string | null;
   followUpPlan: string | null;
   signedAt: string | null;
+  practitioner: { id: string } | null;
   registration: {
     id: string;
     registrationNumber: string;
@@ -71,6 +88,7 @@ export interface EncounterItem {
       name: string;
     };
   };
+  obstetricAssessment: ObstetricAssessment | null;
   vitalSigns: VitalSignItem[];
   diagnoses: DiagnosisItem[];
   procedures: ProcedureItem[];
@@ -85,6 +103,7 @@ export interface UpsertEncounterPayload {
   plan?: string;
   clinicalInstruction?: string;
   followUpPlan?: string;
+  obstetricAssessment?: ObstetricAssessmentInput;
   vitalSign?: {
     systolicBp?: number;
     diastolicBp?: number;

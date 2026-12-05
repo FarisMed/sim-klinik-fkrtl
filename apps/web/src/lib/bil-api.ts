@@ -78,6 +78,7 @@ export async function recordInvoicePayment(
   token: string,
   invoiceId: string,
   payload: {
+    idempotencyKey: string;
     paymentMethod: PaymentMethod;
     amount: number;
     referenceNumber?: string;

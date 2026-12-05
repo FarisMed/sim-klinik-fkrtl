@@ -29,11 +29,6 @@ export class CreateRegistrationDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(64)
-  bpjsSepNumber?: string;
-
-  @IsOptional()
-  @IsString()
   @MaxLength(500)
   chiefComplaint?: string;
 

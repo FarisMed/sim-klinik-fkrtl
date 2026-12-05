@@ -1,10 +1,11 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Request } from 'express';
+import type { Request } from 'express';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 export interface AuthUserPayload {
   sub: string;
+  sid: string;
   username: string;
   role: string;
 }
@@ -40,28 +41,28 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token tidak valid atau sudah kedaluwarsa');
     }
 
-    if (!payload || typeof payload.sub !== 'string' || !payload.sub.trim()) {
+    if (!payload || typeof payload.sub !== 'string' || !payload.sub.trim() || typeof payload.sid !== 'string' || !payload.sid) {
       throw new UnauthorizedException('Token tidak valid atau sudah kedaluwarsa');
     }
 
-    const user = await this.prisma.coreUser.findUnique({
-      where: { id: payload.sub },
+    const session = await this.prisma.coreAuthSession.findUnique({
+      where: { id: payload.sid },
       select: {
-        id: true,
-        username: true,
-        isActive: true,
-        role: { select: { code: true } },
+        userId: true,
+        expiresAt: true,
+        user: { select: { id: true, username: true, isActive: true, role: { select: { code: true } } } },
       },
     });
 
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('Akun pengguna tidak aktif atau tidak ditemukan');
+    if (!session || session.userId !== payload.sub || session.expiresAt <= new Date() || !session.user.isActive) {
+      throw new UnauthorizedException('Sesi tidak valid atau sudah kedaluwarsa');
     }
 
     req.user = {
-      sub: user.id,
-      username: user.username,
-      role: user.role.code,
+      sub: session.user.id,
+      sid: payload.sid,
+      username: session.user.username,
+      role: session.user.role.code,
     };
     return true;
   }

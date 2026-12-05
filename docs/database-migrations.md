@@ -43,6 +43,12 @@ Migrasi baseline berfungsi mencatat schema lama sebagai migrasi yang sudah diter
 
 5. Verifikasi record aplikasi yang sudah ada tetap utuh serta tabel baru tersedia. Jika schema/database berasal dari versi lain, gunakan baseline yang sesuai versi tersebut atau buat rencana migrasi/reconciliation khusus. Jangan menghapus tabel untuk memaksa deploy.
 
+## Penggantian invoice VOID
+
+Migrasi `20261205004000_allow_void_invoice_replacement` mempertahankan riwayat invoice `VOID` dan membatasi satu invoice aktif per registrasi dengan indeks unik parsial PostgreSQL. Setelah invoice lama di-void, penyerahan obat dapat otomatis menerbitkan invoice pengganti berisi obat yang sudah diserahkan. Kasir juga dapat menerbitkan pengganti melalui **Generate Invoice** jika registrasi belum memiliki invoice aktif.
+
+Deploy migrasi dan API yang sesuai dalam satu jendela rilis. Setelah invoice pengganti tercatat, versi lama yang mengasumsikan satu invoice sepanjang riwayat registrasi tidak boleh digunakan kembali tanpa rencana pemulihan data.
+
 ## Pengujian lokal
 
 CI memvalidasi instalasi baru dengan menerapkan seluruh migrasi pada PostgreSQL disposable, menjalankan integration test PHA/BIL, dan membandingkan database hasil migrasi dengan schema Prisma. CI juga membuat schema terisolasi yang meniru database existing tanpa riwayat Prisma: baseline diterapkan, satu record sintetis dibuat, baseline ditandai applied, lalu migrasi lanjutan dijalankan; record harus tetap ada dan schema akhir harus cocok dengan Prisma. Ini menguji prosedur teknis pada snapshot baseline, bukan kecocokan database klinik yang sebenarnya.

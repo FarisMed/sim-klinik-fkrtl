@@ -7,7 +7,7 @@ Dokumen ini adalah instrumen untuk validasi bersama petugas klinik. Checklist **
 - Jalankan hanya pada lokal/disposable atau staging non-produksi yang disetujui. Jangan memakai NIK, nomor BPJS, nama, tanggal lahir, alergi, atau rekam medis pasien nyata.
 - Siapkan akun uji terpisah untuk `REGISTRATION`, `NURSE`, dan `DOCTOR`, serta master poli sintetis. Akses `ADMIN` hanya untuk skenario administrasi.
 - Gunakan identitas dummy yang jelas tidak menyerupai nomor identitas nyata, misalnya `UAT-DUMMY-<kode-sesi>`; masukkan `isDummy=true` jika tersedia.
-- Buka `/dashboard`, masukkan JWT hasil login di CORE, dan pastikan aplikasi menampilkan role sesi yang benar. Token adalah rahasia sesi; jangan ditempel ke tangkapan layar, catatan UAT, tiket, atau repository.
+- Masuk dari halaman utama dan pilih **Buka Dashboard**. Pastikan peran yang ditampilkan benar, tetap tampil setelah memuat ulang, dan dashboard meminta login kembali setelah memilih **Keluar**.
 - Uji peran dengan akun masing-masing, bukan dengan mengganti label role pada browser. API tetap sumber otorisasi utama.
 
 ## Skenario lintas alur

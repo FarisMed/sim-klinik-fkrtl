@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import {
   AuditLogItem,
-  AuthUser,
   ClinicUnit,
   fetchAuditLogs,
   fetchClinicUnits,
-  loginCore,
 } from '../lib/core-api';
+import { useCoreSession } from '../lib/use-core-session';
 import { PatientPanel } from '../components/patient-panel';
 import { RegistrationQueuePanel } from '../components/registration-queue-panel';
 import { ClinicalEmrPanel } from '../components/clinical-emr-panel';
@@ -17,8 +17,9 @@ import { ClinicalEmrPanel } from '../components/clinical-emr-panel';
 export default function HomePage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const { session, restoring, login, logout } = useCoreSession();
+  const token = session?.accessToken;
+  const user = session?.user;
   const [units, setUnits] = useState<ClinicUnit[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -29,17 +30,8 @@ export default function HomePage() {
     setError(null);
     setLoading(true);
     try {
-      const data = await loginCore(username, password);
-      setToken(data.accessToken);
-      setUser(data.user);
-
-      const unitList = await fetchClinicUnits(data.accessToken);
-      setUnits(unitList);
-
-      if (data.user.roleCode === 'ADMIN' || data.user.roleCode === 'MANAGEMENT') {
-        const auditList = await fetchAuditLogs(data.accessToken, 15);
-        setLogs(auditList);
-      }
+      await login(username, password);
+      setPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan');
     } finally {
@@ -47,12 +39,34 @@ export default function HomePage() {
     }
   }
 
-  function handleLogout() {
-    setToken(null);
-    setUser(null);
-    setUnits([]);
-    setLogs([]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void fetchClinicUnits(token)
+      .then((data) => { if (active) setUnits(data); })
+      .catch(() => { if (active) setError('Gagal memuat daftar unit layanan.'); });
+    if (user?.roleCode === 'ADMIN' || user?.roleCode === 'MANAGEMENT') {
+      void fetchAuditLogs(token, 15)
+        .then((data) => { if (active) setLogs(data); })
+        .catch(() => { if (active) setError('Gagal memuat audit log.'); });
+    } else {
+      setLogs([]);
+    }
+    return () => { active = false; };
+  }, [token, user?.roleCode]);
+
+  async function handleLogout() {
+    setLoading(true);
     setError(null);
+    try {
+      await logout();
+      setUnits([]);
+      setLogs([]);
+    } catch {
+      setError('Gagal mengakhiri sesi. Coba kembali.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -70,7 +84,7 @@ export default function HomePage() {
         </Link>
       </header>
 
-      {!user ? (
+      {restoring ? <p>Memulihkan sesi…</p> : !user ? (
         <section style={{ background: '#fff', padding: 24, borderRadius: 8, border: '1px solid #e2e8f0', maxWidth: 420 }}>
           <h2 style={{ marginTop: 0 }}>Masuk Sistem</h2>
           <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -115,7 +129,8 @@ export default function HomePage() {
           </form>
         </section>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div key={user.id} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {error && <p role="alert" style={{ color: '#b91c1c' }}>{error}</p>}
           <section
             style={{
               background: '#fff',
@@ -130,21 +145,25 @@ export default function HomePage() {
             <div>
               <strong>{user.fullName}</strong> ({user.username}) — Peran: <code>{user.roleCode}</code>
             </div>
-            <button
-              onClick={handleLogout}
-              style={{
-                padding: '8px 12px',
-                borderRadius: 6,
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                cursor: 'pointer',
-              }}
-            >
-              Keluar
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Link href="/dashboard">Buka Dashboard</Link>
+              <button
+                onClick={handleLogout}
+                disabled={loading}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #cbd5e1',
+                  background: '#fff',
+                  cursor: 'pointer',
+                }}
+              >
+                Keluar
+              </button>
+            </div>
           </section>
 
-          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} />}
+          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} />}
 
           {token && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
 
@@ -174,7 +193,7 @@ export default function HomePage() {
             </table>
           </section>
 
-          {token && logs.length > 0 && (
+          {(user.roleCode === 'ADMIN' || user.roleCode === 'MANAGEMENT') && logs.length > 0 && (
             <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
               <h2 style={{ marginTop: 0 }}>Audit Log Terbaru ({logs.length})</h2>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
@@ -190,7 +209,7 @@ export default function HomePage() {
                 <tbody>
                   {logs.map((item) => (
                     <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: 8 }}>{new Date(item.createdAt).toLocaleString('id-ID')}</td>
+                      <td style={{ padding: 8 }}>{new Date(item.createdAt).toLocaleString('id-ID', { timeZone: CLINIC_TIME_ZONE })}</td>
                       <td style={{ padding: 8 }}><code>{item.moduleCode}</code></td>
                       <td style={{ padding: 8 }}>{item.action}</td>
                       <td style={{ padding: 8 }}>{item.entityType}</td>

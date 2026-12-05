@@ -1,3 +1,4 @@
+import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
   ConflictException,
@@ -33,6 +34,7 @@ const ENCOUNTER_INCLUDE = {
   practitioner: {
     select: { id: true, fullName: true, sipNumber: true },
   },
+  obstetricAssessment: true,
   vitalSigns: { orderBy: { recordedAt: 'desc' as const } },
   diagnoses: { orderBy: { createdAt: 'asc' as const } },
   procedures: { orderBy: { createdAt: 'asc' as const } },
@@ -72,8 +74,7 @@ export class ClnService {
         if (Number.isNaN(parsed.getTime())) {
           throw new BadRequestException('Format tanggal tidak valid');
         }
-        const isoDate = parsed.toISOString().slice(0, 10);
-        where.registration.registrationDate = new Date(`${isoDate}T00:00:00.000Z`);
+        where.registration.registrationDate = clinicDate(parsed);
       }
       if (polyclinicId) {
         where.registration.polyclinicId = polyclinicId;
@@ -124,9 +125,10 @@ export class ClnService {
       dto.clinicalInstruction !== undefined ||
       dto.followUpPlan !== undefined ||
       dto.diagnoses !== undefined ||
-      dto.procedures !== undefined;
+      dto.procedures !== undefined ||
+      dto.obstetricAssessment != null;
     if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
-      throw new ForbiddenException('Perawat hanya dapat mencatat TTV; SOAP, diagnosis, dan tindakan merupakan kewenangan dokter');
+      throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
     }
 
     const registration = await this.prisma.regRegistration.findUnique({
@@ -141,12 +143,10 @@ export class ClnService {
       throw new ConflictException('Kunjungan berstatus CANCELLED tidak dapat diisi rekam medis');
     }
 
-    if (
-      roleCode === 'DOCTOR' &&
-      includesDoctorOwnedFields &&
-      registration.encounter?.practitionerId &&
-      registration.encounter.practitionerId !== actorId
-    ) {
+    const currentPractitionerId = registration.encounter?.practitionerId ?? null;
+    const assignedPractitionerId = currentPractitionerId ?? registration.practitionerId;
+    const writesDoctorFields = roleCode === 'DOCTOR' && includesDoctorOwnedFields;
+    if (writesDoctorFields && assignedPractitionerId && assignedPractitionerId !== actorId) {
       throw new ForbiddenException('Dokter hanya dapat mengubah catatan klinis pada encounter miliknya');
     }
 
@@ -157,7 +157,15 @@ export class ClnService {
     }
 
     const yyyymmdd = registration.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
-    const isDoctorOrAdmin = roleCode === 'DOCTOR' || roleCode === 'ADMIN';
+    const practitionerId = assignedPractitionerId ?? (writesDoctorFields ? actorId : null);
+    const notes = {
+      subjective: dto.subjective?.trim(),
+      objective: dto.objective?.trim(),
+      assessment: dto.assessment?.trim(),
+      plan: dto.plan?.trim(),
+      clinicalInstruction: dto.clinicalInstruction?.trim(),
+      followUpPlan: dto.followUpPlan?.trim(),
+    };
 
     const saved = await this.prisma.$transaction(async (tx) => {
       let encounterId = registration.encounter?.id;
@@ -168,14 +176,9 @@ export class ClnService {
           data: {
             encounterNumber,
             registrationId: registration.id,
-            practitionerId: isDoctorOrAdmin ? actorId : registration.practitionerId ?? null,
+            practitionerId,
             status: 'IN_PROGRESS',
-            subjective: dto.subjective?.trim() ?? null,
-            objective: dto.objective?.trim() ?? null,
-            assessment: dto.assessment?.trim() ?? null,
-            plan: dto.plan?.trim() ?? null,
-            clinicalInstruction: dto.clinicalInstruction?.trim() ?? null,
-            followUpPlan: dto.followUpPlan?.trim() ?? null,
+            ...notes,
             isDummy: true,
             createdBy: actorId,
             updatedBy: actorId,
@@ -183,23 +186,33 @@ export class ClnService {
         });
         encounterId = created.id;
       } else {
-        await tx.clnEncounter.update({
-          where: { id: encounterId },
+        const updated = await tx.clnEncounter.updateMany({
+          where: { id: encounterId, status: 'IN_PROGRESS', practitionerId: currentPractitionerId },
           data: {
-            practitionerId: isDoctorOrAdmin ? actorId : registration.encounter?.practitionerId,
-            subjective: dto.subjective !== undefined ? dto.subjective.trim() : registration.encounter?.subjective,
-            objective: dto.objective !== undefined ? dto.objective.trim() : registration.encounter?.objective,
-            assessment: dto.assessment !== undefined ? dto.assessment.trim() : registration.encounter?.assessment,
-            plan: dto.plan !== undefined ? dto.plan.trim() : registration.encounter?.plan,
-            clinicalInstruction:
-              dto.clinicalInstruction !== undefined
-                ? dto.clinicalInstruction.trim()
-                : registration.encounter?.clinicalInstruction,
-            followUpPlan:
-              dto.followUpPlan !== undefined ? dto.followUpPlan.trim() : registration.encounter?.followUpPlan,
+            ...(practitionerId !== currentPractitionerId ? { practitionerId } : {}),
+            ...notes,
             updatedBy: actorId,
           },
         });
+        if (updated.count !== 1) {
+          throw new ConflictException('Status atau dokter penanggung jawab encounter berubah. Muat ulang sebelum menyimpan.');
+        }
+      }
+
+      if (dto.obstetricAssessment) {
+        const { hpht, ultrasoundFindings, ...measurements } = dto.obstetricAssessment;
+        const assessment = {
+          ...measurements,
+          hpht: hpht ? new Date(`${hpht}T00:00:00.000Z`) : hpht,
+          ultrasoundFindings: ultrasoundFindings === undefined ? undefined : ultrasoundFindings?.trim() || null,
+        };
+        if (Object.values(assessment).some((value) => value !== undefined)) {
+          await tx.clnObstetricAssessment.upsert({
+            where: { encounterId },
+            create: { encounterId, ...assessment },
+            update: assessment,
+          });
+        }
       }
 
       if (dto.vitalSign) {
@@ -388,6 +401,9 @@ export class ClnService {
     if (!encounter) {
       throw new NotFoundException('Encounter klinis tidak ditemukan');
     }
+    if (encounter.practitionerId !== actorId) {
+      throw new ForbiddenException('Hanya dokter penanggung jawab encounter yang dapat membuat addendum');
+    }
     if (encounter.status === 'IN_PROGRESS') {
       throw new BadRequestException('Encounter masih IN_PROGRESS; edit langsung pada catatan SOAP sebelum di-Sign');
     }
@@ -403,7 +419,7 @@ export class ClnService {
       });
 
       return tx.clnEncounter.update({
-        where: { id: encounterId },
+        where: { id: encounterId, practitionerId: actorId },
         data: {
           status: 'AMENDED',
           updatedBy: actorId,

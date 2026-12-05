@@ -9,6 +9,7 @@ export interface AuthUser {
 
 export interface LoginResponse {
   accessToken: string;
+  expiresIn: number;
   user: AuthUser;
 }
 
@@ -47,9 +48,15 @@ export interface AuditLogItem {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
-export async function loginCore(username: string, password: string): Promise<LoginResponse> {
+async function withSessionLock<T>(operation: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return navigator.locks.request('sim-klinik-session', operation);
+  return operation();
+}
+
+async function requestLogin(username: string, password: string): Promise<LoginResponse> {
   const res = await fetch(`${API_BASE}/core/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   });
@@ -67,6 +74,30 @@ export async function loginCore(username: string, password: string): Promise<Log
   }
 
   return res.json() as Promise<LoginResponse>;
+}
+
+export function loginCore(username: string, password: string) {
+  return withSessionLock(() => requestLogin(username, password));
+}
+
+let refreshRequest: Promise<LoginResponse | null> | null = null;
+export function refreshCore() {
+  if (!refreshRequest) {
+    refreshRequest = withSessionLock(async () => {
+      const response = await fetch(`${API_BASE}/core/auth/refresh`, { method: 'POST', credentials: 'include' });
+      if (response.status === 401) return null;
+      if (!response.ok) throw new Error('Gagal memperbarui sesi');
+      return response.json() as Promise<LoginResponse>;
+    }).finally(() => { refreshRequest = null; });
+  }
+  return refreshRequest;
+}
+
+export function logoutCore() {
+  return withSessionLock(async () => {
+    const response = await fetch(`${API_BASE}/core/auth/logout`, { method: 'POST', credentials: 'include' });
+    if (!response.ok) throw new Error('Gagal mengakhiri sesi');
+  });
 }
 
 export async function fetchCurrentUser(token: string): Promise<CurrentUser> {
