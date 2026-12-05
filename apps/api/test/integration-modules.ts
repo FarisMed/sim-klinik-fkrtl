@@ -13,8 +13,8 @@ if (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !
 }
 
 const prisma = new PrismaClient();
-const pha = new PhaService(prisma as unknown as PrismaService);
 const bil = new BilService(prisma as unknown as PrismaService);
+const pha = new PhaService(prisma as unknown as PrismaService, bil);
 const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const today = new Date();
 const utcToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -25,7 +25,6 @@ let actorId: string | undefined;
 let clinicId: string | undefined;
 let patientId: string | undefined;
 let medicineId: string | undefined;
-let encounterId: string | undefined;
 const registrationIds: string[] = [];
 
 async function createRegistration(registrationNumber: string) {
@@ -46,14 +45,13 @@ async function createRegistration(registrationNumber: string) {
 
 async function cleanup() {
   if (actorId) await prisma.coreAuditLog.deleteMany({ where: { actorId } });
-  if (medicineId) {
-    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
-    if (encounterId) await prisma.phaPrescription.deleteMany({ where: { encounterId } });
-    await prisma.phaStockBatch.deleteMany({ where: { medicineId } });
-    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
-  }
   if (registrationIds.length) {
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
+  }
+  if (medicineId) {
+    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
+    await prisma.phaStockBatch.deleteMany({ where: { medicineId } });
+    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
   }
   if (patientId) await prisma.patPatient.deleteMany({ where: { id: patientId } });
   if (clinicId) await prisma.coreClinicUnit.deleteMany({ where: { id: clinicId } });
@@ -81,7 +79,6 @@ async function run() {
     const encounter = await prisma.clnEncounter.create({
       data: { encounterNumber: `IT-ENC-${suffix}`, registrationId: registration.id, practitionerId: actor.id, status: 'IN_PROGRESS', isDummy: true },
     });
-    encounterId = encounter.id;
 
     const medicine = await pha.createMedicine({
       code: `IT-${suffix.slice(-12)}`,
@@ -107,6 +104,12 @@ async function run() {
       items: [{ medicineId: medicine.id, quantity: 4, dosageSigna: '1 tablet, dummy test' }],
     }, actor.id, 'DOCTOR');
     await pha.verifyPrescription(prescription.id, actor.id);
+    const earlyInvoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 100 }, actor.id);
+    assert.equal(Number(earlyInvoice.totalAmount), 100);
+    assert.equal(earlyInvoice.items.some((item) => item.itemCategory === 'PHA_MEDICATION'), false);
+    const initiallyPaid = await bil.recordPayment(earlyInvoice.id, { paymentMethod: 'CASH', amount: 100 }, actor.id);
+    assert.equal(initiallyPaid.status, 'PAID');
+
     const dispensed = await pha.dispensePrescription(prescription.id, actor.id);
     assert.equal(dispensed.status, 'DISPENSED', 'resep harus berubah menjadi DISPENSED');
 
@@ -117,16 +120,53 @@ async function run() {
     const dispenseMovements = await prisma.phaStockMovement.findMany({ where: { medicineId: medicine.id, movementType: 'OUT_DISPENSE' } });
     assert.equal(dispenseMovements.reduce((sum, movement) => sum + Math.abs(movement.quantity), 0), 4, 'mutasi stok harus mencatat jumlah yang diserahkan');
 
-    const invoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 100 }, actor.id);
-    assert.equal(Number(invoice.totalAmount), 120, 'invoice harus menggabungkan biaya pendaftaran dan obat yang diserahkan');
+    const invoice = await bil.getInvoice(earlyInvoice.id);
+    assert.equal(Number(invoice.totalAmount), 120, 'obat yang diserahkan langsung masuk invoice');
+    assert.equal(invoice.status, 'PARTIAL');
+    assert.equal(Number(invoice.paidAmount), 100);
+    assert.equal(Number(invoice.remainingAmount), 20);
+    assert.equal(invoice.payments[0].id, initiallyPaid.payments[0].id);
+    const medicationRows = invoice.items.filter((item) => item.itemCategory === 'PHA_MEDICATION');
+    assert.equal(medicationRows.length, 1);
+    assert.equal(medicationRows[0].referenceId, dispensed.items[0].id);
+    assert.equal(medicationRows[0].quantity, 4);
     const duplicateInvoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 999 }, actor.id);
     assert.equal(duplicateInvoice.id, invoice.id, 'pembuatan invoice berulang harus idempotent per registrasi');
-    const partial = await bil.recordPayment(invoice.id, { paymentMethod: 'CASH', amount: 45 }, actor.id);
-    assert.equal(partial.status, 'PARTIAL', 'pembayaran sebagian harus menghasilkan status PARTIAL');
-    assert.equal(Number(partial.remainingAmount), 75, 'sisa tagihan setelah pembayaran sebagian harus akurat');
-    const paid = await bil.recordPayment(invoice.id, { paymentMethod: 'QRIS', amount: 75, referenceNumber: `IT-REF-${suffix}` }, actor.id);
-    assert.equal(paid.status, 'PAID', 'pelunasan harus menghasilkan status PAID');
-    assert.equal(Number(paid.remainingAmount), 0, 'sisa tagihan lunas harus nol');
+    assert.equal(duplicateInvoice.items.length, invoice.items.length);
+
+    // Fixture invoice lama yang terbit sebelum penyerahan obat.
+    await prisma.bilInvoice.update({
+      where: { id: invoice.id },
+      data: {
+        items: { delete: { id: medicationRows[0].id } },
+        subtotalAmount: 100, totalAmount: 100, remainingAmount: 0, status: 'PAID',
+      },
+    });
+    const reconciled = await Promise.all([
+      bil.generateInvoice({ registrationId: registration.id }, actor.id),
+      bil.generateInvoice({ registrationId: registration.id }, actor.id),
+    ]);
+    for (const result of reconciled) {
+      assert.equal(result.items.filter((item) => item.itemCategory === 'PHA_MEDICATION').length, 1);
+      assert.equal(Number(result.remainingAmount), 20);
+    }
+    const partial = await bil.recordPayment(invoice.id, { paymentMethod: 'CASH', amount: 5 }, actor.id);
+    assert.equal(partial.status, 'PARTIAL');
+    assert.equal(Number(partial.remainingAmount), 15);
+    const paid = await bil.recordPayment(invoice.id, { paymentMethod: 'QRIS', amount: 15, referenceNumber: `IT-REF-${suffix}` }, actor.id);
+    assert.equal(paid.status, 'PAID');
+    assert.equal(Number(paid.remainingAmount), 0);
+
+    const zeroRegistration = await createRegistration(`IT-REG-${suffix}-0`);
+    const zeroInvoice = await bil.generateInvoice({
+      registrationId: zeroRegistration.id, registrationFee: 25, discountAmount: 25,
+    }, actor.id);
+    assert.equal(zeroInvoice.status, 'PAID');
+    assert.equal(zeroInvoice.payments.length, 0);
+    await prisma.bilInvoice.update({ where: { id: zeroInvoice.id }, data: { status: 'ISSUED' } });
+    const settled = await bil.generateInvoice({ registrationId: zeroRegistration.id }, actor.id);
+    assert.equal(settled.status, 'PAID');
+    assert.equal(settled.payments.length, 0);
 
     const voidRegistration = await createRegistration(`IT-REG-${suffix}-2`);
     await assert.rejects(
@@ -147,9 +187,27 @@ async function run() {
     assert.ok(Number(concurrentlyPaid.paidAmount) <= Number(concurrentlyPaid.totalAmount), 'pembayaran bersamaan tidak boleh melampaui total invoice');
     assert.equal(concurrentPayments.filter((result) => result.status === 'fulfilled').length, 1, 'hanya satu pembayaran 60 dari dua permintaan bersamaan yang boleh diterima');
 
+    const racingRegistration = await createRegistration(`IT-REG-${suffix}-4`);
+    const racingEncounter = await prisma.clnEncounter.create({
+      data: { encounterNumber: `IT-ENC-RACE-${suffix}`, registrationId: racingRegistration.id, practitionerId: actor.id },
+    });
+    const racingPrescription = await pha.createPrescription({
+      encounterId: racingEncounter.id,
+      items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test' }],
+    }, actor.id, 'DOCTOR');
+    await pha.verifyPrescription(racingPrescription.id, actor.id);
+    const [racingInvoice] = await Promise.all([
+      bil.generateInvoice({ registrationId: racingRegistration.id }, actor.id),
+      pha.dispensePrescription(racingPrescription.id, actor.id),
+    ]);
+    const finalInvoice = await bil.getInvoice(racingInvoice.id);
+    assert.equal(finalInvoice.items.length, 1);
+    assert.equal(Number(finalInvoice.remainingAmount), 5);
+    assert.equal(finalInvoice.status, 'ISSUED');
+
     const auditCount = await prisma.coreAuditLog.count({ where: { actorId: actor.id, moduleCode: { in: ['PHA', 'BIL'] } } });
     assert.ok(auditCount >= 8, 'aksi farmasi dan billing harus tercatat pada audit log');
-    console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi/pembayaran parsial-lunas/void/konkurensi.');
+    console.log('PASS: PHA FEFO/stok/audit; BIL obat susulan/rekonsiliasi/tagihan Rp0/pembayaran/void/konkurensi.');
   } finally {
     try {
       await cleanup();
