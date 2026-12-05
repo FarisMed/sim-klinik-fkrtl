@@ -886,6 +886,18 @@ async function run() {
       'rekam medis SIGNED harus terkunci dari perubahan langsung',
     );
 
+    for (const token of [adminToken, otherDoctorToken]) {
+      expectStatus(
+        await api(`/cln/encounters/${encounterId}/addendums`, {
+          method: 'POST', token,
+          body: { reason: 'Koreksi sintetis', addendumNote: 'Uji batas akses addendum.' },
+        }),
+        403,
+        'penulisan addendum hanya diizinkan bagi dokter penanggung jawab',
+      );
+    }
+    assert.equal(await prisma.clnAddendum.count({ where: { encounterId } }), 0);
+
     const amended = expectStatus(
       await api(`/cln/encounters/${encounterId}/addendums`, {
         method: 'POST',

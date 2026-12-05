@@ -41,6 +41,17 @@ export class BiService {
     };
   }
 
+  private paymentWhere(query: BiQueryDto, period: Period): Prisma.BilPaymentWhereInput {
+    return {
+      paidAt: { gte: clinicDayStart(period.from), lt: clinicDayStart(period.toExclusive) },
+      invoice: {
+        status: { not: 'VOID' },
+        ...(query.payerType ? { payerType: query.payerType } : {}),
+        ...(query.polyclinicId ? { registration: { polyclinicId: query.polyclinicId } } : {}),
+      },
+    };
+  }
+
   private amount(value: Prisma.Decimal | null | undefined): number {
     return value ? Number(value.toString()) : 0;
   }
@@ -50,14 +61,15 @@ export class BiService {
     const registration = this.registrationWhere(query, period);
     const invoiceWhere: Prisma.BilInvoiceWhereInput = { registration, status: { not: 'VOID' } };
     const [registrations, activeRegistrations, bpjsRegistrations, selfPayRegistrations, completedEncounters,
-      dispensedPrescriptions, invoices, bpjsSepActive, ssSyncCount] = await Promise.all([
+      dispensedPrescriptions, invoices, payments, bpjsSepActive, ssSyncCount] = await Promise.all([
       this.prisma.regRegistration.findMany({ where: registration, distinct: ['patientId'], select: { patientId: true } }),
       this.prisma.regRegistration.count({ where: registration }),
       this.prisma.regRegistration.count({ where: { ...registration, payerType: 'BPJS' } }),
       this.prisma.regRegistration.count({ where: { ...registration, payerType: 'SELF_PAY' } }),
       this.prisma.clnEncounter.count({ where: { registration, signedAt: { not: null } } }),
       this.prisma.phaPrescription.count({ where: { status: 'DISPENSED', encounter: { registration } } }),
-      this.prisma.bilInvoice.aggregate({ where: invoiceWhere, _sum: { totalAmount: true, paidAmount: true, remainingAmount: true } }),
+      this.prisma.bilInvoice.aggregate({ where: invoiceWhere, _sum: { totalAmount: true, remainingAmount: true } }),
+      this.prisma.bilPayment.aggregate({ where: this.paymentWhere(query, period), _sum: { amount: true } }),
       this.prisma.bpjsSepRecord.count({ where: { status: 'ACTIVE', registration } }),
       this.prisma.intSsMapping.count({ where: { syncedAt: { gte: clinicDayStart(period.from), lt: clinicDayStart(period.toExclusive) } } }),
     ]);
@@ -71,7 +83,7 @@ export class BiService {
         completedEncounters,
         dispensedPrescriptions,
         grossRevenue: this.amount(invoices._sum.totalAmount),
-        collectedRevenue: this.amount(invoices._sum.paidAmount),
+        collectedRevenue: this.amount(payments._sum.amount),
         outstandingReceivable: this.amount(invoices._sum.remainingAmount),
         bpjsSepActive,
         ssSyncCount,
@@ -137,7 +149,7 @@ export class BiService {
       }),
       this.prisma.bilPayment.groupBy({
         by: ['paymentMethod'],
-        where: { invoice: { registration, status: { not: 'VOID' } }, paidAt: { gte: clinicDayStart(period.from), lt: clinicDayStart(period.toExclusive) } },
+        where: this.paymentWhere(query, period),
         _sum: { amount: true },
       }),
     ]);

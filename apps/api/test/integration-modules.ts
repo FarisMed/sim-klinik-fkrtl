@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { clinicDate, clinicDayStart, DAY_MS } from '../src/clinic-date';
+import { BiService } from '../src/modules/bi/bi.service';
+import { AuditService } from '../src/modules/core/audit.service';
 import { BilService } from '../src/modules/bil/bil.service';
 import { PhaService } from '../src/modules/pha/pha.service';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -18,6 +20,7 @@ if (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !
 const prisma = new PrismaClient();
 const bil = new BilService(prisma as unknown as PrismaService);
 const pha = new PhaService(prisma as unknown as PrismaService, bil);
+const bi = new BiService(prisma as unknown as PrismaService, new AuditService(prisma as unknown as PrismaService));
 const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const today = clinicDate();
 const futureDate = (days: number) => new Date(today.getTime() + days * DAY_MS).toISOString().slice(0, 10);
@@ -179,6 +182,37 @@ async function run() {
     const voided = await bil.voidInvoice(voidable.id, 'Dummy integration test void', actor.id);
     assert.equal(voided.status, 'VOID', 'invoice tanpa pembayaran harus dapat di-void');
 
+    const voidEncounter = await prisma.clnEncounter.create({
+      data: { encounterNumber: `IT-ENC-VOID-${suffix}`, registrationId: voidRegistration.id, practitionerId: actor.id },
+    });
+    const voidPrescription = await pha.createPrescription({
+      encounterId: voidEncounter.id,
+      items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy test' }],
+    }, actor.id, 'DOCTOR');
+    await pha.verifyPrescription(voidPrescription.id, actor.id);
+    const delivered = await pha.dispensePrescription(voidPrescription.id, actor.id);
+    const replacement = await prisma.bilInvoice.findFirstOrThrow({
+      where: { registrationId: voidRegistration.id, status: 'ISSUED' },
+      include: { items: true },
+    });
+    assert.notEqual(replacement.id, voided.id);
+    assert.deepEqual(replacement.items.map(({ itemCategory, referenceId }) => [itemCategory, referenceId]), [
+      ['PHA_MEDICATION', delivered.items[0].id],
+    ]);
+    assert.equal(Number(replacement.remainingAmount), 5);
+    assert.equal((await bil.getInvoice(voided.id)).status, 'VOID');
+    assert.equal((await bil.generateInvoice({ registrationId: voidRegistration.id }, actor.id)).id, replacement.id);
+
+    await bil.voidInvoice(replacement.id, 'Uji penerbitan ulang invoice', actor.id);
+    const regenerated = await Promise.all([
+      bil.generateInvoice({ registrationId: voidRegistration.id }, actor.id),
+      bil.generateInvoice({ registrationId: voidRegistration.id }, actor.id),
+    ]);
+    assert.equal(regenerated[0].id, regenerated[1].id);
+    assert.notEqual(regenerated[0].id, replacement.id);
+    assert.equal(regenerated[0].items.length, 1);
+    assert.equal(Number(regenerated[0].totalAmount), 5);
+
     const concurrentRegistration = await createRegistration(`IT-REG-${suffix}-3`);
     const concurrentInvoice = await bil.generateInvoice({ registrationId: concurrentRegistration.id, registrationFee: 100 }, actor.id);
     const concurrentPayments = await Promise.allSettled([
@@ -263,6 +297,19 @@ async function run() {
     assert.equal(result.totalBilled, 120);
     assert.equal(result.totalCollected, 5);
     assert.deepEqual((await bil.listInvoices({ date: reportDate })).map((item) => item.id), [invoice.id]);
+
+    await prisma.regRegistration.update({
+      where: { id: registration.id }, data: { registrationDate: new Date('2026-06-01T00:00:00.000Z') },
+    });
+    const reportFilters = { fromDate: reportDate, toDate: reportDate, polyclinicId: clinic.id, payerType: 'SELF_PAY' };
+    const [breakdown, biSummary] = await Promise.all([
+      bi.getRevenueBreakdown(reportFilters),
+      bi.getSummary(reportFilters),
+    ]);
+    assert.deepEqual(breakdown.byPaymentMethod, [{ paymentMethod: 'CASH', amount: result.totalCollected }]);
+    assert.equal(biSummary.kpis.collectedRevenue, result.totalCollected);
+    const otherPayer = await bi.getRevenueBreakdown({ ...reportFilters, payerType: 'BPJS' });
+    assert.deepEqual(otherPayer.byPaymentMethod, []);
 
     await prisma.phaPrescription.update({ where: { id: prescription.id }, data: { createdAt: midnightWib } });
     assert.ok((await pha.listPrescriptions({ date: reportDate })).some((item) => item.id === prescription.id));

@@ -210,7 +210,7 @@ model RegRegistration {
   isDummy            Boolean          @default(true) @map("is_dummy")
   queue              RegQueue?
   encounter          ClnEncounter?
-  invoice            BilInvoice?
+  invoices           BilInvoice[]
   bpjsSepRecords     BpjsSepRecord[]
   bpjsQueueTasks     BpjsQueueTask[]
   createdBy          String?          @map("created_by")
@@ -476,7 +476,7 @@ model PhaPrescriptionItem {
 model BilInvoice {
   id              String           @id @default(uuid())
   invoiceNumber   String           @unique @map("invoice_number")
-  registrationId  String           @unique @map("registration_id")
+  registrationId  String           @map("registration_id")
   registration    RegRegistration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   payerType       String           @default("SELF_PAY") @map("payer_type")
   subtotalAmount  Decimal          @default(0) @db.Decimal(14, 2) @map("subtotal_amount")
@@ -498,6 +498,7 @@ model BilInvoice {
   items           BilInvoiceItem[]
   payments        BilPayment[]
 
+  @@index([registrationId])
   @@index([status, createdAt])
   @@map("bil_invoices")
 }

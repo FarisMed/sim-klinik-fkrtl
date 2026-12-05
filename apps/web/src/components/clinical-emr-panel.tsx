@@ -16,17 +16,18 @@ import {
 interface ClinicalEmrPanelProps {
   token: string;
   roleCode: string;
+  userId: string;
 }
 
-export function ClinicalEmrPanel({ token, roleCode }: ClinicalEmrPanelProps) {
+export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelProps) {
   const todayStr = clinicDateString();
   const canEditClinical = roleCode === 'ADMIN' || roleCode === 'DOCTOR' || roleCode === 'NURSE';
   const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
-  const canSign = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
 
   const [queues, setQueues] = useState<QueueItem[]>([]);
   const [selectedRegId, setSelectedRegId] = useState('');
   const [encounter, setEncounter] = useState<EncounterItem | null>(null);
+  const canSign = roleCode === 'DOCTOR' && encounter?.practitioner?.id === userId;
   const [loadedRegistrationId, setLoadedRegistrationId] = useState('');
 
   // TTV / Vital Signs (Asesmen Perawat)

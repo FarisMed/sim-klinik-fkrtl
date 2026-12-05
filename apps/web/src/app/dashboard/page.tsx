@@ -49,10 +49,10 @@ export default function ClinicDashboardPage() {
       </main>
     );
   }
-  return <ClinicDashboard key={session.user.id} token={session.accessToken} roleCode={session.user.roleCode} logout={logout} />;
+  return <ClinicDashboard key={session.user.id} token={session.accessToken} roleCode={session.user.roleCode} userId={session.user.id} logout={logout} />;
 }
 
-function ClinicDashboard({ token, roleCode, logout }: { token: string; roleCode: string; logout: () => Promise<void> }) {
+function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [loading, setLoading] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -318,7 +318,7 @@ function ClinicDashboard({ token, roleCode, logout }: { token: string; roleCode:
             <RegistrationQueuePanel token={token} roleCode={roleCode} units={units} />
           )}
 
-          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} />}
+          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} />}
 
           {activeTab === 'pharmacy' && (
             <PharmacyPanel

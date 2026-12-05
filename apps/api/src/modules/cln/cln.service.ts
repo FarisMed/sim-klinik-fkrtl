@@ -401,6 +401,9 @@ export class ClnService {
     if (!encounter) {
       throw new NotFoundException('Encounter klinis tidak ditemukan');
     }
+    if (encounter.practitionerId !== actorId) {
+      throw new ForbiddenException('Hanya dokter penanggung jawab encounter yang dapat membuat addendum');
+    }
     if (encounter.status === 'IN_PROGRESS') {
       throw new BadRequestException('Encounter masih IN_PROGRESS; edit langsung pada catatan SOAP sebelum di-Sign');
     }
@@ -416,7 +419,7 @@ export class ClnService {
       });
 
       return tx.clnEncounter.update({
-        where: { id: encounterId },
+        where: { id: encounterId, practitionerId: actorId },
         data: {
           status: 'AMENDED',
           updatedBy: actorId,

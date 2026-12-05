@@ -163,7 +163,7 @@ export default function HomePage() {
             </div>
           </section>
 
-          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} />}
+          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} />}
 
           {token && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
 

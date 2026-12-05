@@ -509,6 +509,8 @@ export class PhaService {
       }
       if (!rx.items.length) throw new ConflictException('Resep tidak memiliki item obat');
       await this.billing.lockRegistration(tx, rx.encounter.registrationId);
+      const registration = await tx.regRegistration.findUniqueOrThrow({ where: { id: rx.encounter.registrationId } });
+      if (registration.status === 'CANCELLED') throw new ConflictException('Obat tidak dapat diserahkan untuk registrasi yang dibatalkan');
 
       // Lock medicine rows in a stable order. Stock receipt and adjustment also lock these rows.
       const medicineIds = [...new Set(rx.items.map((item) => item.medicineId))].sort();
@@ -557,7 +559,7 @@ export class PhaService {
           items: rx.items.map((item) => ({ medicineId: item.medicineId, quantity: item.quantity, subtotal: item.subtotal.toString() })),
         }, ipAddress: ip,
       });
-      await this.billing.syncDispensedMedication(tx, rx.encounter.registrationId, actorId, ip);
+      await this.billing.reconcileDispensing(tx, registration, actorId, ip);
       return dispensed;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     return result;

@@ -65,6 +65,7 @@ export interface EncounterItem {
   clinicalInstruction: string | null;
   followUpPlan: string | null;
   signedAt: string | null;
+  practitioner: { id: string } | null;
   registration: {
     id: string;
     registrationNumber: string;
