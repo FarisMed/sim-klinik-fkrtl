@@ -81,6 +81,12 @@ Pengembangan dapat dibantu AI, dengan persetujuan manusia pada setiap tahap pent
 
 Salin `apps/api/.env.example` menjadi `apps/api/.env`, isi `DATABASE_URL`, lalu buat secret JWT acak dengan `openssl rand -base64 48` dan tetapkan nilainya sebagai `JWT_SECRET`. API menolak untuk start jika secret kosong atau lebih pendek dari 32 byte. Untuk provisioning admin pertama, isi `ADMIN_EMAIL` dan `ADMIN_PASSWORD` di environment seed; password harus minimal 16 karakter. Gunakan secret manager pada server dan jangan menaruh password nyata di file contoh, dokumentasi, log, atau Git. Seed menolak konfigurasi admin yang tidak lengkap sebelum menulis ke database, dan tidak mengganti password akun admin yang sudah ada ketika dijalankan ulang. Kredensial demo lama dinonaktifkan oleh seed. Jangan pernah menambahkan file `.env` ke Git.
 
+Untuk deployment, tetapkan `NODE_ENV=production` dan isi `CORS_ALLOWED_ORIGINS` dengan daftar origin frontend HTTPS yang persis, dipisahkan koma. Frontend dan API harus berada dalam situs yang sama agar cookie refresh `SameSite=Strict` dapat dikirim. Untuk akses lokal, gunakan hostname yang sama untuk frontend dan API, misalnya `localhost` pada kedua layanan.
+
+Isi `TRUSTED_PROXY_CIDRS` hanya dengan alamat reverse proxy yang menerima koneksi API, atau CIDR khusus proxy. Proxy di tepi jaringan harus membuang header forwarding dari klien sebelum menulis alamat klien dan protokol yang benar. Kosongkan pengaturan ini bila koneksi langsung ke API.
+
+Terapkan migrasi Prisma sebelum menyalakan API baru. Access token berlaku 15 menit, sesi web dapat diperbarui hingga 8 jam sejak login, dan logout mencabut sesi di server. Pengguna dengan token versi lama perlu login kembali.
+
 ---
 
 ## 8. Roadmap Penyelesaian hingga Siap Diaplikasikan

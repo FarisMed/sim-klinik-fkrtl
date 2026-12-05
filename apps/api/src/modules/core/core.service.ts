@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
+import { AuthSessionService } from './auth-session.service';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHmac } from 'node:crypto';
@@ -25,7 +25,7 @@ export class CoreService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService,
+    private readonly sessions: AuthSessionService,
     private readonly auditService: AuditService,
     private readonly configService: ConfigService,
   ) {}
@@ -111,23 +111,7 @@ export class CoreService {
       userAgent,
     });
 
-    const payload = {
-      sub: user.id,
-      username: user.username,
-      role: user.role.code,
-    };
-
-    return {
-      accessToken: await this.jwtService.signAsync(payload),
-      user: {
-        id: user.id,
-        username: user.username,
-        fullName: user.fullName,
-        roleCode: user.role.code,
-        roleName: user.role.name,
-        isDummy: user.isDummy,
-      },
-    };
+    return this.sessions.start(user);
   }
 
   private loginThrottleKey(scope: string): string {

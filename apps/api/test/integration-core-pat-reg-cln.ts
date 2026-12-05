@@ -4,8 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
-import type { INestApplication } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { configureHttp } from '../src/configure-http';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL wajib menunjuk database integration test lokal.');
@@ -23,6 +23,8 @@ if (
 
 // Secret default ini hanya untuk proses test lokal/CI yang dibatasi ke database *_test.
 process.env.JWT_SECRET ??= 'integration-test-only-secret-never-use-outside-disposable-test';
+process.env.CORS_ALLOWED_ORIGINS = 'https://clinic.example.test';
+process.env.TRUSTED_PROXY_CIDRS = '';
 
 const prisma = new PrismaClient();
 const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1_000_000).toString(36)}`;
@@ -37,7 +39,7 @@ let clinicUnitId: string | undefined;
 let patientId: string | undefined;
 let encounterId: string | undefined;
 let medicineId: string | undefined;
-let app: INestApplication | undefined;
+let app: NestExpressApplication | undefined;
 let baseUrl = '';
 
 interface ApiResult {
@@ -48,9 +50,9 @@ interface ApiResult {
 
 async function api(
   path: string,
-  options: { method?: string; token?: string; body?: unknown } = {},
+  options: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<ApiResult> {
-  const headers: Record<string, string> = {};
+  const headers = { ...options.headers };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
 
@@ -159,20 +161,29 @@ async function run() {
     const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
 
     const { AppModule } = await import('../src/app.module');
-    app = await NestFactory.create(AppModule, { logger: false });
-    app.setGlobalPrefix('api/v1');
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
+    app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+    configureHttp(app);
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
     expectStatus(await api('/core/auth/me'), 401, 'endpoint CORE harus menolak request tanpa token');
+
+    const allowedOrigin = 'https://clinic.example.test';
+    const preflight = await api('/core/auth/login', {
+      method: 'OPTIONS',
+      headers: { Origin: allowedOrigin, 'Access-Control-Request-Method': 'POST' },
+    });
+    expectStatus(preflight, 204, 'origin klinik harus dapat memakai CORS');
+    assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+    const rejectedOrigin = await api('/core/auth/logout', {
+      method: 'POST', headers: { Origin: 'https://external.example.test' },
+    });
+    expectStatus(rejectedOrigin, 403, 'origin di luar konfigurasi harus ditolak sebelum handler');
+    assert.equal(rejectedOrigin.headers.get('access-control-allow-origin'), null);
+    assert.equal(rejectedOrigin.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(rejectedOrigin.headers.get('x-frame-options'), 'SAMEORIGIN');
 
     const jwtSecret = process.env.JWT_SECRET!;
     for (const scope of [
@@ -221,6 +232,58 @@ async function run() {
       201,
       'login sah harus kembali diizinkan setelah lockout 15 menit berakhir',
     );
+
+    const clientIp = '192.0.2.10';
+    const clientKey = createHmac('sha256', jwtSecret).update(`ip:${clientIp}`).digest('hex');
+    loginThrottleKeys.push(clientKey);
+    await prisma.coreLoginThrottle.create({
+      data: { key: clientKey, failedAttempts: 100, windowStartedAt: new Date(), lockedUntil: new Date(Date.now() + 60_000) },
+    });
+    const browserLogin = (ip: string) => api('/core/auth/login', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'X-Forwarded-For': ip, 'X-Forwarded-Proto': 'https' },
+      body: { username: rateLimitedUser.username, password },
+    });
+    expectStatus(await browserLogin(clientIp), 201, 'server langsung harus mengabaikan alamat terusan');
+    app.set('trust proxy', ['127.0.0.1']);
+    expectStatus(await browserLogin(clientIp), 429, 'alamat klien dari proxy tepercaya memakai bucket tersendiri');
+    const browserResponse = await browserLogin('192.0.2.11');
+    const browserSession = expectStatus(browserResponse, 201, 'klien lain dari proxy yang sama tetap dapat login');
+    assert.equal(browserSession.expiresIn, 900);
+    assert.equal(browserSession.refreshToken, undefined);
+    assert.equal(browserResponse.headers.get('cache-control'), 'no-store');
+    const issuedJwt = JSON.parse(Buffer.from(browserSession.accessToken.split('.')[1], 'base64url').toString());
+    assert.equal(issuedJwt.exp - issuedJwt.iat, 900);
+    const initialCookie = browserResponse.headers.get('set-cookie')!;
+    assert.match(initialCookie, /; HttpOnly/i);
+    assert.match(initialCookie, /; Secure/i);
+    assert.match(initialCookie, /; SameSite=Strict/i);
+    assert.match(initialCookie, /Path=\/api\/v1\/core\/auth/i);
+
+    const refreshOptions = {
+      method: 'POST', headers: { Origin: allowedOrigin, Cookie: initialCookie.split(';')[0], 'X-Forwarded-Proto': 'https' },
+    };
+    const rotations = await Promise.all([
+      api('/core/auth/refresh', refreshOptions),
+      api('/core/auth/refresh', refreshOptions),
+    ]);
+    assert.deepEqual(rotations.map((response) => response.status).sort(), [200, 401]);
+    const refreshed = rotations.find((response) => response.status === 200)!;
+    const refreshedCookie = refreshed.headers.get('set-cookie')!.split(';')[0];
+    assert.notEqual(refreshedCookie, refreshOptions.headers.Cookie);
+    expectStatus(await api('/core/auth/me', { token: refreshed.body.accessToken }), 200, 'token hasil rotasi dapat dipakai');
+    expectStatus(await api('/core/auth/refresh', refreshOptions), 401, 'refresh token lama sudah tidak berlaku');
+
+    const loggedOut = await api('/core/auth/logout', {
+      method: 'POST', headers: { Origin: allowedOrigin, Cookie: refreshedCookie, 'X-Forwarded-Proto': 'https' },
+    });
+    expectStatus(loggedOut, 204, 'logout mencabut sesi aktif');
+    assert.match(loggedOut.headers.get('set-cookie')!, /sim_klinik_refresh=;/i);
+    expectStatus(await api('/core/auth/me', { token: refreshed.body.accessToken }), 401, 'access token ditolak setelah logout');
+    expectStatus(await api('/core/auth/refresh', {
+      method: 'POST', headers: { Cookie: refreshedCookie },
+    }), 401, 'refresh token ditolak setelah logout');
+    app.set('trust proxy', false);
 
     const adminLogin = expectStatus(
       await api('/core/auth/login', {
@@ -664,7 +727,7 @@ async function run() {
     );
 
     console.log(
-      'PASS: CORE login lockout (429) dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
+      'PASS: CORE CORS, proxy, login lockout, rotasi sesi, logout, dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',
     );
   } finally {
     try {
