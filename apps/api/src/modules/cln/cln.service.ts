@@ -33,6 +33,7 @@ const ENCOUNTER_INCLUDE = {
   practitioner: {
     select: { id: true, fullName: true, sipNumber: true },
   },
+  obstetricAssessment: true,
   vitalSigns: { orderBy: { recordedAt: 'desc' as const } },
   diagnoses: { orderBy: { createdAt: 'asc' as const } },
   procedures: { orderBy: { createdAt: 'asc' as const } },
@@ -124,9 +125,10 @@ export class ClnService {
       dto.clinicalInstruction !== undefined ||
       dto.followUpPlan !== undefined ||
       dto.diagnoses !== undefined ||
-      dto.procedures !== undefined;
+      dto.procedures !== undefined ||
+      dto.obstetricAssessment != null;
     if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
-      throw new ForbiddenException('Perawat hanya dapat mencatat TTV; SOAP, diagnosis, dan tindakan merupakan kewenangan dokter');
+      throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
     }
 
     const registration = await this.prisma.regRegistration.findUnique({
@@ -194,6 +196,22 @@ export class ClnService {
         });
         if (updated.count !== 1) {
           throw new ConflictException('Status atau dokter penanggung jawab encounter berubah. Muat ulang sebelum menyimpan.');
+        }
+      }
+
+      if (dto.obstetricAssessment) {
+        const { hpht, ultrasoundFindings, ...measurements } = dto.obstetricAssessment;
+        const assessment = {
+          ...measurements,
+          hpht: hpht ? new Date(`${hpht}T00:00:00.000Z`) : hpht,
+          ultrasoundFindings: ultrasoundFindings === undefined ? undefined : ultrasoundFindings?.trim() || null,
+        };
+        if (Object.values(assessment).some((value) => value !== undefined)) {
+          await tx.clnObstetricAssessment.upsert({
+            where: { encounterId },
+            create: { encounterId, ...assessment },
+            update: assessment,
+          });
         }
       }
 

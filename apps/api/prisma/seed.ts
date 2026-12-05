@@ -23,6 +23,17 @@ async function main() {
   // Validate before making any database changes. Use the email as the initial username
   // so the configured address can also be used on the existing username login form.
   const adminCredentials = getInitialAdminCredentials();
+  const doctorEmail = process.env.OBGYN_DOCTOR_EMAIL?.trim().toLowerCase();
+  const doctorPassword = process.env.OBGYN_DOCTOR_PASSWORD;
+  const doctorName = process.env.OBGYN_DOCTOR_NAME?.trim();
+  const provisionDoctor = Boolean(doctorEmail || doctorPassword || doctorName);
+  if (provisionDoctor && (
+    !doctorEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(doctorEmail) ||
+    doctorEmail === adminCredentials.email || !doctorName ||
+    !doctorPassword || doctorPassword.trim().length < 16
+  )) {
+    throw new SeedConfigurationError('Set OBGYN_DOCTOR_EMAIL, OBGYN_DOCTOR_NAME and a distinct OBGYN_DOCTOR_PASSWORD of at least 16 characters.');
+  }
 
   const roles = [
     { code: 'ADMIN', name: 'Administrator Sistem', description: 'Akses penuh konfigurasi & master data' },
@@ -52,7 +63,7 @@ async function main() {
   const units = [
     { code: 'POLI-UM', name: 'Poli Umum', unitType: 'POLYCLINIC', bpjsCode: '001' },
     { code: 'POLI-IG', name: 'Poli Kesehatan Ibu & Anak', unitType: 'POLYCLINIC', bpjsCode: '002' },
-    { code: 'POLI-PD', name: 'Poli Penyakit Dalam', unitType: 'POLYCLINIC', bpjsCode: '003' },
+    { code: 'POLI-OBGYN', name: 'Poli Kebidanan dan Kandungan', unitType: 'POLYCLINIC', bpjsCode: null },
     { code: 'FAR-UTAMA', name: 'Instalasi Farmasi Utama', unitType: 'SUPPORT', bpjsCode: null },
     { code: 'KASIR-UTAMA', name: 'Kasir Utama', unitType: 'ADMIN', bpjsCode: null },
   ];
@@ -61,7 +72,7 @@ async function main() {
   for (const u of units) {
     const upserted = await prisma.coreClinicUnit.upsert({
       where: { code: u.code },
-      update: { name: u.name, unitType: u.unitType, bpjsCode: u.bpjsCode, isActive: true },
+      update: u.code === 'POLI-OBGYN' ? {} : { name: u.name, unitType: u.unitType, bpjsCode: u.bpjsCode, isActive: true },
       create: {
         code: u.code,
         name: u.name,
@@ -104,9 +115,29 @@ async function main() {
     data: { isActive: false, isDummy: true },
   });
 
+  if (doctorEmail && doctorPassword && doctorName) {
+    const doctorRoleId = roleMap.get('DOCTOR')!;
+    const existing = await prisma.coreUser.findUnique({ where: { username: doctorEmail } });
+    if (existing && existing.roleId !== doctorRoleId) {
+      throw new SeedConfigurationError('OBGYN_DOCTOR_EMAIL is already assigned to a non-doctor account.');
+    }
+    if (!existing) {
+      await prisma.coreUser.create({
+        data: {
+          username: doctorEmail,
+          email: doctorEmail,
+          fullName: doctorName,
+          passwordHash: await bcrypt.hash(doctorPassword, 10),
+          roleId: doctorRoleId,
+          isDummy: false,
+        },
+      });
+    }
+  }
+
   const dummyPatient = await prisma.patPatient.upsert({
     where: { mrn: 'RM-000001' },
-    update: { fullName: 'Siti Dummy Rahayu', isActive: true, isDummy: true },
+    update: {},
     create: {
       mrn: 'RM-000001',
       fullName: 'Siti Dummy Rahayu',
@@ -140,30 +171,30 @@ async function main() {
     },
   });
 
-  const poliUmId = unitMap.get('POLI-UM');
-  if (poliUmId) {
+  const obgynId = unitMap.get('POLI-OBGYN');
+  if (obgynId && dummyPatient.isDummy && dummyPatient.fullName === 'Siti Dummy Rahayu') {
     await prisma.regRegistration.upsert({
       where: { registrationNumber: 'REG-20261203-0001' },
-      update: { chiefComplaint: 'Kontrol rutin & batuk pilek ringan (dummy)' },
+      update: {},
       create: {
         registrationNumber: 'REG-20261203-0001',
         patientId: dummyPatient.id,
-        polyclinicId: poliUmId,
+        polyclinicId: obgynId,
         registrationDate: new Date('2026-12-03T00:00:00.000Z'),
         visitType: 'NEW_VISIT',
         careType: 'OUTPATIENT',
         payerType: 'SELF_PAY',
-        chiefComplaint: 'Kontrol rutin & batuk pilek ringan (dummy)',
+        chiefComplaint: 'Kontrol kehamilan (dummy)',
         status: 'REGISTERED',
         isDummy: true,
         createdBy: adminUser.id,
         updatedBy: adminUser.id,
         queue: {
           create: {
-            polyclinicId: poliUmId,
+            polyclinicId: obgynId,
             queueDate: new Date('2026-12-03T00:00:00.000Z'),
             queueNumber: 1,
-            displayNumber: 'UM-001',
+            displayNumber: 'OBGY-001',
             status: 'WAITING',
           },
         },

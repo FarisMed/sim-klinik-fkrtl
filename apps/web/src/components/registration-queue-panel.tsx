@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { AppointmentReminders } from './appointment-reminders';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
 import {
@@ -243,6 +244,10 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
           </div>
         </form>
+      )}
+
+      {canRegister && (
+        <AppointmentReminders token={token} patientId={selectedPatientId} polyclinicId={selectedPoliId} payerType={payerType} />
       )}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>

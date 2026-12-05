@@ -256,6 +256,7 @@ model ClnEncounter {
   updatedBy           String?           @map("updated_by")
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
+  obstetricAssessment ClnObstetricAssessment?
   vitalSigns          ClnVitalSign[]
   diagnoses           ClnDiagnosis[]
   procedures          ClnProcedure[]
@@ -264,6 +265,22 @@ model ClnEncounter {
 
   @@index([status, createdAt])
   @@map("cln_encounters")
+}
+
+model ClnObstetricAssessment {
+  encounterId         String       @id @map("encounter_id")
+  encounter           ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  hpht                DateTime?    @db.Date
+  gravida             Int?
+  para                Int?
+  abortus             Int?
+  gestationalAgeWeeks Int?         @map("gestational_age_weeks")
+  gestationalAgeDays  Int?         @map("gestational_age_days")
+  fundalHeightCm      Decimal?     @map("fundal_height_cm") @db.Decimal(6, 2)
+  fetalHeartRateBpm   Int?         @map("fetal_heart_rate_bpm")
+  ultrasoundFindings  String?      @map("ultrasound_findings") @db.Text
+
+  @@map("cln_obstetric_assessments")
 }
 
 model ClnVitalSign {

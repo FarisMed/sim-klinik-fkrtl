@@ -124,3 +124,38 @@ export async function updateQueueStatus(
   }
   return res.json() as Promise<QueueItem>;
 }
+
+export interface AppointmentItem {
+  id: string;
+  appointmentCode: string;
+  scheduledDate: string;
+  scheduledTime: string | null;
+  status: string;
+  patient: { id: string; mrn: string; fullName: string };
+  polyclinic: { id: string; name: string };
+}
+
+export async function fetchAppointments(token: string, date: string): Promise<AppointmentItem[]> {
+  const query = new URLSearchParams({ date });
+  const response = await fetch(`${API_BASE}/reg/appointments?${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Gagal memuat janji temu');
+  return response.json() as Promise<AppointmentItem[]>;
+}
+
+export async function createAppointment(
+  token: string,
+  payload: { patientId: string; polyclinicId: string; scheduledDate: string; scheduledTime?: string; payerType: PayerType },
+): Promise<AppointmentItem> {
+  const response = await fetch(`${API_BASE}/reg/appointments`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.message === 'string' ? error.message : 'Gagal membuat janji temu');
+  }
+  return response.json() as Promise<AppointmentItem>;
+}

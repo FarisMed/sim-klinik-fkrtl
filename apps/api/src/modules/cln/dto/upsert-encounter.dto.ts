@@ -1,6 +1,9 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsDateString,
+  IsObject,
+  Matches,
   IsIn,
   IsInt,
   IsNumber,
@@ -124,6 +127,60 @@ export class ProcedureInputDto {
   clinicalNote?: string;
 }
 
+export class ObstetricAssessmentDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  hpht?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  gravida?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  para?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  abortus?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  gestationalAgeWeeks?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  gestationalAgeDays?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  fetalHeartRateBpm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(9999.99)
+  fundalHeightCm?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  ultrasoundFindings?: string | null;
+}
+
 export class UpsertEncounterDto {
   @IsUUID()
   registrationId!: string;
@@ -162,6 +219,12 @@ export class UpsertEncounterDto {
   @ValidateNested()
   @Type(() => VitalSignInputDto)
   vitalSign?: VitalSignInputDto;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ObstetricAssessmentDto)
+  obstetricAssessment?: ObstetricAssessmentDto;
 
   @IsOptional()
   @IsArray()
