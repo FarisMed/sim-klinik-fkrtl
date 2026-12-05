@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   InvoiceItem,
   PaymentMethod,
@@ -34,6 +34,9 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const paymentInFlight = useRef(false);
+  const paymentAttempt = useRef<{ details: string; key: string } | null>(null);
+
   const selectedInvoice = invoices.find((inv) => inv.id === selectedInvoiceId) ?? null;
 
   async function handleGenerate(e: React.FormEvent) {
@@ -61,31 +64,42 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
 
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedInvoice) return;
+    if (!selectedInvoice || paymentInFlight.current) return;
     const numericAmount = Number(payAmount);
     if (!numericAmount || numericAmount <= 0) {
       setErrorMsg('Nominal pembayaran harus lebih dari 0');
       return;
     }
 
+    const payload = {
+      paymentMethod,
+      amount: numericAmount,
+      referenceNumber: referenceNumber.trim() || undefined,
+    };
+    const details = JSON.stringify({ invoiceId: selectedInvoice.id, ...payload });
+    paymentInFlight.current = true;
     setSubmitting(true);
     setFeedback(null);
     setErrorMsg(null);
     try {
+      if (paymentAttempt.current?.details !== details) {
+        paymentAttempt.current = { details, key: crypto.randomUUID() };
+      }
       const updated = await recordInvoicePayment(token, selectedInvoice.id, {
-        paymentMethod,
-        amount: numericAmount,
-        referenceNumber: referenceNumber.trim() || undefined,
+        ...payload,
+        idempotencyKey: paymentAttempt.current.key,
       });
+      paymentAttempt.current = null;
       setFeedback(
         `Pembayaran ${formatRupiah(numericAmount)} tercatat. Status tagihan: ${updated.status}.`,
       );
       setReferenceNumber('');
-      setPayAmount(String(updated.remainingAmount));
+      setPayAmount('');
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mencatat pembayaran');
     } finally {
+      paymentInFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -238,7 +252,7 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
           </div>
           <button
             type="submit"
-            disabled={submitting || !selectedInvoiceId}
+            disabled={submitting || !selectedInvoiceId || Number(payAmount) <= 0}
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold"
           >
             {submitting ? 'Menyimpan...' : 'Simpan Pembayaran'}

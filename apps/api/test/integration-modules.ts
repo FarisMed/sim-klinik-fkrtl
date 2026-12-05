@@ -1,4 +1,6 @@
 import * as assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { BilService } from '../src/modules/bil/bil.service';
 import { PhaService } from '../src/modules/pha/pha.service';
@@ -121,10 +123,10 @@ async function run() {
     assert.equal(Number(invoice.totalAmount), 120, 'invoice harus menggabungkan biaya pendaftaran dan obat yang diserahkan');
     const duplicateInvoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 999 }, actor.id);
     assert.equal(duplicateInvoice.id, invoice.id, 'pembuatan invoice berulang harus idempotent per registrasi');
-    const partial = await bil.recordPayment(invoice.id, { paymentMethod: 'CASH', amount: 45 }, actor.id);
+    const partial = await bil.recordPayment(invoice.id, { idempotencyKey: randomUUID(), paymentMethod: 'CASH', amount: 45 }, actor.id);
     assert.equal(partial.status, 'PARTIAL', 'pembayaran sebagian harus menghasilkan status PARTIAL');
     assert.equal(Number(partial.remainingAmount), 75, 'sisa tagihan setelah pembayaran sebagian harus akurat');
-    const paid = await bil.recordPayment(invoice.id, { paymentMethod: 'QRIS', amount: 75, referenceNumber: `IT-REF-${suffix}` }, actor.id);
+    const paid = await bil.recordPayment(invoice.id, { idempotencyKey: randomUUID(), paymentMethod: 'QRIS', amount: 75, referenceNumber: `IT-REF-${suffix}` }, actor.id);
     assert.equal(paid.status, 'PAID', 'pelunasan harus menghasilkan status PAID');
     assert.equal(Number(paid.remainingAmount), 0, 'sisa tagihan lunas harus nol');
 
@@ -140,16 +142,51 @@ async function run() {
     const concurrentRegistration = await createRegistration(`IT-REG-${suffix}-3`);
     const concurrentInvoice = await bil.generateInvoice({ registrationId: concurrentRegistration.id, registrationFee: 100 }, actor.id);
     const concurrentPayments = await Promise.allSettled([
-      bil.recordPayment(concurrentInvoice.id, { paymentMethod: 'CASH', amount: 60 }, actor.id),
-      bil.recordPayment(concurrentInvoice.id, { paymentMethod: 'CASH', amount: 60 }, actor.id),
+      bil.recordPayment(concurrentInvoice.id, { idempotencyKey: randomUUID(), paymentMethod: 'CASH', amount: 60 }, actor.id),
+      bil.recordPayment(concurrentInvoice.id, { idempotencyKey: randomUUID(), paymentMethod: 'CASH', amount: 60 }, actor.id),
     ]);
     const concurrentlyPaid = await prisma.bilInvoice.findUniqueOrThrow({ where: { id: concurrentInvoice.id } });
     assert.ok(Number(concurrentlyPaid.paidAmount) <= Number(concurrentlyPaid.totalAmount), 'pembayaran bersamaan tidak boleh melampaui total invoice');
     assert.equal(concurrentPayments.filter((result) => result.status === 'fulfilled').length, 1, 'hanya satu pembayaran 60 dari dua permintaan bersamaan yang boleh diterima');
 
+    const retryRegistration = await createRegistration(`IT-REG-${suffix}-4`);
+    const retryInvoice = await bil.generateInvoice({ registrationId: retryRegistration.id, registrationFee: 100 }, actor.id);
+    const paymentAttempt = { idempotencyKey: randomUUID(), paymentMethod: 'CASH', amount: 25 } as const;
+    const repeated = await Promise.all([
+      bil.recordPayment(retryInvoice.id, paymentAttempt, actor.id),
+      bil.recordPayment(retryInvoice.id, paymentAttempt, actor.id),
+    ]);
+    for (const result of repeated) {
+      assert.equal(result.payments.length, 1);
+      assert.equal(result.payments[0].receiptNumber, repeated[0].payments[0].receiptNumber);
+      assert.equal(Number(result.paidAmount), 25);
+      assert.equal(Number(result.remainingAmount), 75);
+    }
+    const firstPayment = repeated[0].payments[0];
+    assert.equal(await prisma.coreAuditLog.count({
+      where: { moduleCode: 'BIL', action: 'PAYMENT_CREATE', entityId: firstPayment.id },
+    }), 1);
+
+    await assert.rejects(
+      bil.recordPayment(retryInvoice.id, { ...paymentAttempt, amount: 30 }, actor.id),
+      ConflictException,
+    );
+    const secondInstallment = await bil.recordPayment(retryInvoice.id, {
+      ...paymentAttempt, idempotencyKey: randomUUID(),
+    }, actor.id);
+    assert.equal(secondInstallment.payments.length, 2, 'cicilan baru dengan nominal sama tetap sah');
+    assert.equal(Number(secondInstallment.paidAmount), 50);
+
+    const finalPayment = { ...paymentAttempt, idempotencyKey: randomUUID(), amount: 50 };
+    const settled = await bil.recordPayment(retryInvoice.id, finalPayment, actor.id);
+    const retriedSettlement = await bil.recordPayment(retryInvoice.id, finalPayment, actor.id);
+    assert.equal(retriedSettlement.status, 'PAID');
+    assert.deepEqual(retriedSettlement.payments, settled.payments);
+    assert.equal(retriedSettlement.payments.length, 3);
+
     const auditCount = await prisma.coreAuditLog.count({ where: { actorId: actor.id, moduleCode: { in: ['PHA', 'BIL'] } } });
     assert.ok(auditCount >= 8, 'aksi farmasi dan billing harus tercatat pada audit log');
-    console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi/pembayaran parsial-lunas/void/konkurensi.');
+    console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi pembayaran/pembayaran parsial-lunas/void/konkurensi.');
   } finally {
     try {
       await cleanup();

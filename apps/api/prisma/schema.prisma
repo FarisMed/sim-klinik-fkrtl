@@ -494,6 +494,7 @@ model BilPayment {
   receiptNumber   String     @unique @map("receipt_number")
   invoiceId       String     @map("invoice_id")
   invoice         BilInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  idempotencyKey  String?    @db.Uuid @map("idempotency_key")
   paymentMethod   String     @map("payment_method")
   amount          Decimal    @db.Decimal(14, 2)
   referenceNumber String?    @map("reference_number")
@@ -502,6 +503,7 @@ model BilPayment {
   receivedBy      String?    @map("received_by")
   createdAt       DateTime   @default(now()) @map("created_at")
 
+  @@unique([invoiceId, idempotencyKey])
   @@index([invoiceId])
   @@index([paidAt])
   @@map("bil_payments")
