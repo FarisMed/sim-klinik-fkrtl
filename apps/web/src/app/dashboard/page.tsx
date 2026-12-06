@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import './workspace.css';
 import { useCoreSession } from '../../lib/use-core-session';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
 import { PatientPanel } from '../../components/patient-panel';
@@ -55,6 +56,7 @@ export default function ClinicDashboardPage() {
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [loading, setLoading] = useState(false);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -143,7 +145,9 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
       if (taskRes.status === 'fulfilled') setTasks(taskRes.value);
       if (logRes.status === 'fulfilled') setBpjsLogs(logRes.value);
       if (ssRes.status === 'fulfilled') setSsSyncs(ssRes.value);
+      setSummaryFailed(execRes.status !== 'fulfilled');
       if (execRes.status === 'fulfilled') setKpis(execRes.value.kpis);
+      else setKpis(null);
       if (poliRes.status === 'fulfilled') setPolyclinics(poliRes.value);
       if (diagRes.status === 'fulfilled') setTopDiagnoses(diagRes.value);
       if (revRes.status === 'fulfilled') setRevenue(revRes.value);
@@ -159,13 +163,13 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
   }, [token, refreshAll]);
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 p-4 sm:p-6">
-      <div className="max-w-7xl mx-auto flex flex-col lg:flex-row gap-6">
+    <div className="clinical-workspace">
+      <div className="workspace-layout">
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
-        <main className="flex-1 min-w-0 space-y-6">
+        <main className="workspace-main">
           {/* Top Bar Auth & Sync */}
-          <header className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <header className="workspace-header">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
                 {activeTab === 'overview' && 'Ringkasan Operasional Klinik'}
@@ -179,12 +183,12 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 {activeTab === 'bi' && 'Business Intelligence Eksekutif (09-BI)'}
               </h2>
               <p className="text-xs text-slate-500">
-                Terhubung langsung ke REST API NestJS (`/api/v1`)
+                Clinical workspace · SIM Klinik Utama FKRTL
               </p>
               {roleCode && <span className="text-xs text-emerald-700">Sesi tervalidasi: {roleCode}</span>}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="workspace-actions">
               <button
                 type="button"
                 disabled={loggingOut}
@@ -211,40 +215,46 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           )}
 
           {activeTab === 'overview' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white rounded-2xl p-4 border border-slate-200">
+            <div className="workspace-overview">
+              <p role="status" className="workspace-status">{loading ? "Memuat ringkasan…" : summaryFailed ? "Ringkasan tidak tersedia atau akses dibatasi." : kpis ? "Ringkasan dari API klinik" : "Ringkasan belum tersedia."}</p>
+              <div className="workspace-kpis">
+                <div className="workspace-kpi">
                   <div className="text-xs text-slate-500">Kunjungan Aktif</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1">
-                    {kpis?.activeRegistrations ?? 0}
+                    {kpis?.activeRegistrations ?? '—'}
                   </div>
                 </div>
-                <div className="bg-white rounded-2xl p-4 border border-slate-200">
+                <div className="workspace-kpi">
                   <div className="text-xs text-slate-500">e-Resep Dispensed</div>
                   <div className="text-2xl font-bold text-emerald-700 mt-1">
-                    {kpis?.dispensedPrescriptions ?? 0}
+                    {kpis?.dispensedPrescriptions ?? '—'}
                   </div>
                 </div>
-                <div className="bg-white rounded-2xl p-4 border border-slate-200">
+                <div className="workspace-kpi">
                   <div className="text-xs text-slate-500">SEP BPJS Aktif</div>
                   <div className="text-2xl font-bold text-sky-700 mt-1">
-                    {kpis?.bpjsSepActive ?? 0}
+                    {kpis?.bpjsSepActive ?? '—'}
                   </div>
                 </div>
-                <div className="bg-white rounded-2xl p-4 border border-slate-200">
+                <div className="workspace-kpi">
                   <div className="text-xs text-slate-500">FHIR Tersinkron</div>
                   <div className="text-2xl font-bold text-indigo-700 mt-1">
-                    {kpis?.ssSyncCount ?? 0}
+                    {kpis?.ssSyncCount ?? '—'}
                   </div>
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <section className="workspace-card workspace-ai" aria-labelledby="ai-heading">
+                <span className="workspace-eyebrow">AI READY · BELUM AKTIF</span>
+                <h3 id="ai-heading">Clinical Copilot</h3>
+                <p>Ruang persiapan untuk ringkasan klinis, bantuan dokumentasi dan analitik. Belum terhubung ke model AI; tidak ada data pasien yang dikirim.</p>
+              </section>
+              <div className="workspace-card">
                 <h3 className="text-sm font-bold text-slate-900 mb-2">Pintasan Operasional Modul</h3>
                 <p className="text-xs text-slate-500 mb-4">
                   Alur yang tersedia mencakup master pasien, pendaftaran dan antrean, catatan klinis, farmasi, billing, integrasi, dan laporan. Akses tindakan tetap diperiksa oleh API sesuai role.
                 </p>
-                <div className="flex flex-wrap gap-2.5">
+                <div className="workspace-shortcuts">
                   {roleCode && ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'].includes(roleCode) && (
                   <button
                     type="button"
