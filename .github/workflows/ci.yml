@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: apps/api/package-lock.json
       - run: npm ci
@@ -87,6 +87,11 @@ jobs:
           });
           NODE
       - run: npm run build
+      - name: Compiled API and development watch smoke tests
+        env:
+          JWT_SECRET: ci-only-synthetic-secret-not-for-production-123456789
+          NODE_OPTIONS: --trace-deprecation
+        run: bash test/startup-smoke.sh
 
   web:
     runs-on: ubuntu-latest
@@ -97,7 +102,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
