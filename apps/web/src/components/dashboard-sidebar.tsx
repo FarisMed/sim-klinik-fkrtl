@@ -68,6 +68,7 @@ export function DashboardSidebar({
             return (
               <button
                 key={item.id}
+                aria-current={isActive ? "page" : undefined}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={`w-full text-left px-3.5 py-2.5 rounded-xl transition flex items-center justify-between gap-2 ${
