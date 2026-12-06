@@ -1,0 +1,41 @@
+name: Repository policy
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  delete:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR or audit main update
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const p = context.payload;
+            if (context.eventName === 'delete') {
+              if (p.ref_type === 'branch' && p.ref === 'main') core.setFailed('main deletion detected');
+              return;
+            }
+            if (context.eventName === 'pull_request') {
+              if (p.pull_request.head.ref === 'main') core.setFailed('Use a separate branch');
+              return;
+            }
+            if (p.forced || p.deleted || p.created) {
+              core.setFailed('Unexpected main ref change');
+              return;
+            }
+            // Only accept a single squash/merge update with a matching merged PR.
+            // Rebase and batched updates are intentionally not supported.
+            const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+              ...context.repo, commit_sha: p.after, per_page: 100
+            });
+            const matches = prs.filter(pr => pr.merged_at && pr.base.ref === 'main' && pr.merge_commit_sha === p.after);
+            const commit = await github.rest.repos.getCommit({...context.repo, ref: p.after});
+            if (matches.length !== 1 || commit.data.parents[0]?.sha !== p.before) {
+              core.setFailed('Unverified main update; investigate immediately');
+            }
