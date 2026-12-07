@@ -32,3 +32,15 @@
 @media(max-width:1100px){.workspace-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){.clinical-workspace{padding:12px}.workspace-layout{grid-template-columns:minmax(0,1fr);gap:14px}.workspace-layout > aside nav{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-header h2{font-size:18px}}
 @media(max-width:400px){.workspace-kpis,.workspace-layout > aside nav{grid-template-columns:minmax(0,1fr)}}
+
+/* Phase 2A: responsive workspace shell; scoped to the operational dashboard. */
+.workspace-layout > aside:first-child { width:100%; min-width:0; }
+.workspace-layout > .workspace-copilot { background:#fff; color:#172b3a; border:1px solid #dce4eb; padding:20px; min-width:0; overflow-wrap:anywhere; }
+.workspace-copilot[hidden] { display:none !important; }
+.workspace-copilot h2 { color:var(--navy); font-size:20px; margin:0 0 12px; }
+.workspace-copilot p { color:#475569; margin:0 0 14px; }
+.workspace-copilot button { background:white; color:var(--navy); border:1px solid #cbd5e1; border-radius:7px; padding:10px 14px; font:inherit; cursor:pointer; }
+@media(min-width:1450px) { .workspace-layout--copilot { grid-template-columns:250px minmax(0,1fr) 280px; } }
+@media(min-width:761px) and (max-width:1449px) { .workspace-layout--copilot > .workspace-copilot { grid-column:2; } }
+@media(max-width:760px) { .workspace-layout--copilot > .workspace-copilot { grid-column:1; } }
+@media(min-width:1450px) and (max-width:1650px) { .workspace-layout--copilot .workspace-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
