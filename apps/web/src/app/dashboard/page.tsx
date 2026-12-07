@@ -55,6 +55,7 @@ export default function ClinicDashboardPage() {
 
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -164,7 +165,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
   return (
     <div className="clinical-workspace">
-      <div className="workspace-layout">
+      <div className={`workspace-layout${copilotOpen ? " workspace-layout--copilot" : ""}`}>
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
         <main className="workspace-main">
@@ -189,6 +190,9 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             </div>
 
             <div className="workspace-actions">
+              <button type="button" aria-expanded={copilotOpen} aria-controls="workspace-copilot" onClick={() => setCopilotOpen((open) => !open)}>
+                {copilotOpen ? "Tutup Copilot" : "Buka Copilot"}
+              </button>
               <button
                 type="button"
                 disabled={loggingOut}
@@ -244,11 +248,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 </div>
               </div>
 
-              <section className="workspace-card workspace-ai" aria-labelledby="ai-heading">
-                <span className="workspace-eyebrow">AI READY · BELUM AKTIF</span>
-                <h3 id="ai-heading">Clinical Copilot</h3>
-                <p>Ruang persiapan untuk ringkasan klinis, bantuan dokumentasi dan analitik. Belum terhubung ke model AI; tidak ada data pasien yang dikirim.</p>
-              </section>
+
               <div className="workspace-card">
                 <h3 className="text-sm font-bold text-slate-900 mb-2">Pintasan Operasional Modul</h3>
                 <p className="text-xs text-slate-500 mb-4">
@@ -375,6 +375,14 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             />
           )}
         </main>
+        <aside id="workspace-copilot" className="workspace-copilot" hidden={!copilotOpen} aria-labelledby="workspace-copilot-title">
+          <span className="workspace-eyebrow">FARIS INTELLIGENCE · AI READY</span>
+          <h2 id="workspace-copilot-title">AI Copilot</h2>
+          <p>Model AI belum aktif.</p>
+          <p>Ruang persiapan asisten kontekstual untuk modul {activeTab}.</p>
+          <p>Tidak ada data pasien yang dikirim ke model AI eksternal.</p>
+          <button type="button" onClick={() => setCopilotOpen(false)}>Tutup panel</button>
+        </aside>
       </div>
     </div>
   );
