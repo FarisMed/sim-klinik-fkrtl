@@ -224,3 +224,10 @@ Aplikasi baru dapat disebut siap operasional setelah seluruh syarat berikut dibu
 - Pemilik klinik menyetujui hasil UAT, risiko residual, serta rencana go-live dan rollback.
 
 **Peringatan:** Jangan menjalankan `migrate reset`, `prisma db push`, atau menandai baseline applied secara membabi buta pada database yang berisi data. Ikuti `docs/database-migrations.md`, pastikan kecocokan schema, dan lakukan backup serta uji pemulihan sebelum deployment.
+
+
+### Runtime dan gerbang keamanan CI
+
+Gunakan Node.js 22 LTS (`.nvmrc`). Backend tetap NestJS 11, tetapi build memakai `npm --prefix apps/api run build` (TypeScript compiler, tanpa Nest CLI). Jalankan hasil build dengan `npm --prefix apps/api start`; development dengan `npm run api:dev` (Node watch + ts-node). CI menguji startup dan restart watch menggunakan database sintetis, serta audit dependensi frontend/backend dengan ambang moderate.
+
+Administrator repository: di Settings → Rules → Rulesets, lindungi `main` dengan pull request wajib, status checks `api` dan `web` wajib lulus, branch harus up-to-date, larang force push dan penghapusan, tanpa bypass rutin. Jika hanya satu maintainer, jangan mewajibkan approval dari reviewer yang tidak tersedia. Verifikasi ruleset aktif sebelum merge. Pengaturan ini tidak diterapkan oleh perubahan README.
