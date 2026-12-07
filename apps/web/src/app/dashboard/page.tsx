@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './workspace.css';
 import { useCoreSession } from '../../lib/use-core-session';
@@ -56,6 +56,27 @@ export default function ClinicDashboardPage() {
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const copilotDialog = useRef<HTMLDialogElement>(null);
+  const copilotTrigger = useRef<HTMLButtonElement>(null);
+  const moduleLabels: Record<DashboardTab, string> = {
+    overview: 'Ringkasan Operasional', patients: 'Master Pasien',
+    registration: 'Pendaftaran dan Antrean', clinical: 'Rekam Medis',
+    pharmacy: 'Farmasi', billing: 'Kasir dan Billing', bpjs: 'BPJS Kesehatan',
+    satusehat: 'SATUSEHAT', bi: 'Business Intelligence',
+  };
+
+  function openCopilot() {
+    const dialog = copilotDialog.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      setCopilotOpen(true);
+    }
+  }
+
+  function restoreCopilotFocus() {
+    setCopilotOpen(false);
+    copilotTrigger.current?.focus();
+  }
   const [loading, setLoading] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -165,7 +186,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
   return (
     <div className="clinical-workspace">
-      <div className={`workspace-layout${copilotOpen ? " workspace-layout--copilot" : ""}`}>
+      <div className="workspace-layout">
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
         <main className="workspace-main">
@@ -190,8 +211,8 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             </div>
 
             <div className="workspace-actions">
-              <button type="button" aria-expanded={copilotOpen} aria-controls="workspace-copilot" onClick={() => setCopilotOpen((open) => !open)}>
-                {copilotOpen ? "Tutup Copilot" : "Buka Copilot"}
+              <button ref={copilotTrigger} type="button" aria-haspopup="dialog" aria-expanded={copilotOpen} aria-controls="workspace-copilot" onClick={openCopilot}>
+                Buka Copilot
               </button>
               <button
                 type="button"
@@ -375,14 +396,14 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             />
           )}
         </main>
-        <aside id="workspace-copilot" className="workspace-copilot" hidden={!copilotOpen} aria-labelledby="workspace-copilot-title">
+        <dialog ref={copilotDialog} id="workspace-copilot" className="workspace-copilot" aria-labelledby="workspace-copilot-title" onClose={restoreCopilotFocus}>
           <span className="workspace-eyebrow">FARIS INTELLIGENCE · AI READY</span>
           <h2 id="workspace-copilot-title">AI Copilot</h2>
           <p>Model AI belum aktif.</p>
-          <p>Ruang persiapan asisten kontekstual untuk modul {activeTab}.</p>
+          <p>Ruang persiapan asisten kontekstual untuk modul {moduleLabels[activeTab]}.</p>
           <p>Tidak ada data pasien yang dikirim ke model AI eksternal.</p>
-          <button type="button" onClick={() => setCopilotOpen(false)}>Tutup panel</button>
-        </aside>
+          <button type="button" autoFocus onClick={() => copilotDialog.current?.close()}>Tutup panel</button>
+        </dialog>
       </div>
     </div>
   );
