@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { canAccess } from '../lib/dashboard-access';
 import {
   BpjsLogItem,
   BpjsSepItem,
@@ -13,13 +14,14 @@ import {
 
 interface BpjsPanelProps {
   token: string;
+  roleCode: string;
   seps: BpjsSepItem[];
   tasks: BpjsTaskItem[];
   logs: BpjsLogItem[];
   onRefresh: () => Promise<void>;
 }
 
-export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProps) {
+export function BpjsPanel({ token, roleCode, seps, tasks, logs, onRefresh }: BpjsPanelProps) {
   const [noKartuLookup, setNoKartuLookup] = useState('');
   const [lookupResult, setLookupResult] = useState<string | null>(null);
 
@@ -40,6 +42,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
 
   async function handleLookup(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bpjsSep')) return;
     setErrorMsg(null);
     setLookupResult(null);
     try {
@@ -53,6 +56,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
 
   async function handleCreateSep(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bpjsSep')) return;
     setBusy(true);
     setFeedback(null);
     setErrorMsg(null);
@@ -76,6 +80,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
 
   async function handleSyncTask(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bpjsTask')) return;
     setBusy(true);
     setFeedback(null);
     setErrorMsg(null);
@@ -96,6 +101,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
 
   async function handleIcare(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bpjsIcare')) return;
     setErrorMsg(null);
     setIcareResult(null);
     try {
@@ -122,7 +128,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* VClaim Peserta Lookup */}
-        <form onSubmit={handleLookup} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bpjsSep') && (<form onSubmit={handleLookup} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">VClaim — Cek Kepesertaan JKN</h2>
           <div className="flex gap-2">
             <input
@@ -146,10 +152,10 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
               {lookupResult}
             </pre>
           )}
-        </form>
+        </form>)}
 
         {/* iCare FKTRL */}
-        <form onSubmit={handleIcare} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bpjsIcare') && (<form onSubmit={handleIcare} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">iCare FKTRL — Riwayat Layanan</h2>
           <div className="flex gap-2">
             <input
@@ -173,10 +179,10 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
               Token URL: {icareResult}
             </div>
           )}
-        </form>
+        </form>)}
 
         {/* Terbit SEP */}
-        <form onSubmit={handleCreateSep} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bpjsSep') && (<form onSubmit={handleCreateSep} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">VClaim — Penerbitan SEP</h2>
           <input
             type="text"
@@ -219,10 +225,10 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
           >
             Terbitkan SEP
           </button>
-        </form>
+        </form>)}
 
         {/* Antrean FKRTL Task Update */}
-        <form onSubmit={handleSyncTask} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bpjsTask') && (<form onSubmit={handleSyncTask} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">Antrean FKRTL — Update Waktu Task</h2>
           <input
             type="text"
@@ -254,7 +260,7 @@ export function BpjsPanel({ token, seps, tasks, logs, onRefresh }: BpjsPanelProp
               Kirim Task
             </button>
           </div>
-        </form>
+        </form>)}
       </div>
 
       {/* Daftar SEP & Riwayat Task */}

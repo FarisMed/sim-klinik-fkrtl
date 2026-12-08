@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { test, expect } from './fixtures.mjs';
 import { apiBase, apiOrigin, fixturePassword, requireUatDatabase, usernameFor } from './environment.mjs';
@@ -15,7 +15,7 @@ for (const [id, username] of [['AUTH-N01', usernameFor('NURSE')], ['AUTH-N02', '
     const response = page.waitForResponse(`${auth}/login`);
     await page.getByRole('button', { name: 'Login', exact: true }).click();
     expect((await response).status()).toBe(401);
-    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText('Username atau password tidak valid');
     await expect(page.getByRole('link', { name: 'Buka Dashboard' })).toHaveCount(0);
   });
 }
@@ -84,6 +84,58 @@ test('AUTH-N09 session expiration rejects an otherwise unexpired access token an
     expect(expired.count).toBe(1);
     expect((await request.get(`${auth}/me`, { headers })).status()).toBe(401);
     expect((await request.post(`${auth}/refresh`, { headers: { Cookie: cookie } })).status()).toBe(401);
+  } finally {
+    await prisma.$disconnect();
+  }
+});
+
+test('SEC-RBAC-30 logout remains effective with an already-rotated cookie and with concurrent refresh', async ({ request }) => {
+  const cookieFrom = (response) => response.headers()['set-cookie'].split(';')[0];
+  for (const concurrent of [false, true]) {
+    const signedIn = await login(request, usernameFor('PHARMACY'));
+    expect(signedIn.status()).toBe(201);
+    const original = await signedIn.json();
+    const headers = { Cookie: cookieFrom(signedIn) };
+    const rotate = () => request.post(`${auth}/refresh`, { headers });
+    const signOut = () => request.post(`${auth}/logout`, { headers });
+    const [rotated, loggedOut] = concurrent
+      ? await Promise.all([rotate(), signOut()])
+      : [await rotate(), await signOut()];
+
+    expect(loggedOut.status()).toBe(204);
+    if (!concurrent) expect(rotated.status()).toBe(200);
+    expect([200, 401]).toContain(rotated.status());
+    expect((await request.get(`${auth}/me`, { headers: { Authorization: `Bearer ${original.accessToken}` } })).status()).toBe(401);
+    if (rotated.ok()) {
+      const replacement = await rotated.json();
+      expect(replacement.sessionId).toBe(original.sessionId);
+      expect((await request.get(`${auth}/me`, { headers: { Authorization: `Bearer ${replacement.accessToken}` } })).status()).toBe(401);
+      expect((await request.post(`${auth}/refresh`, { headers: { Cookie: cookieFrom(rotated) } })).status()).toBe(401);
+    }
+  }
+});
+
+test('SEC-RBAC-30 pre-upgrade opaque refresh cookie can still revoke the rotated session', async ({ request }) => {
+  const require = createRequire(new URL('../../../api/package.json', import.meta.url));
+  const { PrismaClient } = require('@prisma/client');
+  const prisma = new PrismaClient({ datasourceUrl: requireUatDatabase() });
+  const signedIn = await login(request, usernameFor('PHARMACY'));
+  expect(signedIn.status()).toBe(201);
+  const { sessionId } = await signedIn.json();
+  const oldToken = randomBytes(32).toString('base64url');
+  const headers = { Cookie: `sim_klinik_refresh=${oldToken}` };
+  try {
+    const changed = await prisma.coreAuthSession.updateMany({
+      where: { id: sessionId, user: { username: usernameFor('PHARMACY'), isDummy: true } },
+      data: { refreshHash: createHash('sha256').update(oldToken).digest('hex') },
+    });
+    expect(changed.count).toBe(1);
+    const rotated = await request.post(`${auth}/refresh`, { headers });
+    expect(rotated.status()).toBe(200);
+    expect((await request.post(`${auth}/refresh`, { headers })).status()).toBe(401);
+    expect((await request.post(`${auth}/logout`, { headers })).status()).toBe(204);
+    const { accessToken } = await rotated.json();
+    expect((await request.get(`${auth}/me`, { headers: { Authorization: `Bearer ${accessToken}` } })).status()).toBe(401);
   } finally {
     await prisma.$disconnect();
   }

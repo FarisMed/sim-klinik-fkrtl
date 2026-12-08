@@ -1,5 +1,6 @@
+import { createRequire } from 'node:module';
 import { test, expect } from './fixtures.mjs';
-import { apiBase, patientName, roles } from './environment.mjs';
+import { apiBase, fixturePassword, patientName, requireUatDatabase, roles, usernameFor } from './environment.mjs';
 
 const clinical = ['ADMIN', 'DOCTOR', 'NURSE'];
 const dispensary = [...clinical, 'PHARMACY', 'CASHIER'];
@@ -21,34 +22,63 @@ const dashboardReads = {
 };
 
 for (const role of roles) {
-  test(`SEC-UI-01/02 ${role} navigation and baseline dashboard reads match the guard contract`, async ({ page, signIn }) => {
+  test(`SEC-UI-01/02 ${role} navigation and permitted dashboard reads match the guard contract`, async ({ page, request, signIn }) => {
+    const requested = new Set();
+    page.on('request', (req) => {
+      if (req.method() === 'GET' && req.url().startsWith(`${apiBase}/`)) requested.add(new URL(req.url()).pathname.slice('/api/v1'.length));
+    });
     const observed = new Map();
     page.on('response', (response) => {
       const endpoint = response.url().startsWith(`${apiBase}/`) && new URL(response.url()).pathname.slice('/api/v1'.length);
       if (endpoint && endpoint in dashboardReads && response.request().method() === 'GET') observed.set(endpoint, response);
     });
     await signIn(role);
-    await expect.poll(() => observed.size).toBe(Object.keys(dashboardReads).length);
+    const authorizedEndpoints = Object.keys(dashboardReads).filter((endpoint) => dashboardReads[endpoint].includes(role));
+    await expect.poll(() => [...observed.keys()].sort()).toEqual(authorizedEndpoints.sort());
+    const login = await request.post(`${apiBase}/core/auth/login`, { data: { username: usernameFor(role), password: fixturePassword } });
+    expect(login.status()).toBe(201);
+    const { accessToken } = await login.json();
     for (const [endpoint, allowed] of Object.entries(dashboardReads)) {
-      const response = observed.get(endpoint);
       const authorized = allowed.includes(role);
-      expect(response.status(), endpoint).toBe(authorized ? 200 : 403);
-      if (!authorized) {
+      if (authorized) {
+        expect(observed.get(endpoint).status(), endpoint).toBe(200);
+      } else {
+        expect(requested.has(endpoint), endpoint).toBe(false);
+        const response = await request.get(`${apiBase}${endpoint}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+        expect(response.status(), endpoint).toBe(403);
         const body = await response.json();
         expect(Object.keys(body).sort(), endpoint).toEqual(['error', 'message', 'statusCode']);
         expect(body.statusCode, endpoint).toBe(403);
         expect(JSON.stringify(body).includes(patientName), endpoint).toBe(false);
       }
     }
+    await expect(page.getByText('Kunjungan Aktif', { exact: true })).toHaveCount(Number(management.includes(role)));
     const nav = page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' });
     for (const [name, allowed] of [
       [/02-PAT/, [...dispensary, 'REGISTRATION']], [/03-REG/, [...clinical, 'REGISTRATION']],
-      [/04-CLN/, clinical], [/05-PHA/, roles], [/06-BIL/, roles], [/07-INT-BPJS/, roles],
-      [/08-INT-SS/, roles], [/09-BI/, roles],
+      [/04-CLN/, clinical], [/05-PHA/, dispensary], [/06-BIL/, [...management, 'CASHIER']], [/07-INT-BPJS/, dashboardReads['/int-bpjs/antrean/tasks']],
+      [/08-INT-SS/, [...dashboardReads['/int-ss/syncs'], 'REGISTRATION']], [/09-BI/, management],
     ]) {
       await expect(nav.getByRole('button', { name })).toHaveCount(Number(allowed.includes(role)));
       await expect(page.getByRole('button', { name: new RegExp(`^Buka ${name.source}`) }))
         .toHaveCount(Number(allowed.includes(role)));
+    }
+    for (const [module, allowed, actions] of [
+      [/06-BIL/, dashboardReads['/bil/invoices'], [[/Catat Pembayaran Kasir/, ['ADMIN', 'CASHIER']]]],
+      [/07-INT-BPJS/, dashboardReads['/int-bpjs/antrean/tasks'], [
+        [/Penerbitan SEP/, registration], [/iCare FKTRL/, ['ADMIN', 'DOCTOR']],
+      ]],
+      [/08-INT-SS/, [...dashboardReads['/int-ss/syncs'], 'REGISTRATION'], [
+        [/Resolve IHS Number/, [...registration, 'DOCTOR']],
+        [/Sync Bundle Encounter/, ['ADMIN', 'DOCTOR']],
+        [/Sync MedicationRequest/, ['ADMIN', 'DOCTOR', 'PHARMACY']],
+      ]],
+    ]) {
+      if (!allowed.includes(role)) continue;
+      await nav.getByRole('button', { name: module }).click();
+      for (const [name, actionRoles] of actions) {
+        await expect(page.getByRole('heading', { name })).toHaveCount(Number(actionRoles.includes(role)));
+      }
     }
   });
 }
@@ -75,4 +105,55 @@ test('SEC-UI-03 patient screen is removed across a logout and role change', asyn
   await signIn('MANAGEMENT');
   await expect(page.getByRole('navigation').getByRole('button', { name: /02-PAT/ })).toHaveCount(0);
   await expect(page.getByText(patientName, { exact: true })).toHaveCount(0);
+});
+
+test('SEC-UI-03 cross-tab logout clears workspace while a dataset response is in flight', async ({ page, context, signIn }) => {
+  await signIn('ADMIN');
+  const sibling = await context.newPage();
+  await sibling.goto('/dashboard');
+  await expect(sibling.getByText('Sesi tervalidasi: ADMIN')).toBeVisible();
+
+  let release;
+  let intercept;
+  const ready = new Promise((resolve) => { intercept = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route(`${apiBase}/bi/executive-summary*`, async (route) => {
+    intercept();
+    await held;
+    await route.fulfill({ json: { kpis: { activeRegistrations: 987654 } } });
+  });
+  try {
+    await page.getByRole('button', { name: 'Muat Data', exact: true }).click();
+    await ready;
+    await sibling.getByRole('button', { name: 'Keluar', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('987654', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })).toHaveCount(0);
+});
+
+test('SEC-RBAC-09 dashboard remounts when the same user changes role', async ({ page, signIn }) => {
+  await signIn('REGISTRATION');
+  await page.getByRole('navigation').getByRole('button', { name: /02-PAT/ }).click();
+  await expect(page.getByRole('cell', { name: patientName, exact: true })).toBeVisible();
+  const require = createRequire(new URL('../../../api/package.json', import.meta.url));
+  const { PrismaClient } = require('@prisma/client');
+  const prisma = new PrismaClient({ datasourceUrl: requireUatDatabase() });
+  const where = { username: usernameFor('REGISTRATION'), isDummy: true };
+  let originalRole;
+  try {
+    originalRole = (await prisma.coreUser.findFirstOrThrow({ where })).roleId;
+    const management = await prisma.coreRole.findUniqueOrThrow({ where: { code: 'MANAGEMENT' } });
+    expect((await prisma.coreUser.updateMany({ where, data: { roleId: management.id } })).count).toBe(1);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.getByText('Sesi tervalidasi: MANAGEMENT', { exact: true })).toBeVisible();
+    await expect(page.getByText(patientName, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('navigation').getByRole('button', { name: /02-PAT/ })).toHaveCount(0);
+    await expect(page.getByRole('navigation').getByRole('button', { name: /09-BI/ })).toBeVisible();
+  } finally {
+    if (originalRole) await prisma.coreUser.updateMany({ where, data: { roleId: originalRole } });
+    await prisma.$disconnect();
+  }
 });

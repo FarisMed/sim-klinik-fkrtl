@@ -10,7 +10,6 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import { IntBpjsService } from './int-bpjs.service';
 import {
@@ -21,12 +20,11 @@ import {
 } from './dto/peserta-query.dto';
 import { CreateSepDto, DeleteSepDto } from './dto/create-sep.dto';
 import { UpdateAntreanTaskDto, IcareValidateDto } from './dto/antrean-icare.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 
 @Controller('int-bpjs')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class IntBpjsController {
   constructor(private readonly bpjsService: IntBpjsService) {}
 

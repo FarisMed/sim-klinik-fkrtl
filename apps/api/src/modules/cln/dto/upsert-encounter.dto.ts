@@ -8,6 +8,7 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  ValidateIf,
   IsString,
   IsUUID,
   Max,
@@ -18,55 +19,55 @@ import {
 } from 'class-validator';
 
 export class VitalSignInputDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(40)
   @Max(300)
   systolicBp?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(20)
   @Max(200)
   diastolicBp?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(20)
   @Max(250)
   heartRate?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(5)
   @Max(80)
   respiratory?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsNumber()
   @Min(30)
   @Max(45)
   temperatureC?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(40)
   @Max(100)
   spo2?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsNumber()
   @Min(0.5)
   @Max(400)
   weightKg?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsNumber()
   @Min(20)
   @Max(260)
   heightCm?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(0)
   @Max(10)
@@ -185,55 +186,58 @@ export class UpsertEncounterDto {
   @IsUUID()
   registrationId!: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(4000)
   subjective?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(4000)
   objective?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(4000)
   assessment?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(4000)
   plan?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(2000)
   clinicalInstruction?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(500)
   followUpPlan?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
   @ValidateNested()
   @Type(() => VitalSignInputDto)
   vitalSign?: VitalSignInputDto;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsObject()
   @ValidateNested()
   @Type(() => ObstetricAssessmentDto)
   obstetricAssessment?: ObstetricAssessmentDto;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => DiagnosisInputDto)
   diagnoses?: DiagnosisInputDto[];
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => ProcedureInputDto)
   procedures?: ProcedureInputDto[];

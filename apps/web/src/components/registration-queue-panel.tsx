@@ -47,7 +47,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
     setLoadingQueues(true);
     try {
       const [patList, queueList] = await Promise.all([
-        searchPatients(token),
+        canRegister ? searchPatients(token) : Promise.resolve([]),
         fetchQueues(token, todayStr, filterPoliId || undefined),
       ]);
       if (version !== requestVersion.current) return;
@@ -56,12 +56,14 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
       setSelectedPatientId((selected) => selected || patList[0]?.id || '');
     } catch (err) {
       if (version === requestVersion.current) {
+        setPatients([]);
+        setQueues([]);
         setError(err instanceof Error ? err.message : 'Gagal memuat data registrasi & antrean');
       }
     } finally {
       if (version === requestVersion.current) setLoadingQueues(false);
     }
-  }, [token, todayStr, filterPoliId]);
+  }, [token, todayStr, filterPoliId, canRegister]);
 
   useEffect(() => {
     setSelectedPoliId((selected) => selected || polyclinics[0]?.id || '');

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import { canAccess } from '../lib/dashboard-access';
 import {
   InvoiceItem,
   PaymentMethod,
@@ -10,6 +11,7 @@ import {
 
 interface BillingPanelProps {
   token: string;
+  roleCode: string;
   invoices: InvoiceItem[];
   onRefresh: () => Promise<void>;
 }
@@ -23,7 +25,7 @@ function formatRupiah(val: string | number) {
   }).format(num);
 }
 
-export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) {
+export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPanelProps) {
   const [registrationId, setRegistrationId] = useState('');
   const [registrationFee, setRegistrationFee] = useState('25000');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
@@ -41,6 +43,7 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bill')) return;
     if (!registrationId.trim()) return;
     setSubmitting(true);
     setFeedback(null);
@@ -64,6 +67,7 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
 
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'bill')) return;
     if (!selectedInvoice || paymentInFlight.current) return;
     const numericAmount = Number(payAmount);
     if (!numericAmount || numericAmount <= 0) {
@@ -143,7 +147,7 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Generate Invoice */}
-        <form onSubmit={handleGenerate} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bill') && (<form onSubmit={handleGenerate} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">Terbitkan Invoice Kunjungan</h2>
           <p className="text-xs text-slate-500">
             Menarik biaya pendaftaran, tindakan klinis, dan resep yang sudah diserahkan (DISPENSED).
@@ -180,10 +184,10 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
           >
             {submitting ? 'Memproses...' : 'Generate Invoice'}
           </button>
-        </form>
+        </form>)}
 
         {/* Record Payment */}
-        <form onSubmit={handlePay} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        {canAccess(roleCode, 'bill') && (<form onSubmit={handlePay} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">Catat Pembayaran Kasir</h2>
           <p className="text-xs text-slate-500">
             Pilih tagihan lalu input metode pembayaran dan nominal pelunasan.
@@ -257,7 +261,7 @@ export function BillingPanel({ token, invoices, onRefresh }: BillingPanelProps) 
           >
             {submitting ? 'Menyimpan...' : 'Simpan Pembayaran'}
           </button>
-        </form>
+        </form>)}
       </div>
 
       {/* Daftar Invoice */}

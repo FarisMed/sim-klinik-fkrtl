@@ -9,17 +9,15 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import { PatService } from './pat.service';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 
 @Controller('pat/patients')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class PatController {
   constructor(private readonly patService: PatService) {}
 

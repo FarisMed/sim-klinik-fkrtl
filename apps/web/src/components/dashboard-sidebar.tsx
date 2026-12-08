@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { canAccess } from '../lib/dashboard-access';
 
 export type DashboardTab =
   | 'overview'
@@ -24,9 +25,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Ringkasan Operasional', badge: 'CORE', subtitle: 'Alur Klinik & Status' },
-  { id: 'patients', label: '02-PAT Master Pasien', badge: 'PAT', subtitle: 'Identitas & alergi', allowedRoles: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'] },
-  { id: 'registration', label: '03-REG Pendaftaran', badge: 'REG', subtitle: 'Kunjungan & antrean', allowedRoles: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'] },
-  { id: 'clinical', label: '04-CLN Rekam Medis', badge: 'CLN', subtitle: 'TTV, SOAP & finalisasi', allowedRoles: ['ADMIN', 'DOCTOR', 'NURSE'] },
+  { id: 'patients', label: '02-PAT Master Pasien', badge: 'PAT', subtitle: 'Identitas & alergi' },
+  { id: 'registration', label: '03-REG Pendaftaran', badge: 'REG', subtitle: 'Kunjungan & antrean' },
+  { id: 'clinical', label: '04-CLN Rekam Medis', badge: 'CLN', subtitle: 'TTV, SOAP & finalisasi' },
   { id: 'pharmacy', label: '05-PHA Farmasi', badge: 'PHA', subtitle: 'Stok FEFO & e-Resep' },
   { id: 'billing', label: '06-BIL Kasir / Billing', badge: 'BIL', subtitle: 'Invoice & Pembayaran' },
   { id: 'bpjs', label: '07-INT-BPJS', badge: 'BPJS', subtitle: 'VClaim, Antrean & iCare' },
@@ -47,9 +48,7 @@ export function DashboardSidebar({
   roleCode,
   clinicName = 'Klinik Utama Faris Medika',
 }: DashboardSidebarProps) {
-  const visibleItems = NAV_ITEMS.filter((item) =>
-    item.allowedRoles ? Boolean(roleCode && item.allowedRoles.includes(roleCode)) : true,
-  );
+  const visibleItems = NAV_ITEMS.filter((item) => canAccess(roleCode, item.id));
 
   return (
     <aside className="w-full lg:w-72 shrink-0 bg-slate-900 text-slate-100 rounded-2xl p-5 flex flex-col justify-between border border-slate-800">

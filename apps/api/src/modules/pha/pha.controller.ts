@@ -10,7 +10,6 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import { PhaService } from './pha.service';
 import { CreateMedicineDto } from './dto/create-medicine.dto';
@@ -20,12 +19,11 @@ import { UpdateMedicineDto } from './dto/update-medicine.dto';
 import { AdjustStockDto } from './dto/adjust-stock.dto';
 import { StockInDto } from './dto/stock-in.dto';
 import { CancelPrescriptionDto } from './dto/cancel-prescription.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 
 @Controller('pha')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class PhaController {
   constructor(private readonly phaService: PhaService) {}
 

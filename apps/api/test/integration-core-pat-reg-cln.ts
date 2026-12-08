@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { clinicDate, DAY_MS } from '../src/clinic-date';
@@ -169,7 +170,14 @@ async function run() {
     const rateLimitedUser = await provisionUser('REGISTRATION', 'lockout');
 
     const { AppModule } = await import('../src/app.module');
-    app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+    @Controller('test-policy')
+    class MissingPolicyController {
+      @Get()
+      denied() { return { exposed: true }; }
+    }
+    @Module({ imports: [AppModule], controllers: [MissingPolicyController] })
+    class PolicyTestModule {}
+    app = await NestFactory.create<NestExpressApplication>(PolicyTestModule, { logger: false });
     configureHttp(app);
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as AddressInfo;
@@ -351,6 +359,8 @@ async function run() {
     );
 
     const adminToken = adminLogin.accessToken as string;
+    expectStatus(await api('/test-policy'), 401, 'missing policy still requires authentication');
+    expectStatus(await api('/test-policy', { token: adminToken }), 403, 'SEC-RBAC-05 endpoint without role policy is denied');
     const registrationToken = registrationLogin.accessToken as string;
     const nurseToken = nurseLogin.accessToken as string;
     const doctorToken = doctorLogin.accessToken as string;
@@ -381,6 +391,13 @@ async function run() {
       'farmasi harus dapat menyediakan obat sintetis untuk uji resep',
     );
     medicineId = medicine.id;
+    expectStatus(await api(`/pha/items/${medicine.id}`, {
+      method: 'PATCH', token: pharmacyToken, body: { unitPrice: null },
+    }), 400, 'SEC-RBAC-35 rejects null price before write');
+    expectStatus(await api(`/pha/items/${medicine.id}`, {
+      method: 'PATCH', token: pharmacyToken, body: { code: null },
+    }), 400, 'SEC-RBAC-35 rejects null medicine code');
+    assert.equal((await prisma.phaMedicine.findUniqueOrThrow({ where: { id: medicine.id } })).code, medicine.code);
 
     for (const [token, canSeePurchasePrice] of [
       [adminToken, true], [pharmacyToken, true], [nurseToken, false], [cashierToken, false], [doctorToken, false],
@@ -437,6 +454,7 @@ async function run() {
           fullName: `Dummy Patient ${suffix}`,
           gender: 'UNKNOWN',
           birthDate: '2000-01-15',
+          phone: 'CONTACT-TEST-ONLY',
           allergiesNote: 'Catatan alergi sintetis untuk integration test',
           isDummy: true,
           identities: [{ identityType: 'NIK', identityNumber: dummyIdentity, isPrimary: true }],
@@ -446,6 +464,18 @@ async function run() {
       'REGISTRATION harus dapat membuat master pasien PAT',
     );
     patientIds.push(patient.id);
+    for (const body of [{ fullName: null }, { isActive: null }]) {
+      expectStatus(await api(`/pat/patients/${patient.id}`, {
+        method: 'PATCH', token: registrationToken, body,
+      }), 400, 'SEC-RBAC-35 rejects explicit null for non-nullable patient fields');
+    }
+    assert.equal(patient.phone, 'CONTACT-TEST-ONLY');
+    const patched = expectStatus(await api(`/pat/patients/${patient.id}`, {
+      method: 'PATCH', token: registrationToken, body: { phone: null },
+    }), 200, 'SEC-RBAC-35 allows clearing a nullable contact');
+    assert.equal(patched.phone, null);
+    assert.equal(patched.fullName, patient.fullName);
+    assert.equal(patched.isActive, patient.isActive);
     assert.match(patient.mrn, /^RM-\d{6}$/);
     assert.equal(patient.isDummy, true);
     assert.equal(patient.identities[0].identityNumber, dummyIdentity);
@@ -635,6 +665,21 @@ async function run() {
       'perawat harus dapat membuat encounter dan menyimpan TTV',
     );
     encounterId = nurseEncounter.id;
+    const beforeInvalid = await prisma.clnEncounter.findUniqueOrThrow({
+      where: { id: encounterId }, include: { vitalSigns: true, diagnoses: true, procedures: true },
+    });
+    for (const invalid of [
+      { diagnoses: null }, { procedures: null }, { vitalSign: [] },
+      { vitalSign: { temperatureC: null } }, { vitalSign: { unknownField: true } },
+      { diagnoses: [[{ icd10Code: 'Z00', icd10Name: 'Synthetic' }]] },
+    ]) {
+      expectStatus(await api('/cln/encounters', {
+        method: 'POST', token: doctorToken, body: { registrationId: visit.id, ...invalid },
+      }), 400, 'SEC-RBAC-35 rejects invalid nested clinical data');
+    }
+    assert.deepEqual(await prisma.clnEncounter.findUniqueOrThrow({
+      where: { id: encounterId }, include: { vitalSigns: true, diagnoses: true, procedures: true },
+    }), beforeInvalid, 'invalid payloads must leave encounter unchanged');
     assert.equal(nurseEncounter.status, 'IN_PROGRESS');
     assert.equal(nurseEncounter.registration.status, 'IN_PROGRESS');
     assert.equal(nurseEncounter.registration.queue.status, 'IN_SERVICE');

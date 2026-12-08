@@ -11,3 +11,6 @@ export type RoleCode =
   | 'MANAGEMENT';
 
 export const Roles = (...roles: RoleCode[]) => SetMetadata(ROLES_KEY, roles);
+
+export const PUBLIC_KEY = 'public-route';
+export const Public = () => SetMetadata(PUBLIC_KEY, true);

@@ -67,11 +67,12 @@ model CoreUser {
 }
 
 model CoreAuthSession {
-  id           String   @id @default(uuid())
-  userId       String   @map("user_id")
-  user         CoreUser @relation(fields: [userId], references: [id], onDelete: Cascade)
-  refreshHash  String   @unique @map("refresh_hash") @db.VarChar(64)
-  expiresAt    DateTime @map("expires_at")
+  id                String   @id @default(uuid())
+  userId            String   @map("user_id")
+  user              CoreUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash       String   @unique @map("refresh_hash") @db.VarChar(64)
+  legacyRefreshHash String?  @unique @map("legacy_refresh_hash") @db.VarChar(64)
+  expiresAt         DateTime @map("expires_at")
 
   @@index([userId])
   @@index([expiresAt])

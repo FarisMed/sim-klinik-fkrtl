@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsObject,
   IsBoolean,
   IsDateString,
   IsEmail,
@@ -81,6 +82,7 @@ export class CreatePatientDto {
 
   @IsOptional()
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => PatientIdentityInputDto)
   identities?: PatientIdentityInputDto[];

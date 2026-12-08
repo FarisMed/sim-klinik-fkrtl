@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { canAccess } from '../lib/dashboard-access';
 import {
   MedicineItem,
   PrescriptionItem,
@@ -9,6 +10,7 @@ import {
 
 interface PharmacyPanelProps {
   token: string;
+  roleCode: string;
   medicines: MedicineItem[];
   prescriptions: PrescriptionItem[];
   onRefresh: () => Promise<void>;
@@ -25,6 +27,7 @@ function formatRupiah(val: string | number) {
 
 export function PharmacyPanel({
   token,
+  roleCode,
   medicines,
   prescriptions,
   onRefresh,
@@ -48,6 +51,7 @@ export function PharmacyPanel({
   const orderedCount = prescriptions.filter((p) => p.status === 'ORDERED').length;
 
   async function handleDispense(rxId: string) {
+    if (!canAccess(roleCode, 'dispense')) return;
     setBusyId(rxId);
     setFeedback(null);
     setErrorMsg(null);
@@ -173,7 +177,7 @@ export function PharmacyPanel({
                       </span>
                     </td>
                     <td className="py-3 pl-3 text-right">
-                      {rx.status === 'ORDERED' || rx.status === 'VERIFIED' ? (
+                      {canAccess(roleCode, 'dispense') && (rx.status === 'ORDERED' || rx.status === 'VERIFIED') && (
                         <button
                           type="button"
                           disabled={busyId === rx.id}
@@ -182,9 +186,8 @@ export function PharmacyPanel({
                         >
                           {busyId === rx.id ? 'Memproses...' : 'Serahkan (FEFO)'}
                         </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">Selesai</span>
                       )}
+                      {(rx.status === 'DISPENSED' || rx.status === 'CANCELLED') && <span className="text-xs text-slate-400">Selesai</span>}
                     </td>
                   </tr>
                 ))
