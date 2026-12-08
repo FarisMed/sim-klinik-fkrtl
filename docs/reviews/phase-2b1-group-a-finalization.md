@@ -33,9 +33,9 @@ Baseline `cb0c257902573ee9a99199bd906c019b4aeb9162`, branch `feature/ai-ready-he
 
 ## CI dan risiko residual
 
-CI baseline lulus 4/4. Status CI pada revision Kelompok A dapat diverifikasi di [checks PR #16](https://github.com/FarisMed/sim-klinik-fkrtl/pull/16/checks). Verdict COMPLETE mensyaratkan empat pemeriksaan kandidat tersebut lulus.
+CI baseline lulus 4/4. Pada revision awal Kelompok A, tiga pemeriksaan lulus dan Browser UAT mencatat timeout dalam skenario logout lalu login role lain. [Job awal](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/48082582081/job/147534319903) UI kini menutup data segera dan baru menampilkan tautan masuk setelah request logout selesai. Asersi menahan request untuk memeriksa kedua tahap tersebut. Status CI revision terbaru dapat diverifikasi di [checks PR #16](https://github.com/FarisMed/sim-klinik-fkrtl/pull/16/checks). Verdict COMPLETE mensyaratkan empat pemeriksaan kandidat tersebut lulus.
 
-Perubahan role dari luar browser terdeteksi saat tab kembali terlihat atau melalui pemeriksaan foreground berkala. Ketika browser memblokir penyimpanan lintas tab, pemeriksaan sesi tetap berjalan selama tab aktif dan backend tetap memutuskan izin. Cookie yang telah dirotasi dapat mencabut sesi yang sama sampai kedaluwarsa, sesuai fungsi revokasinya. Hash kompatibilitas opaque ikut terhapus saat sesi dicabut atau dibersihkan. Migrasi produksi, merge, dan deployment tidak dilakukan.
+Perubahan role dari luar browser terdeteksi saat tab kembali terlihat atau melalui pemeriksaan foreground berkala. Ketika browser memblokir penyimpanan lintas tab, pemeriksaan sesi tetap berjalan selama tab aktif dan backend tetap memutuskan izin. Jika jaringan terputus saat logout, dashboard tetap menyembunyikan data dan menawarkan percobaan ulang hingga revokasi terkonfirmasi. Cookie yang telah dirotasi dapat mencabut sesi yang sama sampai kedaluwarsa, sesuai fungsi revokasinya. Hash kompatibilitas opaque ikut terhapus saat sesi dicabut atau dibersihkan. Migrasi produksi, merge, dan deployment tidak dilakukan.
 
 ## File yang berubah
 

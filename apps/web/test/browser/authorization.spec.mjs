@@ -100,7 +100,22 @@ test('SEC-UI-03 patient screen is removed across a logout and role change', asyn
   await signIn('REGISTRATION');
   await page.getByRole('navigation').getByRole('button', { name: /02-PAT/ }).click();
   await expect(page.getByRole('cell', { name: patientName, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+  let releaseLogout;
+  const pendingLogout = new Promise((resolve) => { releaseLogout = resolve; });
+  await page.route(`${apiBase}/core/auth/logout`, async (route) => {
+    await pendingLogout;
+    await route.continue();
+  });
+  const logoutResponse = page.waitForResponse(`${apiBase}/core/auth/logout`);
+  try {
+    await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+    await expect(page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })).toHaveCount(0);
+    await expect(page.getByText(patientName, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toHaveCount(0);
+  } finally {
+    releaseLogout();
+  }
+  expect((await logoutResponse).status()).toBe(204);
   await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
   await signIn('MANAGEMENT');
   await expect(page.getByRole('navigation').getByRole('button', { name: /02-PAT/ })).toHaveCount(0);

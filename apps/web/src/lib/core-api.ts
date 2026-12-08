@@ -96,7 +96,7 @@ export function refreshCore() {
 
 export function logoutCore() {
   return withSessionLock(async () => {
-    const response = await fetch(`${API_BASE}/core/auth/logout`, { method: 'POST', credentials: 'include' });
+    const response = await fetch(`${API_BASE}/core/auth/logout`, { method: 'POST', credentials: 'include', keepalive: true });
     if (!response.ok) throw new Error('Gagal mengakhiri sesi');
   });
 }

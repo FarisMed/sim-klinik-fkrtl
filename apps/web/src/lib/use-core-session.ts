@@ -114,11 +114,15 @@ export function useCoreSession() {
       }
     },
     async logout() {
-      generation.current += 1;
+      const request = ++generation.current;
       setSession(null);
-      setRestoring(false);
-      await logoutCore();
-      notifyTabs('logout');
+      setRestoring(true);
+      try {
+        await logoutCore();
+        notifyTabs('logout');
+      } finally {
+        if (request === generation.current) setRestoring(false);
+      }
     },
   };
 }
