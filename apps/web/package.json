@@ -6,7 +6,7 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "test:browser": "playwright test"
+    "test:browser": "node test/browser/run.mjs"
   },
   "dependencies": {
     "lucide-react": "0.468.0",

@@ -36,4 +36,4 @@ stage=database-provisioning
 stage=web-build
 "${run[@]}" apps/web/test/browser/web.mjs build
 stage=browser-tests
-"${run[@]}" apps/web/node_modules/@playwright/test/cli.js test --config apps/web/playwright.config.mjs
+"${run[@]}" apps/web/test/browser/run.mjs --config apps/web/playwright.config.mjs

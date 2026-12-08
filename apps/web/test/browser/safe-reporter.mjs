@@ -13,6 +13,10 @@ export default class SafeReporter {
     console.log(`${row.status}: ${row.title}`);
   }
 
+  onStepEnd(_test, _result, step) {
+    if (step.category === 'test.step' && step.error) console.log(`failed check: ${step.title}`);
+  }
+
   onEnd(result) {
     mkdirSync(directory, { recursive: true });
     writeFileSync(`${directory}/uat-summary.json`, JSON.stringify({ status: result.status, tests: this.rows }, null, 2));

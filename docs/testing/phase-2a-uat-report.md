@@ -11,8 +11,9 @@
 | Repositori dan PR | FarisMed/sim-klinik-fkrtl, PR #16, base `main` |
 | Branch | `feature/ai-ready-healthcare-workspace` |
 | Baseline terverifikasi | `4ea8af5413639fb423a34f766a62bbd72a1811b1` |
+| Commit implementasi yang diuji lokal | `58eddab667dde23db22ff30d9fe3653344d8f1fe` |
 | Tanggal | 8 Desember 2026 |
-| Lokal | Windows, Node.js 22.23.5, PostgreSQL 16.11, Next.js 15.5.29, Playwright 1.65.2, paket Axe Playwright 4.14.1, Chromium Playwright build 1255 |
+| Lokal | Windows, Node.js 22.23.5, PostgreSQL 16.11, Next.js 15.5.29, Playwright 1.65.2, Axe-core 4.14.1, Chromium 159.0.8154.6 (build 1255) |
 | Fixture | Tujuh akun sintetis, satu pasien, satu poli, satu kunjungan/antrean per tanggal klinik Asia/Jakarta. Tidak ada resep atau tagihan sintetis. |
 | Database | Port 55432 loopback, database bertanda provisioning, schema `public`, pemeriksaan read-only sebelum migrasi. |
 | Environment | API dan Next menggunakan allowlist OS, JWT acak, CORS lokal, BPJS mock dan penolakan file dotenv. |
@@ -60,7 +61,7 @@
 | AUTH-N10 | Limit akun sintetis dan `Retry-After`. | PASS. Percobaan salah ke-15 menghasilkan 429. |
 | QUEUE-01–07 | Baris tersedia, loading selesai, refresh filter dan manual, rerender stabil. | PASS pada uji ulang yang menghitung GET antrean. Uji awal ikut menghitung CORS preflight dan gagal pada batas request. |
 
-Validasi Windows terakhir menjalankan 42 tes browser, terdiri dari 18 tes baseline dan 24 tambahan. Sebanyak 42 lulus, tanpa gagal atau skip. Kesebelas tes keamanan harness dan ketiga tes kontrak sumber web juga lulus. Build API dan web lokal berhasil.
+Validasi Windows pada commit implementasi menjalankan 42 tes browser, terdiri dari 18 tes baseline dan 24 tambahan. Sebanyak 42 lulus, tanpa gagal atau skip. Kesebelas tes keamanan harness dan ketiga tes kontrak sumber web juga lulus. Build API dan web, pembuatan klien Prisma 5.22.0, serta dua suite integrasi backend lokal lulus.
 
 ## Responsif dan aksesibilitas
 
@@ -78,7 +79,13 @@ Otomatis. Axe memeriksa overview dan Copilot di 375/1440 serta aturan nama kontr
 
 Visual. Enam tangkapan sintetis dengan Copilot terbuka diperiksa. Tombol tutup dan teks panel terlihat. Overlay mengaburkan area di belakangnya sesuai desain. Sidebar pada tangkapan 320/375 hanya terlihat sebagian karena posisi scroll saat membuka panel. Tangkapan layar ini tidak mencakup dropdown native, popover atau semua formulir.
 
-Manual yang masih diperlukan. Reviewer manusia perlu memeriksa alur keyboard lengkap dan urutan fokus tiap modul, pembacaan dialog dan pesan kesalahan oleh screen reader, zoom browser, keterbacaan, kontrol native, clipping popover dan skenario klinis dengan pengguna. Hasil Axe hanya mencakup aturan yang dijalankan.
+Hasil Axe hanya mencakup aturan yang dijalankan. Pemeriksaan manual yang masih diperlukan:
+
+- [ ] Screen reader mengumumkan nama dialog, perubahan status, dan pesan kesalahan.
+- [ ] Navigasi keyboard lengkap per modul dan urutan fokus saat berpindah layar.
+- [ ] Zoom browser dan keterbacaan teks aktif pada viewport kecil.
+- [ ] Kontrol native serta clipping dropdown dan popover.
+- [ ] Alur klinis dengan pengguna yang berwenang dan fixture sintetis.
 
 ## Matriks RBAC dan risiko
 
@@ -123,7 +130,9 @@ Phase 2B perlu menyelaraskan navigasi, pintasan dan pengambilan data dengan kont
 |---|---|---|---|
 | Clinic application CI #35 | 47977565720 | `4ea8af5413639fb423a34f766a62bbd72a1811b1` | `api`, `web`, `browser-uat` lulus. Browser baseline mendefinisikan 18 tes. |
 | Repository policy #10 | 47977565584 | `4ea8af5413639fb423a34f766a62bbd72a1811b1` | Workflow lulus. |
+| Clinic application CI #36 | 47990558877 | `58eddab667dde23db22ff30d9fe3653344d8f1fe` | `api` dan `web` lulus. `browser-uat` menjalankan pemeriksaan namespace loopback dan 42 tes browser. Sebanyak 41 lulus dan satu regresi antrean gagal. Cleanup berhasil. [Ringkasan kegagalan](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/47990558877/artifacts/16136662046). |
+| Repository policy #11 | 47990558857 | `58eddab667dde23db22ff30d9fe3653344d8f1fe` | Workflow lulus. |
 
 Saran required checks adalah `api`, `web`, `policy`, dan `browser-uat`. Workflow mempertahankan trigger PR dan push `main`, dispatch manual serta izin `contents: read` untuk CI aplikasi. Konfigurasi perlindungan branch membutuhkan bukti tersendiri.
 
-Risiko tersisa mencakup namespace Linux yang harus diuji pada runner GitHub, batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.
+Risiko tersisa mencakup regresi antrean pada CI #36, batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.

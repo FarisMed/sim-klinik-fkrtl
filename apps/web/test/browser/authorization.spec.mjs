@@ -47,6 +47,8 @@ for (const role of roles) {
       [/08-INT-SS/, roles], [/09-BI/, roles],
     ]) {
       await expect(nav.getByRole('button', { name })).toHaveCount(Number(allowed.includes(role)));
+      await expect(page.getByRole('button', { name: new RegExp(`^Buka ${name.source}`) }))
+        .toHaveCount(Number(allowed.includes(role)));
     }
   });
 }
