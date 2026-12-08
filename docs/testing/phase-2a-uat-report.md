@@ -2,7 +2,7 @@
 
 ## Ringkasan dan keputusan
 
-**NOT READY FOR MERGE.** UAT mencakup shell dashboard, sesi tujuh role, antrean, Copilot pasif, dan isolasi infrastruktur pengujian. Bukti CI untuk perubahan Phase 2A.2 dan penerimaan aksesibilitas serta alur klinis oleh pengguna masih menjadi gate peninjauan. Tidak ada otorisasi merge atau deployment.
+**NOT READY FOR MERGE.** CI pada implementasi akhir meluluskan seluruh job dan 43 tes Chromium. UAT manusia serta verifikasi akses tingkat objek dan koleksi terisi tetap menjadi gate penerimaan. UAT mencakup shell dashboard, sesi tujuh role, antrean, Copilot pasif, dan isolasi infrastruktur pengujian. Tidak ada otorisasi merge atau deployment.
 
 ## Repositori dan lingkungan
 
@@ -12,6 +12,7 @@
 | Branch | `feature/ai-ready-healthcare-workspace` |
 | Baseline terverifikasi | `4ea8af5413639fb423a34f766a62bbd72a1811b1` |
 | Commit implementasi yang diuji lokal | `58eddab667dde23db22ff30d9fe3653344d8f1fe` |
+| Commit implementasi final yang diuji CI | `103ab517e270a8231f5f1cd5d5a079562b148c92` |
 | Tanggal | 8 Desember 2026 |
 | Lokal | Windows, Node.js 22.23.5, PostgreSQL 16.11, Next.js 15.5.29, Playwright 1.65.2, Axe-core 4.14.1, Chromium 159.0.8154.6 (build 1255) |
 | Fixture | Tujuh akun sintetis, satu pasien, satu poli, satu kunjungan/antrean per tanggal klinik Asia/Jakarta. Tidak ada resep atau tagihan sintetis. |
@@ -26,15 +27,15 @@
 | SEC-UAT-01 | P1 | Migrasi mendahului pemeriksaan data. Periksa identitas, katalog, riwayat migrasi, drift dan seluruh tabel. | Bootstrap kosong dan pristine berhasil. Database sintetis yang sudah digunakan ditolak dengan digest schema dan data tetap sama. | Terverifikasi lokal |
 | SEC-UAT-02 | P1 | Konfigurasi diwariskan. API dan Next memakai allowlist dan menolak dotenv. | Uji sentinel ENV-01–06 dan startup sintetis. | Terverifikasi lokal |
 | SEC-UAT-03 | P1 | Backend dapat memakai jaringan host. Tambahkan batas socket Node dan namespace CI. | HTTP/Fetch sintetis diblokir lokal. CI #36 dan #37 lulus pemeriksaan interface dan rute sebelum startup. | Terverifikasi lokal dan CI |
-| SEC-UAT-04 | P2 | Trace bisa merekam kredensial. Ganti unggahan dengan ringkasan status tujuh hari. | Field report lokal diperiksa. CI #36 dan #37 mengunggah masing-masing satu JSON dan cleanup berhasil. | Artefak gagal terverifikasi |
+| SEC-UAT-04 | P2 | Trace bisa merekam kredensial. Ganti unggahan dengan ringkasan status tujuh hari. | Field report lokal dan ZIP kegagalan #36 diperiksa. CI #38 menghasilkan ringkasan sukses dengan masa simpan tujuh hari. | Terverifikasi |
 | QA-01 | P1 | Navigasi role lebih luas daripada guard. Buat karakterisasi tujuh role. | Matriks di bawah. | Karakterisasi Phase 2B |
 | QA-02 | P2 | Pemeriksaan responsif terbatas. Tambah lima skenario perwakilan. | Matriks viewport. | Sebagian |
 | QA-03 | P1 | Skenario autentikasi negatif belum tercakup. Tambah tes browser dan API. | AUTH-N01–10 termasuk kedaluwarsa sesi. | Terverifikasi lokal |
-| QA-04 | P2 | Antrean berulang dan respons lama dapat menimpa state. Stabilkan dependensi dan abaikan respons lama. | Regresi GET, filter, refresh manual dan rerender. Balapan respons belum diinjeksikan. | Sebagian |
+| QA-04 | P2 | Antrean berulang dan respons lama dapat menimpa state. Stabilkan dependensi dan abaikan respons lama. | Regresi GET, filter, refresh manual dan rerender. Respons lebih lama yang ditahan lalu dilepas tidak menimpa filter terbaru di CI #38. | Terverifikasi |
 | ACC-01 | P1 | Review manual belum lengkap. Tambah navigasi keyboard dan Axe registrasi, periksa enam tangkapan layar. | Bagian aksesibilitas. | Sebagian |
 | CI-01 | P1 | Status required checks belum dipastikan. Pertahankan nama job dan gate. | Ruleset Protect Main aktif. `browser-uat` belum menjadi required check. | Terverifikasi, keputusan owner |
 | DOC-01 | P1 | Laporan akhir dibutuhkan. | Dokumen ini. | Tersedia |
-| DOC-02 | P2 | Deskripsi PR menggambarkan fase awal. | Ringkasan PR perlu mencerminkan head aktual. | Menunggu penerbitan |
+| DOC-02 | P2 | Deskripsi PR menggambarkan fase awal. | Riwayat dan hasil Phase 2A.2 dicantumkan pada PR #16. | Diterbitkan |
 | SEC-UI-01 | P1 | Link modul dapat terlihat meski API menyangkal. | Tujuh role sesuai guard selama baseline read. | Karakterisasi Phase 2B |
 | SEC-UI-02 | P1 | Dashboard mengirim GET tanpa pemilihan role/modul. | 84 observasi GET awal. Semua denial sesuai kontrak dan memiliki bentuk error generik. | Karakterisasi Phase 2B |
 | SEC-UI-03 | P1 | Data lama bisa dipertahankan ketika refresh gagal. | Ringkasan KPI dikosongkan pada 401/403/offline yang diinjeksikan. Koleksi lain masih dipertahankan dalam implementasi. | Sebagian |
@@ -59,9 +60,11 @@
 | AUTH-N06, N08 | Rotasi dan logout menolak token/cookie sebelumnya. | PASS. Setelah logout, token akses juga menerima 401 karena guard memeriksa sesi persisten. |
 | AUTH-N09 | Sesi persisten kedaluwarsa dengan JWT yang masih valid. | PASS. Token valid sebelum sesi diubah menjadi kedaluwarsa, lalu akses dan refresh menerima 401. Kedaluwarsa alami JWT 15 menit belum diuji. |
 | AUTH-N10 | Limit akun sintetis dan `Retry-After`. | PASS. Percobaan salah ke-15 menghasilkan 429. |
-| QUEUE-01–07 | Baris tersedia, loading selesai, refresh filter dan manual, rerender stabil. | PASS pada uji ulang yang menghitung GET antrean. Uji awal ikut menghitung CORS preflight dan gagal pada batas request. |
+| QUEUE-01–07 | Baris tersedia, loading selesai, refresh filter dan manual, rerender stabil. | PASS di CI #38. Tes memakai respons GET yang benar-benar diterima, batas request untuk seluruh rangkaian, dan jendela tenang setelah rerender. Uji respons tertunda juga lulus. |
 
 Validasi Windows pada commit implementasi menjalankan 42 tes browser, terdiri dari 18 tes baseline dan 24 tambahan. Sebanyak 42 lulus, tanpa gagal atau skip. Kesebelas tes keamanan harness dan ketiga tes kontrak sumber web juga lulus. Build API dan web, pembuatan klien Prisma 5.22.0, serta dua suite integrasi backend lokal lulus.
+
+CI #38 pada commit implementasi final menjalankan 18 tes browser baseline dan 25 tambahan. Sebanyak 43 lulus, 0 gagal, 0 skip. Sebelas tes keamanan harness dan tiga tes kontrak sumber web lulus. Job API meluluskan audit dependensi, Prisma validate/generate/migrate/status/drift, integrasi, preservasi upgrade, build dan smoke test startup/watch. Job web meluluskan instalasi, audit dependensi, tes kontrak dan build.
 
 ## Responsif dan aksesibilitas
 
@@ -70,7 +73,7 @@ Validasi Windows pada commit implementasi menjalankan 42 tes browser, terdiri da
 | Ringkasan dan Copilot | 320, 375, 768, 1024, 1440, 1920 | Tanpa overflow halaman, panel bawah di 320/375 dan kanan pada empat lebar lain | Buka, tutup, layout stabil | PASS |
 | Pasien | 320 | Tanpa overflow halaman, sel tabel dapat digulir | Cari pasien dan ubah pilihan jenis kelamin | PASS |
 | Registrasi | 375 | Tanpa overflow halaman, kontrol masuk viewport saat digulir | Baris antrean, filter dan tombol daftar | PASS |
-| Klinis | 768 | Tanpa overflow halaman pada layar pemilihan | Pilih kunjungan tersedia | PASS sebagian, kontrol SOAP terisi belum diuji |
+| Klinis | 768 | Tanpa overflow halaman ketika form SOAP dibuka | Pilih kunjungan, isi Subjective sintetis, lihat tombol simpan | PASS di CI #38 untuk kontrol. Penyimpanan dilakukan di suite integrasi backend. |
 | Farmasi | 375 | Tanpa overflow halaman pada tabel kosong | Tabel dan refresh | PASS sebagian, aksi resep terisi belum tercakup |
 | Billing | 768 | Tanpa overflow halaman pada tabel kosong | Tabel dan tombol Generate Invoice | PASS sebagian, pembayaran tagihan terisi belum tercakup |
 | Manajemen | 1440 | Tanpa overflow halaman pada layar BI | Pemilih dataset dan tombol ekspor terlihat | PASS untuk layout dan akses kontrol |
@@ -134,10 +137,14 @@ Phase 2B perlu menyelaraskan navigasi, pintasan dan pengambilan data dengan kont
 | Repository policy #11 | 47990558857 | `58eddab667dde23db22ff30d9fe3653344d8f1fe` | Workflow lulus. |
 | Clinic application CI #37 | 47991002284 | `1bb8bdafce4c19e5dcedeadf3391af9a598b6b8d` | `api` dan `web` lulus. `browser-uat` mencatat 42 lulus dan satu gagal saat memeriksa antrean awal. Uji respons antrean terlambat dan verifikasi pintasan tujuh role lulus. [Ringkasan kegagalan](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/47991002284/artifacts/16136263026). |
 | Repository policy #12 | 47991002435 | `1bb8bdafce4c19e5dcedeadf3391af9a598b6b8d` | Workflow lulus. |
+| Clinic application CI #38 | 47991546071 | `103ab517e270a8231f5f1cd5d5a079562b148c92` | `api`, `web`, dan `browser-uat` lulus. Browser 43 lulus, 0 gagal, 0 skip. [Ringkasan sukses](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/47991546071/artifacts/16137836156). |
+| Repository policy #13 | 47991546032 | `103ab517e270a8231f5f1cd5d5a079562b148c92` | Job `policy` lulus. |
+
+Perubahan setelah SHA implementasi final hanya memperbarui dokumentasi bukti. Run di tabel melekat pada SHA masing-masing.
 
 Ruleset [Protect Main](https://github.com/FarisMed/sim-klinik-fkrtl/rules/28849907) aktif pada branch default. Pemeriksaan baca-saja menunjukkan mode strict dengan `policy`, `web`, dan `api` sebagai required checks. `browser-uat` menggunakan nama job yang stabil dan masih perlu ditetapkan sebagai required check melalui keputusan pemilik. API branch protection administratif mengembalikan 403 kepada integrasi. Workflow mempertahankan trigger PR dan push `main`, dispatch manual serta izin `contents: read` untuk CI aplikasi.
 
-Risiko tersisa mencakup pemeriksaan antrean awal pada CI #36 dan #37, batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.
+Risiko tersisa mencakup batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.
 
 ### Interpretasi temuan UI
 
