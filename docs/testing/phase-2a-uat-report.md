@@ -25,14 +25,14 @@
 |---|---|---|---|---|
 | SEC-UAT-01 | P1 | Migrasi mendahului pemeriksaan data. Periksa identitas, katalog, riwayat migrasi, drift dan seluruh tabel. | Bootstrap kosong dan pristine berhasil. Database sintetis yang sudah digunakan ditolak dengan digest schema dan data tetap sama. | Terverifikasi lokal |
 | SEC-UAT-02 | P1 | Konfigurasi diwariskan. API dan Next memakai allowlist dan menolak dotenv. | Uji sentinel ENV-01–06 dan startup sintetis. | Terverifikasi lokal |
-| SEC-UAT-03 | P1 | Backend dapat memakai jaringan host. Tambahkan batas socket Node dan namespace CI. | HTTP/Fetch sintetis diblokir lokal. Verifikasi namespace mengikuti run CI. | Sebagian |
-| SEC-UAT-04 | P2 | Trace bisa merekam kredensial. Ganti unggahan dengan ringkasan status tujuh hari. | Report lokal dan daftar path unggahan. | Sebagian |
+| SEC-UAT-03 | P1 | Backend dapat memakai jaringan host. Tambahkan batas socket Node dan namespace CI. | HTTP/Fetch sintetis diblokir lokal. CI #36 dan #37 lulus pemeriksaan interface dan rute sebelum startup. | Terverifikasi lokal dan CI |
+| SEC-UAT-04 | P2 | Trace bisa merekam kredensial. Ganti unggahan dengan ringkasan status tujuh hari. | Field report lokal diperiksa. CI #36 dan #37 mengunggah masing-masing satu JSON dan cleanup berhasil. | Artefak gagal terverifikasi |
 | QA-01 | P1 | Navigasi role lebih luas daripada guard. Buat karakterisasi tujuh role. | Matriks di bawah. | Karakterisasi Phase 2B |
 | QA-02 | P2 | Pemeriksaan responsif terbatas. Tambah lima skenario perwakilan. | Matriks viewport. | Sebagian |
 | QA-03 | P1 | Skenario autentikasi negatif belum tercakup. Tambah tes browser dan API. | AUTH-N01–10 termasuk kedaluwarsa sesi. | Terverifikasi lokal |
 | QA-04 | P2 | Antrean berulang dan respons lama dapat menimpa state. Stabilkan dependensi dan abaikan respons lama. | Regresi GET, filter, refresh manual dan rerender. Balapan respons belum diinjeksikan. | Sebagian |
 | ACC-01 | P1 | Review manual belum lengkap. Tambah navigasi keyboard dan Axe registrasi, periksa enam tangkapan layar. | Bagian aksesibilitas. | Sebagian |
-| CI-01 | P1 | Status required checks belum dipastikan. Pertahankan nama job dan gate. | Workflow dan run yang tercatat. | Verifikasi ruleset tertunda |
+| CI-01 | P1 | Status required checks belum dipastikan. Pertahankan nama job dan gate. | Ruleset Protect Main aktif. `browser-uat` belum menjadi required check. | Terverifikasi, keputusan owner |
 | DOC-01 | P1 | Laporan akhir dibutuhkan. | Dokumen ini. | Tersedia |
 | DOC-02 | P2 | Deskripsi PR menggambarkan fase awal. | Ringkasan PR perlu mencerminkan head aktual. | Menunggu penerbitan |
 | SEC-UI-01 | P1 | Link modul dapat terlihat meski API menyangkal. | Tujuh role sesuai guard selama baseline read. | Karakterisasi Phase 2B |
@@ -132,7 +132,13 @@ Phase 2B perlu menyelaraskan navigasi, pintasan dan pengambilan data dengan kont
 | Repository policy #10 | 47977565584 | `4ea8af5413639fb423a34f766a62bbd72a1811b1` | Workflow lulus. |
 | Clinic application CI #36 | 47990558877 | `58eddab667dde23db22ff30d9fe3653344d8f1fe` | `api` dan `web` lulus. `browser-uat` menjalankan pemeriksaan namespace loopback dan 42 tes browser. Sebanyak 41 lulus dan satu regresi antrean gagal. Cleanup berhasil. [Ringkasan kegagalan](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/47990558877/artifacts/16136662046). |
 | Repository policy #11 | 47990558857 | `58eddab667dde23db22ff30d9fe3653344d8f1fe` | Workflow lulus. |
+| Clinic application CI #37 | 47991002284 | `1bb8bdafce4c19e5dcedeadf3391af9a598b6b8d` | `api` dan `web` lulus. `browser-uat` mencatat 42 lulus dan satu gagal saat memeriksa antrean awal. Uji respons antrean terlambat dan verifikasi pintasan tujuh role lulus. [Ringkasan kegagalan](https://github.com/FarisMed/sim-klinik-fkrtl/actions/runs/47991002284/artifacts/16136263026). |
+| Repository policy #12 | 47991002435 | `1bb8bdafce4c19e5dcedeadf3391af9a598b6b8d` | Workflow lulus. |
 
-Saran required checks adalah `api`, `web`, `policy`, dan `browser-uat`. Workflow mempertahankan trigger PR dan push `main`, dispatch manual serta izin `contents: read` untuk CI aplikasi. Konfigurasi perlindungan branch membutuhkan bukti tersendiri.
+Ruleset [Protect Main](https://github.com/FarisMed/sim-klinik-fkrtl/rules/28849907) aktif pada branch default. Pemeriksaan baca-saja menunjukkan mode strict dengan `policy`, `web`, dan `api` sebagai required checks. `browser-uat` menggunakan nama job yang stabil dan masih perlu ditetapkan sebagai required check melalui keputusan pemilik. API branch protection administratif mengembalikan 403 kepada integrasi. Workflow mempertahankan trigger PR dan push `main`, dispatch manual serta izin `contents: read` untuk CI aplikasi.
 
-Risiko tersisa mencakup regresi antrean pada CI #36, batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.
+Risiko tersisa mencakup pemeriksaan antrean awal pada CI #36 dan #37, batas egress Node lokal yang hanya mencakup socket Node, database sintetis yang harus dikhususkan untuk UAT tanpa penulis lain, serta bukti aksesibilitas dan keamanan tingkat objek yang belum lengkap. UAT manusia dan keputusan pemilik tetap diperlukan. Tidak ada perubahan pada kontrak API, izin role, schema produksi atau workflow Repository policy.
+
+### Interpretasi temuan UI
+
+Navigasi tanpa akses data dan refresh yang gagal tanpa indikasi yang jelas merupakan masalah kegunaan. Koleksi sukses yang tertahan saat refresh gagal merupakan risiko kesegaran data. Pelanggaran otorisasi memerlukan bukti bahwa data atau tindakan hanya tersedia bagi role tertentu namun berhasil diakses oleh role yang tidak berhak. Insiden kerahasiaan pasien memerlukan bukti pengungkapan data pasien di luar batas itu. Cakupan saat ini menunjukkan denial yang benar pada GET awal yang diuji, dengan keterbatasan untuk data terisi dan skenario akses lain.
