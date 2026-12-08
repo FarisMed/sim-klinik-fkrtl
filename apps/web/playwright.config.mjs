@@ -6,12 +6,13 @@ export default defineConfig({
   testDir: './test/browser',
   forbidOnly: Boolean(process.env.CI),
   workers: 1,
-  reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'list',
+  reporter: process.env.CI ? [['./test/browser/safe-reporter.mjs']] : [['list'], ['./test/browser/safe-reporter.mjs']],
   use: {
     baseURL: webOrigin,
     serviceWorkers: 'block',
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    trace: 'off',
+    video: 'off',
+    screenshot: 'off',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
@@ -22,7 +23,7 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: 'npm start -- --hostname 127.0.0.1 --port 3300',
+      command: 'node test/browser/web.mjs start',
       url: webOrigin,
       timeout: 60_000,
     },

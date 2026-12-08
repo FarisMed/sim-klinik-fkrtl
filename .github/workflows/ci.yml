@@ -118,7 +118,6 @@ jobs:
     timeout-minutes: 20
     env:
       UAT_DATABASE_URL: postgresql://simklinik_uat:simklinik_uat_only@127.0.0.1:55432/simklinik_browser_uat?schema=public
-      NEXT_PUBLIC_API_URL: http://127.0.0.1:4400/api/v1
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -133,19 +132,17 @@ jobs:
       - run: docker compose -p simklinik-browser-uat -f docker-compose.browser-uat.yml up -d --wait
       - run: npm run prisma:generate --prefix apps/api
       - run: npm run build --prefix apps/api
-      - run: npm run build --prefix apps/web
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
-      - run: npm run test:browser --prefix apps/web
+      - name: Run UAT with loopback-only networking
+        run: bash apps/api/test/browser/ci-isolated.sh
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: browser-uat-failure
-          path: |
-            apps/web/playwright-report/
-            apps/web/test-results/
+          name: browser-uat-summary
+          path: apps/web/test-results/uat-summary.json
           retention-days: 7
-          if-no-files-found: ignore
+          if-no-files-found: warn
       - name: Stop temporary PostgreSQL
         if: always()
         run: docker compose -p simklinik-browser-uat -f docker-compose.browser-uat.yml down

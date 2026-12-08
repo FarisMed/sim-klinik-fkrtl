@@ -33,3 +33,4 @@ Phase 2A.1 adds the [automated browser UAT suite](../testing/browser-uat.md).
 - SEC-UI-02: fetch only authorized datasets; verify server enforcement and 401/403 behavior; no unnecessary requests or data exposure.
 - SEC-UI-03: explicit loading/error/stale/unavailable states, clear unauthorized data, prevent outdated responses after session/role changes; test partial failure and retry.
 These are not resolved by Phase 2A. No API, backend, RBAC or database changes authorized in this hardening.
+Phase 2A.2 records the observed sidebar, shortcut and API guard behavior in the [Phase 2A UAT report](../testing/phase-2a-uat-report.md). Phase 2B owns role-aware request routing and cache invalidation design.

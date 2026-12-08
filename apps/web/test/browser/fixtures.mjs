@@ -11,6 +11,10 @@ export const test = base.extend({
       unexpected.push(url.origin);
       return route.abort();
     });
+    await context.routeWebSocket(/.*/, (socket) => {
+      unexpected.push('WebSocket');
+      socket.close();
+    });
     await use(page);
     expect(unexpected, 'The workspace should use only the local test services').toEqual([]);
   },

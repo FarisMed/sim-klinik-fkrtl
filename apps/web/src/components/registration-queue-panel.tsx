@@ -1,7 +1,7 @@
 'use client';
 
 import { clinicDateString } from '../lib/clinic-date';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppointmentReminders } from './appointment-reminders';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
@@ -37,34 +37,40 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   const [loadingQueues, setLoadingQueues] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const requestVersion = useRef(0);
 
   const canRegister = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
 
   const loadData = useCallback(async () => {
+    const version = ++requestVersion.current;
     setLoadingQueues(true);
     try {
       const [patList, queueList] = await Promise.all([
         searchPatients(token),
         fetchQueues(token, todayStr, filterPoliId || undefined),
       ]);
+      if (version !== requestVersion.current) return;
       setPatients(patList);
       setQueues(queueList);
-      if (!selectedPatientId && patList.length > 0) {
-        setSelectedPatientId(patList[0].id);
-      }
-      if (!selectedPoliId && polyclinics.length > 0) {
-        setSelectedPoliId(polyclinics[0].id);
-      }
+      setSelectedPatientId((selected) => selected || patList[0]?.id || '');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat data registrasi & antrean');
+      if (version === requestVersion.current) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat data registrasi & antrean');
+      }
     } finally {
-      setLoadingQueues(false);
+      if (version === requestVersion.current) setLoadingQueues(false);
     }
-  }, [token, todayStr, filterPoliId, polyclinics, selectedPatientId, selectedPoliId]);
+  }, [token, todayStr, filterPoliId]);
+
+  useEffect(() => {
+    setSelectedPoliId((selected) => selected || polyclinics[0]?.id || '');
+  }, [polyclinics]);
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+    return () => { requestVersion.current += 1; };
+  }, [loadData, reloadVersion]);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -90,7 +96,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         `Registrasi ${created.registrationNumber} berhasil — No. Antrean ${created.queue?.displayNumber ?? '-'}`,
       );
       setChiefComplaint('');
-      await loadData();
+      setReloadVersion((version) => version + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mendaftarkan kunjungan');
     } finally {
@@ -102,7 +108,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
     setError(null);
     try {
       await updateQueueStatus(token, queueId, status);
-      await loadData();
+      setReloadVersion((version) => version + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengubah status antrean');
     }
@@ -214,7 +220,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             </button>
             <button
               type="button"
-              onClick={() => void loadData()}
+              onClick={() => setReloadVersion((version) => version + 1)}
               style={{
                 padding: '8px 12px',
                 borderRadius: 6,
@@ -235,9 +241,10 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         <AppointmentReminders token={token} patientId={selectedPatientId} polyclinicId={selectedPoliId} payerType={payerType} />
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <h3 style={{ margin: 0 }}>Antrean Harian Poliklinik ({queues.length})</h3>
         <select
+          aria-label="Filter antrean berdasarkan poliklinik"
           value={filterPoliId}
           onChange={(e) => setFilterPoliId(e.target.value)}
           style={{ padding: 6, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}

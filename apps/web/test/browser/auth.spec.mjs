@@ -1,0 +1,90 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { test, expect } from './fixtures.mjs';
+import { apiBase, apiOrigin, fixturePassword, requireUatDatabase, usernameFor } from './environment.mjs';
+
+const auth = `${apiBase}/core/auth`;
+const login = (request, username, password = fixturePassword) =>
+  request.post(`${auth}/login`, { data: { username, password } });
+
+for (const [id, username] of [['AUTH-N01', usernameFor('NURSE')], ['AUTH-N02', 'unknown-uat@example.invalid']]) {
+  test(`${id} denies invalid browser credentials`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Username atau email').fill(username);
+    await page.getByLabel('Password', { exact: true }).fill('synthetic-incorrect-password');
+    const response = page.waitForResponse(`${auth}/login`);
+    await page.getByRole('button', { name: 'Login', exact: true }).click();
+    expect((await response).status()).toBe(401);
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Buka Dashboard' })).toHaveCount(0);
+  });
+}
+
+test('AUTH-N03/N07 dashboard requires login after failed session restoration', async ({ page, context }) => {
+  await context.addCookies([{ name: 'sim_klinik_refresh', value: 'invalid-synthetic-cookie', url: apiOrigin }]);
+  const refresh = page.waitForResponse(`${auth}/refresh`);
+  await page.goto('/dashboard');
+  expect((await refresh).status()).toBe(401);
+  await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })).toHaveCount(0);
+});
+
+test('AUTH-N04/N05 protected API denies missing and invalid access tokens', async ({ request }) => {
+  for (const headers of [{}, { Authorization: 'Bearer invalid-synthetic-token' }]) {
+    expect((await request.get(`${apiBase}/pat/patients`, { headers })).status()).toBe(401);
+  }
+});
+
+test('AUTH-N06/N08 rotated and logged-out credentials are rejected', async ({ request, page, signIn, context }) => {
+  await signIn('PHARMACY');
+  const cookieHeader = async () => {
+    const cookies = await context.cookies(`${auth}/refresh`);
+    return cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
+  };
+  const original = await cookieHeader();
+  expect(Boolean(original)).toBe(true);
+  const refreshed = await page.request.post(`${auth}/refresh`);
+  expect(refreshed.status()).toBe(200);
+  const token = (await refreshed.json()).accessToken;
+  expect((await request.post(`${auth}/refresh`, { headers: { Cookie: original } })).status()).toBe(401);
+  const current = await cookieHeader();
+  const logout = page.waitForResponse(`${auth}/logout`);
+  await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+  expect((await logout).status()).toBe(204);
+  expect((await request.post(`${auth}/refresh`, { headers: { Cookie: current } })).status()).toBe(401);
+  expect((await request.get(`${auth}/me`, { headers: { Authorization: `Bearer ${token}` } })).status()).toBe(401);
+});
+
+test('AUTH-N10 isolated synthetic account is throttled with Retry-After', async ({ request }) => {
+  const username = `throttle-${randomUUID()}@example.invalid`;
+  for (let attempt = 1; attempt <= 15; attempt++) {
+    const response = await login(request, username, 'synthetic-incorrect-password');
+    expect(response.status()).toBe(attempt < 15 ? 401 : 429);
+    if (attempt === 15) expect(Number(response.headers()['retry-after'])).toBeGreaterThan(0);
+  }
+});
+
+test('AUTH-N09 session expiration rejects an otherwise unexpired access token and refresh', async ({ request }) => {
+  const require = createRequire(new URL('../../../api/package.json', import.meta.url));
+  const { PrismaClient } = require('@prisma/client');
+  const prisma = new PrismaClient({ datasourceUrl: requireUatDatabase() });
+  const response = await login(request, usernameFor('MANAGEMENT'));
+  expect(response.status()).toBe(201);
+  const { accessToken, expiresIn } = await response.json();
+  expect(expiresIn).toBe(900);
+  const cookie = response.headers()['set-cookie'].split(';')[0];
+  const refreshHash = createHash('sha256').update(cookie.slice(cookie.indexOf('=') + 1)).digest('hex');
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  try {
+    expect((await request.get(`${auth}/me`, { headers })).status()).toBe(200);
+    const expired = await prisma.coreAuthSession.updateMany({
+      where: { refreshHash, user: { username: usernameFor('MANAGEMENT'), isDummy: true } },
+      data: { expiresAt: new Date(0) },
+    });
+    expect(expired.count).toBe(1);
+    expect((await request.get(`${auth}/me`, { headers })).status()).toBe(401);
+    expect((await request.post(`${auth}/refresh`, { headers: { Cookie: cookie } })).status()).toBe(401);
+  } finally {
+    await prisma.$disconnect();
+  }
+});

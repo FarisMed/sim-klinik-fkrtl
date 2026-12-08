@@ -82,6 +82,9 @@ for (const width of [320, 375, 768, 1024, 1440, 1920]) {
     expect(after.width).toBe(before.width);
     expect(after.x).toBe(before.x);
     await expectNoPageOverflow(page);
+    if (process.env.UAT_VISUAL_REVIEW === '1') {
+      await page.screenshot({ path: `test-results/visual/workspace-${width}.png` });
+    }
     await drawer.getByRole('button', { name: 'Tutup panel' }).click();
     await expect(trigger).toBeFocused();
   });
@@ -130,6 +133,12 @@ test('Copilot supports keyboard entry, focus containment and Escape', async ({ p
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(drawer).toBeVisible();
+  await clinical.focus();
+  await expect(clinical).not.toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
 });
 
