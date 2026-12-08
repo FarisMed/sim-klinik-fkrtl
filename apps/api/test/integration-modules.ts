@@ -67,8 +67,9 @@ async function cleanup() {
 async function run() {
   await prisma.$connect();
   try {
-    const role = await prisma.coreRole.create({ data: { code: `IT_${suffix}`, name: 'Integration Test', permissions: [] } });
-    roleId = role.id;
+    const currentDoctorRole = await prisma.coreRole.findUnique({ where: { code: 'DOCTOR' } });
+    const role = currentDoctorRole ?? await prisma.coreRole.create({ data: { code: 'DOCTOR', name: 'Integration Test', permissions: [] } });
+    if (!currentDoctorRole) roleId = role.id;
     const actor = await prisma.coreUser.create({
       data: { username: `it_${suffix}`, fullName: 'Dummy Integration Actor', passwordHash: 'test-only', roleId: role.id },
     });
@@ -109,6 +110,16 @@ async function run() {
       items: [{ medicineId: medicine.id, quantity: 4, dosageSigna: '1 tablet, dummy test' }],
     }, actor.id, 'DOCTOR');
     await pha.verifyPrescription(prescription.id, actor.id);
+    const cancelledRx = await pha.createPrescription({
+      encounterId: encounter.id,
+      items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Synthetic cancellation' }],
+    }, actor.id, 'DOCTOR');
+    const cancelReason = 'Synthetic private clinical cancellation explanation';
+    await pha.cancelPrescription(cancelledRx.id, cancelReason, actor.id);
+    const cancelAudit = await prisma.coreAuditLog.findFirstOrThrow({ where: { entityId: cancelledRx.id, action: 'PRESCRIPTION_CANCEL' } });
+    assert.equal(cancelAudit.actorId, actor.id);
+    assert.deepEqual(cancelAudit.metadata, { prescriptionNumber: cancelledRx.prescriptionNumber, reasonCode: 'PRESCRIPTION_CANCELLED' });
+    assert.equal((await prisma.phaPrescription.findUniqueOrThrow({ where: { id: cancelledRx.id } })).cancelReason, cancelReason);
     const earlyInvoice = await bil.generateInvoice({ registrationId: registration.id, registrationFee: 100 }, actor.id);
     assert.equal(Number(earlyInvoice.totalAmount), 100);
     assert.equal(earlyInvoice.items.some((item) => item.itemCategory === 'PHA_MEDICATION'), false);

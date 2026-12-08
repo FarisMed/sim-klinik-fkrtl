@@ -1,3 +1,4 @@
+import { activeClinicalVisitScope } from '../../clinic-care-scope';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -14,24 +15,40 @@ export class PatService {
     private readonly auditService: AuditService,
   ) {}
 
-  private maskIdentityNumber(value: string): string {
-    if (value.length <= 4) return '•'.repeat(Math.max(value.length, 4));
-    return `${'•'.repeat(value.length - 4)}${value.slice(-4)}`;
+  private patientScope(actorId: string, role: string): Prisma.PatPatientWhereInput {
+    if (role === 'DOCTOR' || role === 'NURSE') {
+      return { registrations: { some: activeClinicalVisitScope(actorId, role) } };
+    }
+    if (role === 'PHARMACY' || role === 'CASHIER') {
+      return { registrations: { some: role === 'PHARMACY'
+        ? { status: { not: 'CANCELLED' }, encounter: { prescriptions: { some: { status: { in: ['ORDERED', 'VERIFIED'] } } } } }
+        : { OR: [{ status: { in: ['REGISTERED', 'IN_PROGRESS'] } }, { invoices: { some: { status: { in: ['DRAFT', 'ISSUED', 'PARTIAL'] } } } }] },
+      } };
+    }
+    return {};
   }
 
-  private presentPatient(patient: PatientWithIdentities, roleCode: string): PatientWithIdentities {
-    if (roleCode === 'ADMIN' || roleCode === 'REGISTRATION') return patient;
+  private presentPatient(patient: PatientWithIdentities, role: string) {
+    const { id, mrn, fullName, gender, birthDate, isActive, isDummy } = patient;
+    const base = { id, mrn, fullName, gender, birthDate, isActive, isDummy };
+    const intake = role === 'ADMIN' || role === 'REGISTRATION';
+    const clinical = role === 'DOCTOR' || role === 'NURSE';
     return {
-      ...patient,
-      identities: patient.identities.map((identity) => ({
-        ...identity,
-        identityNumber: this.maskIdentityNumber(identity.identityNumber),
-      })),
+      ...base,
+      phone: intake ? patient.phone : null,
+      email: intake ? patient.email : null,
+      addressLine: intake ? patient.addressLine : null,
+      city: intake ? patient.city : null,
+      bloodType: intake || clinical ? patient.bloodType : null,
+      rhesus: intake || clinical ? patient.rhesus : null,
+      allergiesNote: intake || clinical || role === 'PHARMACY' ? patient.allergiesNote : null,
+      identities: intake ? patient.identities.map(({ id, identityType, identityNumber, isPrimary, notes }) =>
+        ({ id, identityType, identityNumber, isPrimary, notes })) : [],
     };
   }
 
-  private async findPatientById(id: string): Promise<PatientWithIdentities> {
-    const patient = await this.prisma.patPatient.findUnique({ where: { id }, include: { identities: true } });
+  private async findPatientById(id: string, db: Prisma.TransactionClient = this.prisma): Promise<PatientWithIdentities> {
+    const patient = await db.patPatient.findUnique({ where: { id }, include: { identities: true } });
     if (!patient) throw new NotFoundException('Data pasien tidak ditemukan');
     return patient;
   }
@@ -112,11 +129,11 @@ export class PatService {
       throw new BadRequestException('Format tanggal lahir tidak valid');
     }
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('PAT:MRN'))::text AS lock_status`;
       await this.assertIdentitiesAvailable(tx, normalizedIdentities);
       const mrn = await this.generateNextMrn(tx);
-      return tx.patPatient.create({
+      const created = await tx.patPatient.create({
         data: {
           mrn,
           fullName: dto.fullName.trim(),
@@ -141,23 +158,20 @@ export class PatService {
           identities: true,
         },
       });
+
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'PAT',
+        action: 'CREATE',
+        entityType: 'PatPatient',
+        entityId: created.id,
+        metadata: {
+            identityCount: created.identities.length,
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+      return this.presentPatient(created, 'REGISTRATION');
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PAT',
-      action: 'CREATE',
-      entityType: 'PatPatient',
-      entityId: created.id,
-      metadata: {
-        mrn: created.mrn,
-        fullName: created.fullName,
-        identityCount: created.identities.length,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
-    });
-
-    return created;
   }
 
   async searchPatients(query: string | undefined, actorId: string, roleCode: string, ip?: string) {
@@ -166,15 +180,16 @@ export class PatService {
     const patients = await this.prisma.patPatient.findMany({
       take: 30,
       orderBy: { createdAt: 'desc' },
-      ...(trimmed
-        ? {
-            where: {
+      where: {
+        ...this.patientScope(actorId, roleCode),
+        ...(trimmed
+          ? {
               OR: [
                 { mrn: { contains: trimmed, mode: 'insensitive' as const } },
                 { fullName: { contains: trimmed, mode: 'insensitive' as const } },
-                { phone: { contains: trimmed, mode: 'insensitive' as const } },
                 ...(canSearchByIdentity
                   ? [
+                      { phone: { contains: trimmed, mode: 'insensitive' as const } },
                       {
                         identities: {
                           some: {
@@ -185,9 +200,9 @@ export class PatService {
                     ]
                   : []),
               ],
-            },
           }
-        : {}),
+          : {}),
+      },
       include: { identities: true },
     });
 
@@ -199,7 +214,6 @@ export class PatService {
       metadata: {
         queryProvided: Boolean(trimmed),
         resultCount: patients.length,
-        patientIds: patients.map((patient) => patient.id),
         identitySearchAllowed: canSearchByIdentity,
       } as Prisma.InputJsonValue,
       ipAddress: ip,
@@ -209,7 +223,10 @@ export class PatService {
   }
 
   async getPatientById(id: string, actorId: string, roleCode: string, ip?: string) {
-    const patient = await this.findPatientById(id);
+    const patient = await this.prisma.patPatient.findFirst({
+      where: { id, ...this.patientScope(actorId, roleCode) }, include: { identities: true },
+    });
+    if (!patient) throw new NotFoundException('Data pasien tidak ditemukan');
     await this.auditService.record({
       actorId,
       moduleCode: 'PAT',
@@ -226,58 +243,60 @@ export class PatService {
   }
 
   async updatePatient(id: string, dto: UpdatePatientDto, actorId: string, roleCode: string, ip?: string) {
-    const existing = await this.findPatientById(id);
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await this.findPatientById(id, tx);
 
-    if (dto.isActive === false && !dto.deactivatedReason?.trim()) {
-      throw new BadRequestException('Alasan penonaktifan pasien wajib diisi');
-    }
+      if (dto.isActive === false && !dto.deactivatedReason?.trim()) {
+        throw new BadRequestException('Alasan penonaktifan pasien wajib diisi');
+      }
 
-    const updated = await this.prisma.patPatient.update({
-      where: { id },
-      data: {
-        fullName: dto.fullName !== undefined ? dto.fullName.trim() : existing.fullName,
-        gender: dto.gender ?? existing.gender,
-        phone: dto.phone !== undefined ? (dto.phone ? dto.phone.trim() : null) : existing.phone,
-        email: dto.email !== undefined ? (dto.email ? dto.email.trim() : null) : existing.email,
-        addressLine:
-          dto.addressLine !== undefined
-            ? dto.addressLine
-              ? dto.addressLine.trim()
-              : null
-            : existing.addressLine,
-        city: dto.city !== undefined ? (dto.city ? dto.city.trim() : null) : existing.city,
-        bloodType: dto.bloodType !== undefined ? dto.bloodType : existing.bloodType,
-        rhesus: dto.rhesus !== undefined ? dto.rhesus : existing.rhesus,
-        allergiesNote:
-          dto.allergiesNote !== undefined
-            ? dto.allergiesNote
-              ? dto.allergiesNote.trim()
-              : null
-            : existing.allergiesNote,
-        isActive: dto.isActive !== undefined ? dto.isActive : existing.isActive,
-        deactivatedReason:
-          dto.isActive === false
-            ? dto.deactivatedReason?.trim() ?? existing.deactivatedReason
-            : existing.deactivatedReason,
-        updatedBy: actorId,
-      },
-      include: { identities: true },
+      const updated = await tx.patPatient.update({
+        where: { id },
+        data: {
+          fullName: dto.fullName !== undefined ? dto.fullName.trim() : existing.fullName,
+          gender: dto.gender ?? existing.gender,
+          phone: dto.phone !== undefined ? (dto.phone ? dto.phone.trim() : null) : existing.phone,
+          email: dto.email !== undefined ? (dto.email ? dto.email.trim() : null) : existing.email,
+          addressLine:
+            dto.addressLine !== undefined
+              ? dto.addressLine
+                ? dto.addressLine.trim()
+                : null
+              : existing.addressLine,
+          city: dto.city !== undefined ? (dto.city ? dto.city.trim() : null) : existing.city,
+          bloodType: dto.bloodType !== undefined ? dto.bloodType : existing.bloodType,
+          rhesus: dto.rhesus !== undefined ? dto.rhesus : existing.rhesus,
+          allergiesNote:
+            dto.allergiesNote !== undefined
+              ? dto.allergiesNote
+                ? dto.allergiesNote.trim()
+                : null
+              : existing.allergiesNote,
+          isActive: dto.isActive !== undefined ? dto.isActive : existing.isActive,
+          deactivatedReason:
+            dto.isActive === false
+              ? dto.deactivatedReason?.trim() ?? existing.deactivatedReason
+              : existing.deactivatedReason,
+          updatedBy: actorId,
+        },
+        include: { identities: true },
+      });
+
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'PAT',
+        action: dto.isActive === false ? 'DEACTIVATE' : 'UPDATE',
+        entityType: 'PatPatient',
+        entityId: updated.id,
+        metadata: {
+          isActive: updated.isActive,
+          allergiesUpdated: dto.allergiesNote !== undefined,
+          ...(dto.isActive === false ? { reasonCode: 'PATIENT_DEACTIVATED' } : {}),
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+
+      return this.presentPatient(updated, roleCode);
     });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'PAT',
-      action: dto.isActive === false ? 'DEACTIVATE' : 'UPDATE',
-      entityType: 'PatPatient',
-      entityId: updated.id,
-      metadata: {
-        mrn: updated.mrn,
-        isActive: updated.isActive,
-        allergiesUpdated: dto.allergiesNote !== undefined,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
-    });
-
-    return this.presentPatient(updated, roleCode);
   }
 }

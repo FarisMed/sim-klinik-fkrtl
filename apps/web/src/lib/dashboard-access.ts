@@ -1,6 +1,6 @@
 const patientRoles = ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'];
-const clinicalRoles = ['ADMIN', 'DOCTOR', 'NURSE'];
-const dispensaryRoles = [...clinicalRoles, 'PHARMACY', 'CASHIER'];
+const clinicalRoles = ['DOCTOR', 'NURSE'];
+const dispensaryRoles = ['ADMIN', ...clinicalRoles, 'PHARMACY', 'CASHIER'];
 const registrationRoles = ['ADMIN', 'REGISTRATION'];
 const analyticsRoles = ['ADMIN', 'MANAGEMENT'];
 const bpjsTaskRoles = [...registrationRoles, 'DOCTOR', 'NURSE', 'PHARMACY'];
@@ -9,7 +9,7 @@ const satusehatRoles = [...analyticsRoles, 'DOCTOR', 'PHARMACY'];
 const access = {
   overview: [...patientRoles, 'MANAGEMENT'],
   patients: patientRoles,
-  registration: [...clinicalRoles, 'REGISTRATION'],
+  registration: ['ADMIN', ...clinicalRoles, 'REGISTRATION'],
   clinical: clinicalRoles,
   pharmacy: dispensaryRoles,
   billing: [...analyticsRoles, 'CASHIER'],

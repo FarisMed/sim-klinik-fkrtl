@@ -7,6 +7,7 @@ import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { clinicDate, DAY_MS } from '../src/clinic-date';
+import { AuditService } from '../src/modules/core/audit.service';
 import { configureHttp } from '../src/configure-http';
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -59,6 +60,13 @@ async function api(
   const headers = { ...options.headers };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  if (path === '/cln/encounters' && options.method === 'POST' && !headers['If-Match']) {
+    const body = options.body as { registrationId?: string } | undefined;
+    if (body?.registrationId) {
+      const current = await prisma.clnEncounter.findUnique({ where: { registrationId: body.registrationId }, select: { updatedAt: true } });
+      if (current) headers['If-Match'] = current.updatedAt.toISOString();
+    }
+  }
 
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? 'GET',
@@ -130,6 +138,9 @@ async function cleanup() {
     await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
   }
   if (registrationIds.length) {
+    await prisma.bpjsSepRecord.deleteMany({ where: { registrationId: { in: registrationIds } } });
+    await prisma.bpjsQueueTask.deleteMany({ where: { registrationId: { in: registrationIds } } });
+    await prisma.intOutboxEvent.deleteMany({ where: { aggregateId: { in: registrationIds } } });
     await prisma.regQueue.deleteMany({ where: { registrationId: { in: registrationIds } } });
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
   }
@@ -137,6 +148,7 @@ async function cleanup() {
     await prisma.regAppointment.deleteMany({ where: { id: { in: appointmentIds } } });
   }
   if (patientIds.length) {
+    await prisma.intOutboxEvent.deleteMany({ where: { aggregateId: { in: patientIds } } });
     await prisma.patPatientIdentity.deleteMany({ where: { patientId: { in: patientIds } } });
     await prisma.patPatient.deleteMany({ where: { id: { in: patientIds } } });
   }
@@ -487,12 +499,25 @@ async function run() {
     );
     assert.ok(identitySearch.some((item: any) => item.id === patient.id));
 
-    const doctorPatient = expectStatus(
-      await api(`/pat/patients/${patient.id}`, { token: doctorToken }),
-      200,
-      'dokter harus dapat membuka ringkasan pasien',
-    );
-    assert.notEqual(doctorPatient.identities[0].identityNumber, dummyIdentity, 'identitas pasien harus termasking bagi dokter');
+    expectStatus(await api(`/pat/patients/${patient.id}`, { token: doctorToken }), 404,
+      'dokter tanpa hubungan perawatan tidak dapat membaca pasien');
+    const auditWriter = app.get(AuditService);
+    const originalRecord = auditWriter.record;
+    const rejectedName = `Dummy audit rollback ${suffix}`;
+    try {
+      auditWriter.record = async (input, db) => {
+        if (input.moduleCode === 'PAT' && input.action === 'CREATE') throw new Error('Synthetic audit failure');
+        await originalRecord.call(auditWriter, input, db);
+      };
+      expectStatus(await api('/pat/patients', {
+        method: 'POST', token: registrationToken,
+        body: { fullName: rejectedName, gender: 'UNKNOWN', birthDate: '2000-01-15', isDummy: true },
+      }), 500, 'kegagalan audit wajib menolak mutasi');
+      assert.equal(await prisma.patPatient.count({ where: { fullName: rejectedName } }), 0);
+    } finally {
+      auditWriter.record = originalRecord;
+    }
+
     const doctorIdentitySearch = expectStatus(
       await api(`/pat/patients?q=${encodeURIComponent(dummyIdentity)}`, { token: doctorToken }),
       200,
@@ -552,11 +577,21 @@ async function run() {
       visit.queue.queueNumber + 1, visit.queue.queueNumber + 2,
     ]);
 
-    const additionalVisit = expectStatus(await register(adminToken, {
+    expectStatus(await register(adminToken, {
       ...registrationPayload, patientId: firstAdditional.id, forceDuplicateSameDay: true,
-    }), 201, 'permintaan registrasi ganda yang eksplisit tetap tersedia');
-    registrationIds.push(additionalVisit.id);
-    assert.equal(additionalVisit.queue.queueNumber, visit.queue.queueNumber + 3);
+    }), 403, 'ADMIN tidak memiliki grant override yang disetujui');
+    assert.equal(await prisma.regRegistration.count({ where: { patientId: firstAdditional.id } }), 1);
+    expectStatus(await register(registrationToken, {
+      ...registrationPayload, practitionerId: cashier.id, registrationDate: new Date(today.getTime() + DAY_MS).toISOString(),
+    }), 400, 'kasir bukan praktisi yang sah');
+    await prisma.coreUser.update({ where: { id: otherDoctor.id }, data: { isActive: false } });
+    try {
+      expectStatus(await register(registrationToken, {
+        ...registrationPayload, practitionerId: otherDoctor.id, registrationDate: new Date(today.getTime() + DAY_MS).toISOString(),
+      }), 400, 'dokter nonaktif tidak dapat ditugaskan');
+    } finally {
+      await prisma.coreUser.update({ where: { id: otherDoctor.id }, data: { isActive: true } });
+    }
 
     const appointments = await Promise.all(
       [registrationToken, adminToken].map((token) => api('/reg/appointments', {
@@ -573,6 +608,19 @@ async function run() {
       expectStatus(result, 201, 'pembuatan janji temu bersamaan harus sama-sama berhasil'),
     );
     assert.notEqual(firstAppointment.appointmentCode, secondAppointment.appointmentCode);
+    const substitutionDate = new Date(today.getTime() + 3 * DAY_MS).toISOString().slice(0, 10);
+    const planned = expectStatus(await api('/reg/appointments', {
+      method: 'POST', token: registrationToken,
+      body: { patientId: secondAdditional.id, polyclinicId: clinic.id, scheduledDate: substitutionDate, practitionerId: doctor.id },
+    }), 201, 'petugas dapat membuat jadwal manual dengan dokter aktif');
+    appointmentIds.push(planned.id);
+    const substitute = expectStatus(await register(registrationToken, {
+      ...registrationPayload, patientId: secondAdditional.id, appointmentId: planned.id,
+      registrationDate: substitutionDate, practitionerId: otherDoctor.id,
+    }), 201, 'check-in eksplisit mengizinkan dokter pengganti aktif');
+    registrationIds.push(substitute.id);
+    assert.equal((await prisma.regRegistration.findUniqueOrThrow({ where: { id: substitute.id } })).practitionerId, otherDoctor.id);
+    assert.equal((await prisma.regAppointment.findUniqueOrThrow({ where: { id: planned.id } })).practitionerId, doctor.id);
     const checkIns = await Promise.all(
       [registrationToken, adminToken].map((token) => api(`/reg/appointments/${firstAppointment.id}/check-in`, {
         method: 'POST', token,
@@ -605,6 +653,42 @@ async function run() {
     registrationIds.push(bpjsVisit.id);
     assert.equal(bpjsVisit.payerType, 'BPJS');
     assert.equal(bpjsVisit.bpjsSepNumber, null);
+
+    const mockSepPayload = { registrationId: visit.id, noKartu: '0000000000000', poliTujuan: 'SYNTHETIC' };
+    const mockTask = { registrationId: visit.id, taskId: 1 };
+    try {
+      auditWriter.record = async (input, db) => {
+        if (input.moduleCode === 'INT-BPJS') throw new Error('Synthetic BPJS audit failure');
+        await originalRecord.call(auditWriter, input, db);
+      };
+      expectStatus(await api('/int-bpjs/seps', {
+        method: 'POST', token: registrationToken, body: mockSepPayload,
+      }), 500, 'SEP dan audit wajib rollback bersama');
+      expectStatus(await api('/int-bpjs/antrean/task', {
+        method: 'POST', token: registrationToken, body: mockTask,
+      }), 500, 'task dan outbox rollback jika audit wajib gagal');
+      assert.equal(await prisma.bpjsSepRecord.count({ where: { registrationId: visit.id } }), 0);
+      assert.equal(await prisma.bpjsQueueTask.count({ where: { registrationId: visit.id } }), 0);
+      assert.equal(await prisma.intOutboxEvent.count({ where: { aggregateId: visit.id } }), 0);
+    } finally {
+      auditWriter.record = originalRecord;
+    }
+    const mockSep = expectStatus(await api('/int-bpjs/seps', {
+      method: 'POST', token: registrationToken, body: mockSepPayload,
+    }), 201, 'mock SEP masih dapat dibuat');
+    assert.equal(mockSep.bridgeMode, 'SANDBOX_MOCK');
+    const cancelledSep = expectStatus(await api(`/int-bpjs/seps/${mockSep.id}`, {
+      method: 'DELETE', token: registrationToken, body: { deleteReason: 'Synthetic explanation' },
+    }), 200, 'mock SEP masih dapat dibatalkan');
+    assert.equal(cancelledSep.status, 'DELETED');
+    expectStatus(await api('/int-bpjs/antrean/task', {
+      method: 'POST', token: registrationToken, body: mockTask,
+    }), 201, 'task BPJS sintetis masih masuk outbox');
+    assert.equal(await prisma.intOutboxEvent.count({ where: { aggregateId: visit.id, targetSystem: 'BPJS_ANTREAN' } }), 1);
+    expectStatus(await api(`/int-ss/patients/${patient.id}/sync`, {
+      method: 'POST', token: registrationToken,
+    }), 201, 'SATUSEHAT mock masih dapat mengantrekan sinkronisasi lokal');
+    assert.equal(await prisma.intOutboxEvent.count({ where: { aggregateId: patient.id, targetSystem: 'SATUSEHAT' } }), 1);
 
     for (const [registration, payerType] of [[visit, 'SELF_PAY'], [bpjsVisit, 'BPJS']] as const) {
       const mockSep = expectStatus(
@@ -652,6 +736,9 @@ async function run() {
       'petugas harus dapat memanggil antrean',
     );
 
+    expectStatus(await api(`/reg/queues/${visit.queue.id}/status`, {
+      method: 'PATCH', token: registrationToken, body: { status: 'IN_SERVICE' },
+    }), 200, 'petugas dapat memulai pelayanan antrean tanpa mengubah catatan klinis');
     const nurseEncounter = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
@@ -695,6 +782,12 @@ async function run() {
       403,
       'perawat tidak boleh mengisi SOAP dokter',
     );
+    const triage = expectStatus(await api(`/cln/encounters/by-registration/${visit.id}`, { token: doctorToken }),
+      200, 'dokter dapat melihat TTV dari intake belum ditugaskan');
+    assert.equal(triage.subjective, null);
+    assert.ok(triage.vitalSigns.length > 0);
+    expectStatus(await api(`/cln/patients/${patient.id}/history`, { token: doctorToken }), 404,
+      'akses intake terbatas tidak memberi akses riwayat');
     const unassignedEncounter = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
@@ -809,9 +902,14 @@ async function run() {
     assert.equal(encounterAfterRejectedEdit.practitionerId, doctor.id, 'dokter pemilik tidak boleh berubah setelah penolakan');
     assert.equal(encounterAfterRejectedEdit.subjective, 'Keluhan sintetis yang dinilai dokter', 'SOAP tidak boleh berubah setelah penolakan');
 
+    for (const token of [otherDoctorToken, adminToken]) {
+      expectStatus(await api('/cln/encounters', {
+        method: 'POST', token, body: { registrationId: visit.id, vitalSign: { heartRate: 89 } },
+      }), 403, 'TTV memerlukan petugas klinis dalam konteks perawatan');
+    }
     for (const [token, actorId, heartRate] of [
-      [otherDoctorToken, otherDoctor.id, 81],
-      [adminToken, admin.id, 82],
+      [nurseToken, nurse.id, 81],
+      [doctorToken, doctor.id, 82],
     ] as const) {
       const updatedEncounter = expectStatus(
         await api('/cln/encounters', {
@@ -845,6 +943,11 @@ async function run() {
       'permintaan resep yang ditolak tidak boleh membuat prescription atau item',
     );
 
+    expectStatus(await api('/pha/prescriptions', { method: 'POST', token: adminToken, body: prescriptionPayload }),
+      403, 'ADMIN tidak dapat meresepkan obat');
+    expectStatus(await api('/pha/prescriptions', {
+      method: 'POST', token: doctorToken, body: { ...prescriptionPayload, patientId: firstAdditional.id },
+    }), 400, 'identitas pasien tambahan yang tidak cocok ditolak; pasien diturunkan dari encounter');
     const prescription = expectStatus(
       await api('/pha/prescriptions', { method: 'POST', token: doctorToken, body: prescriptionPayload }),
       201,
@@ -859,6 +962,15 @@ async function run() {
       'encounter harus dapat dibaca kembali melalui relasi registrasi',
     );
     assert.equal(reread.registration.patient.id, patient.id);
+    const doctorPatient = expectStatus(await api(`/pat/patients/${patient.id}`, { token: doctorToken }), 200,
+      'dokter yang merawat dapat membaca ringkasan klinis pasien');
+    assert.deepEqual(doctorPatient.identities, []);
+    assert.equal(doctorPatient.allergiesNote, patient.allergiesNote);
+    assert.equal(doctorPatient.addressLine, null);
+    expectStatus(await api(`/cln/encounters/by-registration/${visit.id}`, { token: otherDoctorToken }), 404,
+      'dokter tanpa hubungan tidak dapat membaca encounter');
+    const unrelatedList = expectStatus(await api('/cln/encounters', { token: otherDoctorToken }), 200, 'koleksi klinis terfilter');
+    assert.ok(!unrelatedList.some((item: any) => item.id === encounterId));
     assert.equal(reread.registration.patient.allergiesNote, patient.allergiesNote);
     assert.equal(reread.vitalSigns.length, 4);
     assert.equal(reread.subjective, 'Keluhan sintetis yang dinilai dokter');
@@ -911,15 +1023,38 @@ async function run() {
     assert.equal(encounterAfterRejectedSign.registration.status, 'IN_PROGRESS', 'registrasi tetap berjalan setelah percobaan sign ditolak');
     assert.equal(encounterAfterRejectedSign.registration.queue?.status, 'IN_SERVICE', 'antrean tidak boleh selesai setelah percobaan sign ditolak');
 
-    const signed = expectStatus(
-      await api(`/cln/encounters/${encounterId}/sign`, { method: 'POST', token: doctorToken }),
-      201,
-      'dokter harus dapat menandatangani encounter yang valid',
-    );
+    expectStatus(await api(`/cln/encounters/${encounterId}/sign`, {
+      method: 'POST', token: doctorToken,
+    }), 409, 'final sign memerlukan versi catatan yang telah ditinjau');
+    const staleVersion = new Date(new Date(reread.updatedAt).getTime() - 1000).toISOString();
+    expectStatus(await api('/cln/encounters', {
+      method: 'POST', token: doctorToken, headers: { 'If-Match': staleVersion },
+      body: { registrationId: visit.id, subjective: 'Stale synthetic draft' },
+    }), 409, 'versi SOAP lama tidak dapat menimpa catatan');
+    expectStatus(await api(`/reg/queues/${visit.queue.id}/status`, {
+      method: 'PATCH', token: registrationToken, body: { status: 'DONE' },
+    }), 200, 'antrean dapat selesai secara independen');
+    assert.equal((await prisma.clnEncounter.findUniqueOrThrow({ where: { id: encounterId } })).status, 'IN_PROGRESS');
+    assert.equal((await prisma.regRegistration.findUniqueOrThrow({ where: { id: visit.id } })).status, 'IN_PROGRESS');
+    expectStatus(await api(`/reg/registrations/${visit.id}/complete`, {
+      method: 'PATCH', token: registrationToken,
+    }), 409, 'registrasi belum dapat ditutup sebelum final sign');
+    const attempts = await Promise.all([1, 2].map(() => api(`/cln/encounters/${encounterId}/sign`, {
+      method: 'POST', token: doctorToken, headers: { 'If-Match': reread.updatedAt },
+    })));
+    assert.deepEqual(attempts.map(result => result.status).sort(), [201, 409]);
+    const signed = attempts.find(result => result.status === 201)!.body;
     assert.equal(signed.status, 'SIGNED');
     assert.equal(signed.signedBy, doctor.id);
-    assert.equal(signed.registration.status, 'COMPLETED');
+    assert.equal(signed.registration.status, 'IN_PROGRESS');
     assert.equal(signed.registration.queue.status, 'DONE');
+    const closeAttempts = await Promise.all([
+      api(`/reg/registrations/${visit.id}/complete`, { method: 'PATCH', token: registrationToken }),
+      api(`/reg/registrations/${visit.id}/cancel`, {
+        method: 'PATCH', token: registrationToken, body: { cancelReason: 'Synthetic cancellation attempt' },
+      }),
+    ]);
+    assert.deepEqual(closeAttempts.map(result => result.status), [200, 409]);
 
     expectStatus(
       await api('/cln/encounters', {
@@ -966,8 +1101,8 @@ async function run() {
         body: {
           patientId: patient.id,
           polyclinicId: clinic.id,
-          practitionerId: doctor.id,
-          registrationDate: new Date(today.getTime() + 2 * DAY_MS).toISOString().slice(0, 10),
+          practitionerId: otherDoctor.id,
+          registrationDate,
           visitType: 'FOLLOW_UP',
           payerType: 'SELF_PAY',
         },
@@ -980,18 +1115,18 @@ async function run() {
     const assignedEncounter = expectStatus(
       await api('/cln/encounters', {
         method: 'POST',
-        token: adminToken,
+        token: otherDoctorToken,
         body: { registrationId: assignedVisit.id, vitalSign: { heartRate: 83 } },
       }),
       201,
-      'ADMIN dapat membuka encounter pada registrasi yang telah ditugaskan',
+      'Dokter yang ditugaskan dapat membuka encounter pada registrasi yang telah ditugaskan',
     );
-    assert.equal(assignedEncounter.practitioner.id, doctor.id);
-    assert.equal(assignedEncounter.createdBy, admin.id);
-    assert.equal(assignedEncounter.updatedBy, admin.id);
+    assert.equal(assignedEncounter.practitioner.id, otherDoctor.id);
+    assert.equal(assignedEncounter.createdBy, otherDoctor.id);
+    assert.equal(assignedEncounter.updatedBy, otherDoctor.id);
 
     const history = expectStatus(
-      await api(`/cln/patients/${patient.id}/history`, { token: doctorToken }),
+      await api(`/cln/patients/${patient.id}/history`, { token: otherDoctorToken }),
       200,
       'riwayat klinis pasien harus menautkan encounter lintas kunjungan',
     );

@@ -6,6 +6,7 @@ import { AppointmentReminders } from './appointment-reminders';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
 import {
+  completeRegistration,
   createRegistration,
   fetchQueues,
   PayerType,
@@ -103,6 +104,16 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
       setError(err instanceof Error ? err.message : 'Gagal mendaftarkan kunjungan');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleComplete(id: string) {
+    setError(null);
+    try {
+      await completeRegistration(token, id);
+      setReloadVersion((version) => version + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menutup registrasi');
     }
   }
 
@@ -310,6 +321,10 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                         Layani
                       </button>
                     )}
+                    {canRegister && q.registration.status === 'IN_PROGRESS' &&
+                      q.registration.encounter?.signedAt && ['DONE', 'SKIPPED'].includes(q.status) && (
+                        <button type="button" onClick={() => void handleComplete(q.registration.id)}>Tutup registrasi</button>
+                      )}
                     {q.status === 'IN_SERVICE' && (
                       <button type="button" onClick={() => void handleStatusChange(q.id, 'DONE')}>
                         Selesai

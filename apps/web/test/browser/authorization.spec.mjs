@@ -2,8 +2,8 @@ import { createRequire } from 'node:module';
 import { test, expect } from './fixtures.mjs';
 import { apiBase, fixturePassword, patientName, requireUatDatabase, roles, usernameFor } from './environment.mjs';
 
-const clinical = ['ADMIN', 'DOCTOR', 'NURSE'];
-const dispensary = [...clinical, 'PHARMACY', 'CASHIER'];
+const clinical = ['DOCTOR', 'NURSE'];
+const dispensary = ['ADMIN', ...clinical, 'PHARMACY', 'CASHIER'];
 const registration = ['ADMIN', 'REGISTRATION'];
 const management = ['ADMIN', 'MANAGEMENT'];
 const dashboardReads = {
@@ -55,7 +55,7 @@ for (const role of roles) {
     await expect(page.getByText('Kunjungan Aktif', { exact: true })).toHaveCount(Number(management.includes(role)));
     const nav = page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' });
     for (const [name, allowed] of [
-      [/02-PAT/, [...dispensary, 'REGISTRATION']], [/03-REG/, [...clinical, 'REGISTRATION']],
+      [/02-PAT/, [...dispensary, 'REGISTRATION']], [/03-REG/, ['ADMIN', ...clinical, 'REGISTRATION']],
       [/04-CLN/, clinical], [/05-PHA/, dispensary], [/06-BIL/, [...management, 'CASHIER']], [/07-INT-BPJS/, dashboardReads['/int-bpjs/antrean/tasks']],
       [/08-INT-SS/, [...dashboardReads['/int-ss/syncs'], 'REGISTRATION']], [/09-BI/, management],
     ]) {

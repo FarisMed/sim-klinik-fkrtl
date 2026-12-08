@@ -86,6 +86,13 @@ export class RegController {
     return this.regService.cancelRegistration(id, dto, req.user.sub, ip);
   }
 
+  @Patch('registrations/:id/complete')
+  @Roles('ADMIN', 'REGISTRATION')
+  completeRegistration(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.completeRegistration(id, req.user.sub, ip);
+  }
+
   @Get('queues')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE')
   listQueues(

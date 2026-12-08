@@ -21,7 +21,7 @@ interface ClinicalEmrPanelProps {
 
 export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelProps) {
   const todayStr = clinicDateString();
-  const canEditClinical = roleCode === 'ADMIN' || roleCode === 'DOCTOR' || roleCode === 'NURSE';
+  const canEditClinical = roleCode === 'DOCTOR' || roleCode === 'NURSE';
   const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
 
   const [queues, setQueues] = useState<QueueItem[]>([]);
@@ -165,7 +165,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
         });
       }
 
-      const saved = await upsertEncounter(token, payload);
+      const saved = await upsertEncounter(token, payload, encounter?.updatedAt);
 
       setEncounter(saved);
       setSuccessMsg(`Catatan RME ${saved.encounterNumber} tersimpan (${saved.status})`);
@@ -183,7 +183,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
     setError(null);
     setSuccessMsg(null);
     try {
-      const signed = await signEncounter(token, encounter.id);
+      const signed = await signEncounter(token, encounter.id, encounter.updatedAt);
       setEncounter(signed);
       setSuccessMsg(`RME ${signed.encounterNumber} telah ditandatangani (SIGNED) dan dikunci.`);
       await loadQueues();

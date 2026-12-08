@@ -65,6 +65,7 @@ export interface EncounterItem {
   clinicalInstruction: string | null;
   followUpPlan: string | null;
   signedAt: string | null;
+  updatedAt: string;
   practitioner: { id: string } | null;
   registration: {
     id: string;
@@ -152,12 +153,14 @@ export async function fetchEncounterByRegistration(
 export async function upsertEncounter(
   token: string,
   payload: UpsertEncounterPayload,
+  expectedVersion?: string,
 ): Promise<EncounterItem> {
   const res = await fetch(`${API_BASE}/cln/encounters`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(expectedVersion ? { 'If-Match': expectedVersion } : {}),
     },
     body: JSON.stringify(payload),
   });
@@ -168,10 +171,10 @@ export async function upsertEncounter(
   return res.json() as Promise<EncounterItem>;
 }
 
-export async function signEncounter(token: string, encounterId: string): Promise<EncounterItem> {
+export async function signEncounter(token: string, encounterId: string, expectedVersion: string): Promise<EncounterItem> {
   const res = await fetch(`${API_BASE}/cln/encounters/${encounterId}/sign`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, 'If-Match': expectedVersion },
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));

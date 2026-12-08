@@ -233,40 +233,42 @@ export class CoreService {
   }
 
   async createClinicUnit(dto: CreateClinicUnitDto, actorId: string, ip?: string) {
-    const normalizedCode = dto.code.trim().toUpperCase();
-    const existing = await this.prisma.coreClinicUnit.findUnique({
-      where: { code: normalizedCode },
+    return this.prisma.$transaction(async (tx) => {
+      const normalizedCode = dto.code.trim().toUpperCase();
+      const existing = await tx.coreClinicUnit.findUnique({
+        where: { code: normalizedCode },
+      });
+
+      if (existing) {
+        throw new ConflictException(`Kode unit ${normalizedCode} sudah digunakan`);
+      }
+
+      const created = await tx.coreClinicUnit.create({
+        data: {
+          code: normalizedCode,
+          name: dto.name.trim(),
+          unitType: dto.unitType,
+          bpjsCode: dto.bpjsCode ?? null,
+          isActive: dto.isActive ?? true,
+        },
+      });
+
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'CORE',
+        action: 'CREATE',
+        entityType: 'CoreClinicUnit',
+        entityId: created.id,
+        metadata: {
+          code: created.code,
+          name: created.name,
+          unitType: created.unitType,
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+
+      return created;
     });
-
-    if (existing) {
-      throw new ConflictException(`Kode unit ${normalizedCode} sudah digunakan`);
-    }
-
-    const created = await this.prisma.coreClinicUnit.create({
-      data: {
-        code: normalizedCode,
-        name: dto.name.trim(),
-        unitType: dto.unitType,
-        bpjsCode: dto.bpjsCode ?? null,
-        isActive: dto.isActive ?? true,
-      },
-    });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'CORE',
-      action: 'CREATE',
-      entityType: 'CoreClinicUnit',
-      entityId: created.id,
-      metadata: {
-        code: created.code,
-        name: created.name,
-        unitType: created.unitType,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
-    });
-
-    return created;
   }
 
   async listAuditLogs(limit = 50) {

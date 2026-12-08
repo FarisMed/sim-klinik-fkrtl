@@ -47,6 +47,7 @@ export interface QueueItem {
     payerType: PayerType;
     visitType: VisitType;
     status: string;
+    encounter?: { signedAt: string | null } | null;
     patient: {
       id: string;
       mrn: string;
@@ -157,4 +158,15 @@ export async function createAppointment(
     throw new Error(typeof error.message === 'string' ? error.message : 'Gagal membuat janji temu');
   }
   return response.json() as Promise<AppointmentItem>;
+}
+
+export async function completeRegistration(token: string, id: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/reg/registrations/${id}/complete`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.message || 'Gagal menutup registrasi');
+  }
 }

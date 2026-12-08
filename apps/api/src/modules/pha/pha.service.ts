@@ -1,3 +1,4 @@
+import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
 import {
   BadRequestException,
@@ -366,30 +367,35 @@ export class PhaService {
   }
 
   async createPrescription(dto: CreatePrescriptionDto, actorId: string, roleCode: string, ip?: string) {
-    const encounter = await this.prisma.clnEncounter.findUnique({
-      where: { id: dto.encounterId },
-      include: { registration: true },
-    });
-    if (!encounter) throw new NotFoundException('Encounter klinis tidak ditemukan');
-    if (roleCode === 'DOCTOR' && encounter.practitionerId !== actorId) {
-      throw new ForbiddenException('Dokter hanya dapat membuat resep pada encounter miliknya');
-    }
-    if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
-      throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
-    }
-    const medicineIds = [...new Set(dto.items.map((item) => item.medicineId))];
-    const medicines = await this.prisma.phaMedicine.findMany({ where: { id: { in: medicineIds }, isActive: true } });
-    if (medicines.length !== medicineIds.length) throw new BadRequestException('Sebagian obat tidak ditemukan atau nonaktif');
-    const medicineMap = new Map(medicines.map((medicine) => [medicine.id, medicine]));
-    const createdAt = new Date();
-    const yyyymmdd = clinicDate(createdAt).toISOString().slice(0, 10).replace(/-/g, '');
-
+    if (roleCode !== 'DOCTOR') throw new ForbiddenException('Resep memerlukan dokter aktif');
     return this.prisma.$transaction(async (tx) => {
+      const locator = await tx.clnEncounter.findUnique({ where: { id: dto.encounterId }, select: { registrationId: true } });
+      if (!locator) throw new NotFoundException('Encounter klinis tidak ditemukan');
+      await lockClinicVisit(tx, locator.registrationId);
+      const encounter = await tx.clnEncounter.findUnique({
+        where: { id: dto.encounterId },
+        include: { registration: true },
+      });
+      if (!encounter) throw new NotFoundException('Encounter klinis tidak ditemukan');
+      if (encounter.practitionerId !== actorId || !await tx.coreUser.findFirst({
+        where: { id: actorId, isActive: true, role: { code: 'DOCTOR' } }, select: { id: true },
+      })) {
+        throw new ForbiddenException('Dokter hanya dapat membuat resep pada encounter miliknya');
+      }
+      if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
+        throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
+      }
+      const medicineIds = [...new Set(dto.items.map((item) => item.medicineId))];
+      const medicines = await tx.phaMedicine.findMany({ where: { id: { in: medicineIds }, isActive: true } });
+      if (medicines.length !== medicineIds.length) throw new BadRequestException('Sebagian obat tidak ditemukan atau nonaktif');
+      const medicineMap = new Map(medicines.map((medicine) => [medicine.id, medicine]));
+      const createdAt = new Date();
+      const yyyymmdd = clinicDate(createdAt).toISOString().slice(0, 10).replace(/-/g, '');
       const prescriptionNumber = await this.generatePrescriptionNumber(tx, yyyymmdd);
       const created = await tx.phaPrescription.create({
         data: {
           prescriptionNumber, encounterId: encounter.id, createdAt,
-          prescriberId: encounter.practitionerId ?? actorId,
+          prescriberId: actorId,
           status: 'ORDERED', notes: dto.notes?.trim() || null,
           isDummy: true, createdBy: actorId, updatedBy: actorId,
           items: {
@@ -488,7 +494,7 @@ export class PhaService {
       });
       await this.audit(tx, {
         actorId, action: 'PRESCRIPTION_CANCEL', entityType: 'PhaPrescription', entityId: id,
-        metadata: { prescriptionNumber: existing.prescriptionNumber, reason: cleanReason }, ipAddress: ip,
+        metadata: { prescriptionNumber: existing.prescriptionNumber, reasonCode: 'PRESCRIPTION_CANCELLED' }, ipAddress: ip,
       });
       return result;
     });

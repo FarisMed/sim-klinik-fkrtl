@@ -47,7 +47,7 @@ export function configureHttp(app: NestExpressApplication) {
   app.enableCors({
     origin: origins,
     credentials: true,
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'If-Match'],
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
 }
