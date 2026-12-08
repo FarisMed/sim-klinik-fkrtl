@@ -1,7 +1,7 @@
 'use client';
 
 import { clinicDateString } from '../lib/clinic-date';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppointmentReminders } from './appointment-reminders';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
@@ -22,7 +22,7 @@ interface RegistrationQueuePanelProps {
 }
 
 export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQueuePanelProps) {
-  const polyclinics = units.filter((u) => u.unitType === 'POLYCLINIC');
+  const polyclinics = useMemo(() => units.filter((u) => u.unitType === 'POLYCLINIC'), [units]);
   const todayStr = clinicDateString();
 
   const [patients, setPatients] = useState<PatientItem[]>([]);

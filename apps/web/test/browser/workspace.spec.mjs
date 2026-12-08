@@ -1,0 +1,150 @@
+import AxeBuilder from '@axe-core/playwright';
+import { test, expect } from './fixtures.mjs';
+import { patientName, queueNumber, roles } from './environment.mjs';
+
+const modules = {
+  ADMIN: [/Ringkasan Operasional/, 'Ringkasan Operasional Klinik'],
+  REGISTRATION: [/03-REG Pendaftaran/, 'Modul Pendaftaran & Antrean (03-REG)'],
+  DOCTOR: [/04-CLN Rekam Medis/, 'Rekam Medis Elektronik & SOAP (04-CLN)'],
+  NURSE: [/04-CLN Rekam Medis/, 'Rekam Medis Elektronik & SOAP (04-CLN)'],
+  PHARMACY: [/05-PHA Farmasi/, 'Modul Farmasi & Stok Obat (05-PHA)'],
+  CASHIER: [/06-BIL Kasir/, 'Modul Kasir & Penagihan (06-BIL)'],
+  MANAGEMENT: [/09-BI Intelligence/, 'Business Intelligence Eksekutif (09-BI)'],
+};
+
+function navigation(page) {
+  return page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' });
+}
+
+function copilot(page) {
+  return {
+    trigger: page.getByRole('button', { name: 'Buka Copilot' }),
+    drawer: page.getByRole('dialog', { name: 'AI Copilot' }),
+  };
+}
+
+async function expectNoPageOverflow(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+    .toBeLessThanOrEqual(1);
+}
+
+for (const role of roles) {
+  test(`${role} can open its workspace module`, async ({ page, signIn }) => {
+    await signIn(role);
+    const [name, heading] = modules[role];
+    const control = navigation(page).getByRole('button', { name });
+    await control.click();
+    await expect(control).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    if (role === 'REGISTRATION') {
+      await expect(page.getByRole('cell', { name: queueNumber, exact: true })).toBeVisible();
+    }
+    if (role === 'DOCTOR' || role === 'NURSE') {
+      await expect(page.getByRole('combobox', { name: /Pilih Kunjungan/ })
+        .getByRole('option', { name: new RegExp(patientName) })).toBeAttached();
+    }
+  });
+}
+
+test('browser restores the session and logout revokes it', async ({ page, signIn }) => {
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
+  await signIn();
+  await page.reload();
+  await expect(page.getByText('Sesi tervalidasi: ADMIN')).toBeVisible();
+  await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
+});
+
+for (const width of [320, 375, 768, 1024, 1440, 1920]) {
+  test(`workspace and Copilot fit a ${width}px viewport`, async ({ page, signIn }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await signIn();
+    const main = page.getByRole('main');
+    const before = await main.boundingBox();
+    const { trigger, drawer } = copilot(page);
+    await expectNoPageOverflow(page);
+    await trigger.click();
+    await expect(drawer).toBeVisible();
+    const box = await drawer.boundingBox();
+    expect(box.x + box.width).toBeCloseTo(width, 0);
+    if (width <= 760) {
+      expect(box.x).toBe(0);
+      expect(box.y + box.height).toBeCloseTo(900, 0);
+    } else {
+      expect(box.y).toBe(0);
+      expect(box.height).toBe(900);
+      expect(box.width).toBeLessThan(width);
+    }
+    const after = await page.locator('main.workspace-main').boundingBox();
+    expect(after.width).toBe(before.width);
+    expect(after.x).toBe(before.x);
+    await expectNoPageOverflow(page);
+    await drawer.getByRole('button', { name: 'Tutup panel' }).click();
+    await expect(trigger).toBeFocused();
+  });
+}
+
+test('patient search, table and form stay usable at 320px', async ({ page, signIn }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await signIn('REGISTRATION');
+  await navigation(page).getByRole('button', { name: /02-PAT Master Pasien/ }).click();
+  await page.getByPlaceholder(/Cari No\. RM/).fill(patientName);
+  await page.getByRole('button', { name: 'Cari', exact: true }).click();
+  const table = page.getByRole('table');
+  await expect(table.getByRole('cell', { name: patientName })).toBeVisible();
+  await table.getByRole('row').last().getByRole('cell').last().scrollIntoViewIfNeeded();
+  const form = page.getByRole('combobox', { name: /^Jenis Kelamin/ });
+  await expect(form).toBeVisible();
+  await form.selectOption('MALE');
+  await expect(form).toHaveValue('MALE');
+  await expectNoPageOverflow(page);
+});
+
+test('Copilot supports keyboard entry, focus containment and Escape', async ({ page, signIn }) => {
+  await signIn('DOCTOR');
+  const clinical = navigation(page).getByRole('button', { name: /04-CLN Rekam Medis/ });
+  await clinical.focus();
+  await page.keyboard.press('Enter');
+  await expect(clinical).toHaveAttribute('aria-current', 'page');
+  const { trigger, drawer } = copilot(page);
+  // Tab from the last sidebar link to the first workspace action.
+  await page.getByRole('link', { name: /Buka prototype UI/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(trigger).toBeFocused();
+  expect(await trigger.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Enter');
+  await expect(drawer.getByText('Model AI belum aktif.')).toBeVisible();
+  await expect(drawer.getByText(/untuk modul Rekam Medis/)).toBeVisible();
+  await expect(drawer.getByRole('textbox')).toHaveCount(0);
+  const close = drawer.getByRole('button', { name: 'Tutup panel' });
+  await expect(close).toBeFocused();
+  for (const key of ['Tab', 'Shift+Tab']) {
+    // Chromium can traverse its own chrome between cycles. The document must remain modal.
+    await page.keyboard.press(key);
+    expect(await drawer.evaluate((node) => node.contains(document.activeElement) ||
+      document.activeElement === document.body)).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+});
+
+for (const width of [375, 1440]) {
+  test(`workspace and open Copilot pass Axe at ${width}px`, async ({ page, signIn }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await signIn();
+    await expect(page.getByRole('status')).toHaveText('Ringkasan dari API klinik');
+    const scan = async () => new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect((await scan()).violations).toEqual([]);
+    const { trigger, drawer } = copilot(page);
+    await trigger.click();
+    await expect(drawer).toBeVisible();
+    expect((await scan()).violations).toEqual([]);
+  });
+}

@@ -9,6 +9,7 @@
 .workspace-layout > aside nav button[aria-current="page"] { background:var(--teal); color:white; }
 .workspace-layout > aside nav button:hover { background:#24516a; }
 .workspace-layout > aside nav button > div > div + div { font-size:11px; opacity:.85; }
+.workspace-layout > aside nav button[aria-current="page"] > div > div + div { opacity:1; }
 .workspace-layout > aside nav button > span { font-size:10px; }
 .workspace-header,.workspace-card,.workspace-kpi { background:white; border:1px solid #dce4eb; border-radius:12px; padding:20px; }
 .workspace-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }

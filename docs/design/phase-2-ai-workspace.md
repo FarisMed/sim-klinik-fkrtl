@@ -26,6 +26,8 @@ PR #15 CI #28 and repository policy passed at design implementation start; main 
 ## Phase 2A hardening
 Native modal dialog with close-event focus restoration and Escape dismissal; fixed right drawer on desktop, bottom drawer on mobile; no grid resizing. Scoped horizontal scroll containment and readable module labels. Source contract tests run in web CI; browser UAT remains required (320, 375, 768, 1024, 1440, 1920px, keyboard Tab/Shift+Tab/Escape, focus return, table/form scroll, all existing roles, synthetic data only). Check dropdowns and popovers for clipping from overflow containment. No claim of WCAG conformance from source tests.
 
+Phase 2A.1 adds the [automated browser UAT suite](../testing/browser-uat.md).
+
 ## Phase 2B priority backlog (P1, existing)
 - SEC-UI-01: reconcile sidebar, shortcuts and route guards with actual backend permissions; deny unknown roles; verify role matrix and negative API tests. No permission expansion.
 - SEC-UI-02: fetch only authorized datasets; verify server enforcement and 401/403 behavior; no unnecessary requests or data exposure.
