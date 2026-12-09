@@ -113,8 +113,8 @@ test('Copilot supports keyboard entry, focus containment and Escape', async ({ p
   await page.keyboard.press('Enter');
   await expect(clinical).toHaveAttribute('aria-current', 'page');
   const { trigger, drawer } = copilot(page);
-  // Tab from the last sidebar link to the first workspace action.
-  await page.getByRole('link', { name: /Buka prototype UI/ }).focus();
+  // Tab from the last module to the first workspace action.
+  await navigation(page).getByRole('button').last().focus();
   await page.keyboard.press('Tab');
   await expect(trigger).toBeFocused();
   expect(await trigger.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid');
@@ -157,3 +157,8 @@ for (const width of [375, 1440]) {
     expect((await scan()).violations).toEqual([]);
   });
 }
+
+test('prototype route is excluded from the operational application', async ({ page }) => {
+  const response = await page.goto('/prototype');
+  expect(response?.status()).toBe(404);
+});

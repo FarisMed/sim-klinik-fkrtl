@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
 import { canAccess } from '../lib/dashboard-access';
 
 export type DashboardTab =
@@ -99,23 +98,6 @@ export function DashboardSidebar({
             );
           })}
         </nav>
-        <Link
-          href="/prototype"
-          style={{
-            display: 'block',
-            marginTop: 14,
-            padding: '10px 12px',
-            borderRadius: 10,
-            color: '#a7f3d0',
-            background: 'rgba(16, 185, 129, 0.12)',
-            border: '1px solid rgba(52, 211, 153, 0.28)',
-            fontSize: 12,
-            fontWeight: 700,
-            textDecoration: 'none',
-          }}
-        >
-          Buka prototype UI · data sintetis
-        </Link>
       </div>
 
       <div className="mt-6 pt-4 border-t border-slate-800 text-xs text-slate-400 space-y-1">

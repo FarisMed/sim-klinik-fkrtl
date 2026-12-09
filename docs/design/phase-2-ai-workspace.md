@@ -16,7 +16,7 @@ Faris Intelligence: navy/medical teal enterprise workspace, responsive navigatio
 ## Safety and acceptance
 - Preserve existing module bindings and API authorization; UI visibility is not authorization. No new permissions. Reconcile backend RBAC before 2B.
 - Copilot is explicitly inactive, no prompt input, model calls, telemetry, patient context or external transmission. Future AI requires separate approval, authorized API access, minimization, audit and human verification. No autonomous clinical signing, prescribing or claims.
-- No synthetic KPI in operational dashboard; unavailable is not zero. Existing prototype remains separate.
+- No synthetic KPI in operational dashboard; unavailable is not zero. The prototype is preserved on the [archive branch](https://github.com/FarisMed/sim-klinik-fkrtl/tree/archive/prototype-ui).
 - Responsive desktop/tablet/mobile, keyboard-accessible controls, clear active module and visible focus. No fake task or integration status.
 - Existing CI/security gates unchanged; build and regression tests must pass, manual responsive UAT before merge. No deployment or merge without owner approval.
 

@@ -89,12 +89,6 @@ export default function HomePage() {
         <p style={{ margin: 0, color: '#475569' }}>
           Alur Klinis Rawat Jalan: CORE, PAT, REG, dan CLN (TTV Perawat, SOAP Dokter, ICD-10, Final Sign &amp; Addendum).
         </p>
-        <Link
-          href="/prototype"
-          style={{ display: 'inline-block', marginTop: 12, padding: '8px 11px', borderRadius: 6, background: '#e6f4f1', color: '#0f625e', fontSize: 13, fontWeight: 700, textDecoration: 'none' }}
-        >
-          Buka prototype UI (simulasi lokal)
-        </Link>
       </header>
 
       {restoring ? <p>Memulihkan sesi…</p> : !user ? (

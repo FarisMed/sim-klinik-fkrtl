@@ -20,12 +20,10 @@ System Scope
 - Management dashboards.
 - Future inpatient services.
 
-Prototype UI Route
+Prototype UI Archive
 
-- The interactive UI prototype is served separately at `/prototype` within `apps/web`.
-- Its patient, prescription, stock, invoice, lab, and reminder data are synthetic; all interactions remain in browser memory and must not call NestJS APIs or external systems.
-- Existing login, `/dashboard`, and API-backed modules remain separate and unchanged by the prototype route.
-- See the root `TODO.md` for prototype UI acceptance criteria and remaining gates before any future operational API integration.
+- The interactive prototype and its acceptance checklist are preserved on the [archive branch](https://github.com/FarisMed/sim-klinik-fkrtl/tree/archive/prototype-ui).
+- Run that snapshot in a separate checkout with synthetic data for design review. The operational Next.js build serves the application through `/dashboard`.
 
 Architecture Principles
 

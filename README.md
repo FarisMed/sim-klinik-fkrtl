@@ -41,11 +41,9 @@ Sistem dibagi ke dalam sembilan modul inti sesuai spesifikasi arsitektur dan bas
 
 ---
 
-## 4. Prototype UI Terpisah
+## 4. Arsip Prototype UI
 
-Route [`/prototype`](apps/web/src/app/prototype/page.tsx) mengemas prototype interaktif sebagai halaman terpisah di frontend Next.js. Route ini memakai data fiktif dan state lokal browser saja; ia tidak memanggil API NestJS, tidak menulis ke database, dan tidak menggantikan dashboard `/dashboard` yang tetap memakai koneksi API yang sudah ada. Checklist perilaku UI demo dan gerbang integrasinya ada di [`TODO.md`](TODO.md), sebagai pelengkap dokumen ini dan [`docs/blueprint.md`](docs/blueprint.md)—bukan pengganti roadmap teknis, spesifikasi domain, atau kriteria go-live.
-
-Gunakan hanya data sintetis di halaman prototype. Alur demo seperti resep, dispensing, tagihan, laboratorium, dan pengingat bukan transaksi klinik operasional; integrasi ke API memerlukan kontrak, otorisasi, pengujian, dan persetujuan terpisah.
+Demo interaktif dan checklist-nya tersedia di [branch arsip](https://github.com/FarisMed/sim-klinik-fkrtl/tree/archive/prototype-ui). Gunakan checkout terpisah untuk menjalankan demo dengan data sintetis atau meninjau rancangan rawat inap dan layanan penunjang. Build operasional menyajikan dashboard melalui `/dashboard`.
 
 ---
 
