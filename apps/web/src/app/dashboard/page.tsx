@@ -14,6 +14,7 @@ import { PharmacyPanel } from '../../components/pharmacy-panel';
 import { BillingPanel } from '../../components/billing-panel';
 import { BpjsPanel } from '../../components/bpjs-panel';
 import { SatuSehatPanel } from '../../components/satusehat-panel';
+import { FinanceExportPanel } from '../../components/finance-export-panel';
 import { BiPanel } from '../../components/bi-panel';
 import {
   MedicineItem,
@@ -389,6 +390,10 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
               syncs={ssSyncs}
               onRefresh={() => refreshAll()}
             />
+          )}
+
+          {roleCode === 'ADMIN' && ['billing', 'pharmacy', 'bi'].includes(activeTab) && (
+            <FinanceExportPanel token={token} />
           )}
 
           {activeTab === 'bi' && (

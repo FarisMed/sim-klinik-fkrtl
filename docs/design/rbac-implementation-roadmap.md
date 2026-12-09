@@ -64,3 +64,7 @@ Cetak SEP resmi dan APM menunggu integrasi VClaim live. Label spesimen, slip pen
 ## Persiapan koneksi bridging
 
 Konfigurasi per lingkungan disimpan di server. VClaim menyiapkan operasi baca. Outbox memproses Task ID Antrean yang dijadwalkan petugas dan pencarian IHS pasien SATUSEHAT ketika diaktifkan. Penerbitan SEP resmi, callback Mobile JKN, pemicu Task ID otomatis, Aplicares, dan pengiriman FHIR klinis masih memerlukan implementasi dan verifikasi kontrak penyedia. Lihat [spesifikasi integrasi](../integration-specification.md#runtime-konfigurasi-bridging).
+
+## Ekspor transaksi Finance
+
+Paket ZIP berisi CSV invoice, baris tarif, pembayaran, mutasi farmasi, dan total kontrol. Akses awal melalui ADMIN dari Kasir, Farmasi, dan BI. Penutupan shift, klaim, jasa medis, dan transaksi pemasok mengikuti modul sumber masing-masing. Lihat [kontrak ekspor Finance](../specs/10-finance-export.md).

@@ -707,3 +707,20 @@ model BpjsBridgeLog {
   @@index([serviceType, createdAt])
   @@map("bpjs_bridge_logs")
 }
+
+model FinExportEvent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dataset    String
+  eventCode  String   @map("event_code")
+  sourceId   String   @map("source_id")
+  occurredAt DateTime @map("occurred_at")
+  recordedAt DateTime @default(now()) @map("recorded_at")
+  isDummy    Boolean  @map("is_dummy")
+  baseline   Boolean  @default(false)
+  amount     Decimal? @db.Decimal(20, 2)
+  fields     Json
+
+  @@index([isDummy, baseline, dataset, occurredAt], map: "fin_export_events_period_idx")
+  @@index([dataset, sourceId, recordedAt], map: "fin_export_events_source_idx")
+  @@map("fin_export_events")
+}
