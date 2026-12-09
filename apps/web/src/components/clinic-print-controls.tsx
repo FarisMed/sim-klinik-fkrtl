@@ -1,10 +1,26 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { masterRequest, type PrintProfile } from '../lib/master-api';
 import { decodeClinicBarcode, type BarcodeReference, type BarcodeType } from '../lib/clinic-barcode';
 import { printClinicDocument, type ClinicPrintDocument } from '../lib/clinic-print';
 
 const buttonClass = 'rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 disabled:opacity-50';
+
+const PrintProfileContext = createContext<PrintProfile | null>(null);
+
+export function PrintProfileProvider({ token, revision, children }: { token: string; revision: number; children: ReactNode }) {
+  const [profile, setProfile] = useState<PrintProfile | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    const abort = new AbortController();
+    void masterRequest<PrintProfile | null>(token, '/master/print-profile', 'GET', undefined, abort.signal)
+      .then((result) => { if (!abort.signal.aborted) setProfile(result); })
+      .catch(() => { if (!abort.signal.aborted) setProfile(null); });
+    return () => abort.abort();
+  }, [token, revision]);
+  return <PrintProfileContext.Provider value={profile}>{children}</PrintProfileContext.Provider>;
+}
 
 export function PrintDocumentButton({ label, makeDocument, disabled }: {
   label: string;
@@ -12,11 +28,12 @@ export function PrintDocumentButton({ label, makeDocument, disabled }: {
   disabled?: boolean;
 }) {
   const [error, setError] = useState('');
+  const profile = useContext(PrintProfileContext);
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <button type="button" className={buttonClass} disabled={disabled} onClick={() => {
+      <button type="button" className={buttonClass} disabled={disabled} onClick={async () => {
         setError('');
-        try { printClinicDocument(makeDocument()); }
+        try { await printClinicDocument(makeDocument(), profile); }
         catch (err) { setError(err instanceof Error ? err.message : 'Pencetakan tidak tersedia.'); }
       }}>{label}</button>
       {error && <span role="alert" className="text-xs text-red-800">{error}</span>}

@@ -1,3 +1,4 @@
+import type { PrintProfile } from './master-api';
 import { encodeClinicBarcode, renderClinicBarcode, type BarcodeReference } from './clinic-barcode';
 
 export interface ClinicPrintDocument {
@@ -11,7 +12,7 @@ export interface ClinicPrintDocument {
 
 let activeFrame: HTMLIFrameElement | undefined;
 
-export function printClinicDocument(data: ClinicPrintDocument): void {
+export async function printClinicDocument(data: ClinicPrintDocument, profile?: PrintProfile | null): Promise<void> {
   const code = encodeClinicBarcode(data.reference);
   activeFrame?.remove();
   const frame = document.createElement('iframe');
@@ -43,6 +44,9 @@ export function printClinicDocument(data: ClinicPrintDocument): void {
       article { width: 72mm; max-width: 100%; padding: 1mm 0; overflow-wrap: anywhere; }
       h1 { font-size: 15px; margin: 0 0 2mm; text-align: center; }
       .label h1 { font-size: 12px; margin-bottom: 1mm; }
+      .print-brand { margin: 0 0 2mm; text-align: center; overflow-wrap: anywhere; }
+      .print-brand img { display: block; max-height: 12mm; max-width: 28mm; margin: 0 auto 1mm; }
+      .print-brand small { display: block; }
       h2 { font-size: 20px; margin: 0 0 2mm; text-align: center; }
       .label h2 { font-size: 14px; margin-bottom: 1mm; }
       dl { margin: 0 0 2mm; }
@@ -76,6 +80,26 @@ export function printClinicDocument(data: ClinicPrintDocument): void {
     const caption = doc.createElement('figcaption');
     caption.textContent = code;
     figure.append(renderClinicBarcode(doc, code), caption);
+    let logo: HTMLImageElement | undefined;
+    if (profile?.name && data.size !== 'label') {
+      const brand = doc.createElement('header');
+      brand.className = 'print-brand';
+      if (profile.logo && /^data:image\/(png|jpeg);base64,/.test(profile.logo)) {
+        logo = doc.createElement('img');
+        logo.src = profile.logo;
+        logo.alt = '';
+        brand.append(logo);
+      }
+      const name = doc.createElement('strong');
+      name.textContent = profile.name;
+      brand.append(name);
+      if (profile.address) {
+        const address = doc.createElement('small');
+        address.textContent = profile.address;
+        brand.append(address);
+      }
+      article.append(brand);
+    }
     article.append(heading, number, items, figure);
     if (data.note) {
       const note = doc.createElement('p');
@@ -83,6 +107,8 @@ export function printClinicDocument(data: ClinicPrintDocument): void {
       article.append(note);
     }
     doc.body.append(article);
+    if (logo) await logo.decode().catch(() => logo?.remove());
+    if (activeFrame !== frame) return;
     view.addEventListener('afterprint', cleanup, { once: true });
     view.focus();
     view.print();

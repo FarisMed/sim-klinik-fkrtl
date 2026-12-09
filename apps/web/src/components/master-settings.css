@@ -1,0 +1,65 @@
+.master-settings {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  min-width: 0;
+  color: #102437;
+  font-size: .9rem;
+}
+.master-settings :is(.master-section,.master-groups) {
+  display: grid;
+  gap: .85rem;
+}
+.master-settings .master-groups {
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+}
+.master-settings .master-section {
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid #d7e3eb;
+  border-radius: .8rem;
+}
+.master-settings h3 { margin: 0; font-size: 1.15rem; }
+.master-settings .master-grid {
+  display: grid;
+  gap: .85rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  border-top: 1px solid #d7e3eb;
+  padding-top: .8rem;
+}
+.master-settings .master-grid h4 { margin: 0; grid-column: 1 / -1; }
+.master-settings .master-field { display: grid; gap: .3rem; min-width: 0; align-content: start; font-weight: 600; }
+.master-settings :is(input:not([type=checkbox]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.65rem;
+  padding: .45rem .55rem;
+  border: 1px solid #849aaa;
+  border-radius: .35rem;
+  background: white;
+  color: #102437;
+  font: inherit;
+  font-weight: 400;
+}
+.master-settings button {
+  min-height: 2.65rem;
+  padding: .45rem .7rem;
+  border: 1px solid #849aaa;
+  border-radius: .4rem;
+  background: white;
+  color: #102437;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.master-settings :is(button[aria-pressed=true], .master-primary) { color: white; background: #11635e; border-color: #11635e; }
+.master-settings button:disabled { opacity: .62; cursor: default; }
+.master-settings :is(button, input, select, textarea):focus-visible { outline: 2px solid #126aa8; outline-offset: 2px; }
+.master-settings .master-row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: flex-end; }
+.master-settings .master-grid > .master-row { grid-column: 1 / -1; }
+.master-settings .master-helper { margin: 0; color: #42596b; }
+.master-settings .master-error { color: #922c32; }
+.master-settings .master-table { overflow: auto; }
+.master-settings table { border-collapse: collapse; width: 100%; min-width: 390px; }
+.master-settings :is(td, th) { padding: .5rem; text-align: left; border-bottom: 1px solid #d7e3eb; }
+.master-settings .master-assignments li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .35rem 0; }

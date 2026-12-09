@@ -17,6 +17,7 @@ const access = {
   satusehat: [...satusehatRoles, 'REGISTRATION'],
   bi: analyticsRoles,
   audit: analyticsRoles,
+  master: ['ADMIN'],
   dispense: ['ADMIN', 'PHARMACY'],
   bill: ['ADMIN', 'CASHIER'],
   bpjsSep: registrationRoles,

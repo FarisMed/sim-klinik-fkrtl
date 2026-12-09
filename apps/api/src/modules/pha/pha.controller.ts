@@ -39,6 +39,9 @@ export class PhaController {
   @Roles('ADMIN', 'PHARMACY')
   createMedicine(@Body() dto: CreateMedicineDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    if (dto.isDummy === false && req.user.role !== 'ADMIN') {
+      throw new ForbiddenException('Item operasional baru memerlukan akses administrator.');
+    }
     return this.phaService.createMedicine(dto, req.user.sub, ip);
   }
 

@@ -30,6 +30,8 @@ model CoreClinicUnit {
   name          String
   unitType      String            @map("unit_type")
   bpjsCode      String?           @map("bpjs_code")
+  locationIhsId String?           @map("location_ihs_id")
+  physicalLocation String?        @map("physical_location")
   isActive      Boolean           @default(true) @map("is_active")
   createdAt     DateTime          @default(now()) @map("created_at")
   updatedAt     DateTime          @updatedAt @map("updated_at")
@@ -66,8 +68,42 @@ model CoreUser {
   doctorEncounters    ClnEncounter[]    @relation("DoctorEncounters")
   prescriptions       PhaPrescription[] @relation("DoctorPrescriptions")
   unitAssignments CoreUnitAssignment[]
+  staffProfile        CoreStaffProfile?
 
   @@map("core_users")
+}
+
+model CoreMasterRecord {
+  id        String   @id @default(uuid())
+  catalog   String
+  code      String
+  name      String
+  details   Json
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([catalog, code])
+  @@map("core_master_records")
+}
+
+model CoreStaffProfile {
+  id                String   @id @default(uuid())
+  userId            String?  @unique @map("user_id")
+  user              CoreUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullName          String   @map("full_name")
+  profession        String
+  specialty         String?
+  nik               String?  @unique
+  strNumber         String?  @map("str_number")
+  sipNumber         String?  @map("sip_number")
+  bpjsDoctorCode    String?  @map("bpjs_doctor_code")
+  ihsPractitionerId String?  @map("ihs_practitioner_id")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("core_staff_profiles")
 }
 
 model CoreUnitAssignment {
@@ -444,6 +480,11 @@ model PhaMedicine {
   id                String                @id @default(uuid())
   code              String                @unique
   kfaCode           String?               @map("kfa_code")
+  dphoCode          String?               @map("dpho_code")
+  itemKind          String?               @map("item_kind")
+  drugClass         String?               @map("drug_class")
+  packagingUnit     String?               @map("packaging_unit")
+  unitsPerPackage   Int?                  @map("units_per_package")
   name              String
   genericName       String?               @map("generic_name")
   dosageForm        String                @default("TABLET") @map("dosage_form")

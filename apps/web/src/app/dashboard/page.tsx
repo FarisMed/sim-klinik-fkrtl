@@ -6,6 +6,8 @@ import './workspace.css';
 import { canAccess } from '../../lib/dashboard-access';
 import { useCoreSession } from '../../lib/use-core-session';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
+import { MasterSettings } from '../../components/master-settings';
+import { PrintProfileProvider } from '../../components/clinic-print-controls';
 import { PatientPanel } from '../../components/patient-panel';
 import { RegistrationQueuePanel } from '../../components/registration-queue-panel';
 import { ClinicalEmrPanel } from '../../components/clinical-emr-panel';
@@ -83,7 +85,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
     overview: 'Ringkasan Operasional', patients: 'Master Pasien',
     registration: 'Pendaftaran dan Antrean', clinical: 'Rekam Medis',
     pharmacy: 'Farmasi', billing: 'Kasir dan Billing', bpjs: 'BPJS Kesehatan',
-    satusehat: 'SATUSEHAT', bi: 'Business Intelligence',
+    satusehat: 'SATUSEHAT', bi: 'Business Intelligence', master: 'Master Pengaturan',
   };
 
   function openCopilot() {
@@ -176,12 +178,20 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
     if (generation === requestGeneration.current) setLoading(false);
   }, [token, roleCode]);
 
+  const [brandingRevision, setBrandingRevision] = useState(0);
+  const refreshMasters = useCallback(() => {
+    setBrandingRevision((value) => value + 1);
+    void fetchClinicUnits(token).then(setUnits).catch(() => setAuthError('Gagal menyegarkan daftar unit layanan.'));
+    void refreshAll();
+  }, [token, refreshAll]);
+
   useEffect(() => {
     void refreshAll();
     return () => { requestGeneration.current += 1; };
   }, [refreshAll]);
 
   return (
+    <PrintProfileProvider token={roleCode === 'MANAGEMENT' ? '' : token} revision={brandingRevision}>
     <div className="clinical-workspace">
       <div className="workspace-layout">
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
@@ -200,6 +210,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 {activeTab === 'bpjs' && 'Integrasi BPJS Kesehatan (07-INT-BPJS)'}
                 {activeTab === 'satusehat' && 'Integrasi SATUSEHAT FHIR R4 (08-INT-SS)'}
                 {activeTab === 'bi' && 'Business Intelligence Eksekutif (09-BI)'}
+                {activeTab === 'master' && 'Master Pengaturan'}
               </h2>
               <p className="text-xs text-slate-500">
                 Clinical workspace · SIM Klinik Utama FKRTL
@@ -396,6 +407,8 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             <FinanceExportPanel token={token} />
           )}
 
+          {activeTab === 'master' && <MasterSettings token={token} onChange={refreshMasters} />}
+
           {activeTab === 'bi' && (
             <BiPanel
               token={token}
@@ -416,5 +429,6 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
         </dialog>
       </div>
     </div>
+    </PrintProfileProvider>
   );
 }

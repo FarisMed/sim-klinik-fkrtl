@@ -13,6 +13,29 @@ import {
 } from 'class-validator';
 
 export class CreateMedicineDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  dphoCode?: string | null;
+
+  @IsOptional()
+  @IsIn(['OBAT', 'ALKES', 'BHP'])
+  itemKind?: string | null;
+
+  @IsOptional()
+  @IsIn(['BEBAS', 'BEBAS_TERBATAS', 'KERAS', 'NARKOTIKA', 'PSIKOTROPIKA'])
+  drugClass?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  packagingUnit?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  unitsPerPackage?: number | null;
+
   @IsString()
   @MinLength(2)
   @MaxLength(32)
@@ -61,6 +84,10 @@ export class CreateMedicineDto {
   @IsOptional()
   @IsBoolean()
   isFornas?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isDummy?: boolean;
 
   @IsOptional()
   @IsString()

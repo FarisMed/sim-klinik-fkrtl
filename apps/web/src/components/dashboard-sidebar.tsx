@@ -12,7 +12,8 @@ export type DashboardTab =
   | 'billing'
   | 'bpjs'
   | 'satusehat'
-  | 'bi';
+  | 'bi'
+  | 'master';
 
 interface NavItem {
   id: DashboardTab;
@@ -32,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'bpjs', label: '07-INT-BPJS', badge: 'BPJS', subtitle: 'VClaim, Antrean & iCare' },
   { id: 'satusehat', label: '08-INT-SS SATUSEHAT', badge: 'FHIR', subtitle: 'IHS & Bundle R4' },
   { id: 'bi', label: '09-BI Intelligence', badge: 'BI', subtitle: 'KPI Eksekutif & CSV' },
+  { id: 'master', label: 'Master Pengaturan', badge: 'ADMIN', subtitle: 'Konfigurasi faskes dan layanan' },
 ];
 
 interface DashboardSidebarProps {

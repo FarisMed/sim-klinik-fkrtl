@@ -188,6 +188,10 @@ export class PhaService {
           data: {
             code: normalizedCode,
             kfaCode: dto.kfaCode?.trim() || null,
+            dphoCode: dto.dphoCode?.trim() || null,
+            itemKind: dto.itemKind ?? null, drugClass: dto.drugClass ?? null,
+            packagingUnit: dto.packagingUnit?.trim() || null, unitsPerPackage: dto.unitsPerPackage ?? null,
+            isDummy: dto.isDummy ?? true,
             name: dto.name.trim(),
             genericName: dto.genericName?.trim() || null,
             dosageForm: dto.dosageForm ?? 'TABLET',
@@ -197,7 +201,6 @@ export class PhaService {
             minStock: dto.minStock ?? 10,
             isFornas: dto.isFornas ?? true,
             isActive: true,
-            isDummy: true,
           },
         });
 
@@ -256,6 +259,11 @@ export class PhaService {
     const patch: Prisma.PhaMedicineUpdateInput = {};
     if (dto.code !== undefined) patch.code = dto.code.trim().toUpperCase();
     if (dto.kfaCode !== undefined) patch.kfaCode = dto.kfaCode?.trim() || null;
+    if (dto.dphoCode !== undefined) patch.dphoCode = dto.dphoCode?.trim() || null;
+    if (dto.itemKind !== undefined) patch.itemKind = dto.itemKind;
+    if (dto.drugClass !== undefined) patch.drugClass = dto.drugClass;
+    if (dto.packagingUnit !== undefined) patch.packagingUnit = dto.packagingUnit?.trim() || null;
+    if (dto.unitsPerPackage !== undefined) patch.unitsPerPackage = dto.unitsPerPackage;
     if (dto.name !== undefined) patch.name = dto.name.trim();
     if (dto.genericName !== undefined) patch.genericName = dto.genericName?.trim() || null;
     if (dto.dosageForm !== undefined) patch.dosageForm = dto.dosageForm;

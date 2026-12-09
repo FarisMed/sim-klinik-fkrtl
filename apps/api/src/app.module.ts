@@ -10,6 +10,7 @@ import { BilModule } from './modules/bil/bil.module';
 import { IntBpjsModule } from './modules/int-bpjs/int-bpjs.module';
 import { IntSsModule } from './modules/int-ss/int-ss.module';
 import { BiModule } from './modules/bi/bi.module';
+import { MasterModule } from './modules/master/master.module';
 import { FinanceExportModule } from './modules/finance/finance-export.module';
 
 @Module({
@@ -26,6 +27,7 @@ import { FinanceExportModule } from './modules/finance/finance-export.module';
     IntSsModule,
     BiModule,
     FinanceExportModule,
+    MasterModule,
   ],
 })
 export class AppModule {}

@@ -162,7 +162,7 @@ export async function verifyFixtures(prisma, bcrypt, directory) {
     }
     const [unit] = units;
     const [patient] = patients;
-    if (!matches(unit, { code: 'BROWSER-UAT', name: 'Synthetic UAT Clinic', unit_type: 'POLYCLINIC', bpjs_code: null, is_active: true }) ||
+    if (!matches(unit, { code: 'BROWSER-UAT', name: 'Synthetic UAT Clinic', unit_type: 'POLYCLINIC', bpjs_code: null, location_ihs_id: null, physical_location: null, is_active: true }) ||
         !matches(patient, {
           mrn: 'UAT-000001', full_name: patientName, gender: 'FEMALE', birth_date: '1990-01-01',
           phone: null, email: null, address_line: null, city: null, blood_type: null, rhesus: null,
