@@ -37,6 +37,7 @@ model CoreClinicUnit {
   registrations RegRegistration[]
   queues        RegQueue[]
   clinicSessions RegClinicSession[]
+  unitAssignments CoreUnitAssignment[]
 
   @@map("core_clinic_units")
 }
@@ -64,8 +65,26 @@ model CoreUser {
   doctorRegistrations RegRegistration[] @relation("DoctorRegistrations")
   doctorEncounters    ClnEncounter[]    @relation("DoctorEncounters")
   prescriptions       PhaPrescription[] @relation("DoctorPrescriptions")
+  unitAssignments CoreUnitAssignment[]
 
   @@map("core_users")
+}
+
+model CoreUnitAssignment {
+  id        String         @id @default(uuid())
+  userId    String         @map("user_id")
+  user      CoreUser       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleCode  String         @map("role_code")
+  unitId    String         @map("unit_id")
+  unit      CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  startsAt  DateTime       @map("starts_at")
+  endsAt    DateTime?      @map("ends_at")
+  revokedAt DateTime?      @map("revoked_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  @@index([userId, unitId, startsAt, endsAt], map: "core_unit_assignments_user_unit_time_idx")
+  @@index([unitId], map: "core_unit_assignments_unit_idx")
+  @@map("core_unit_assignments")
 }
 
 model CoreAuthSession {

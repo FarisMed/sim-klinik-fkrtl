@@ -1,5 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { UnitAccessService } from '../src/modules/core/unit-access.service';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { clinicDate, clinicDayStart, DAY_MS } from '../src/clinic-date';
@@ -19,8 +21,10 @@ if (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !
 
 const prisma = new PrismaClient();
 const bil = new BilService(prisma as unknown as PrismaService);
-const pha = new PhaService(prisma as unknown as PrismaService, bil);
-const bi = new BiService(prisma as unknown as PrismaService, new AuditService(prisma as unknown as PrismaService));
+const audit = new AuditService(prisma as unknown as PrismaService);
+const unitAccess = new UnitAccessService(new ConfigService({ OUTPATIENT_ABAC_MODE: 'OFF' }), prisma as unknown as PrismaService, audit);
+const pha = new PhaService(prisma as unknown as PrismaService, bil, unitAccess);
+const bi = new BiService(prisma as unknown as PrismaService, audit);
 const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const today = clinicDate();
 const futureDate = (days: number) => new Date(today.getTime() + days * DAY_MS).toISOString().slice(0, 10);

@@ -32,6 +32,7 @@ process.env.SATUSEHAT_ENVIRONMENT = 'OFF';
 process.env.INTEGRATION_WORKER_ENABLED = 'false';
 process.env.CORS_ALLOWED_ORIGINS = 'https://clinic.example.test';
 process.env.TRUSTED_PROXY_CIDRS = '';
+process.env.OUTPATIENT_ABAC_MODE = 'OFF';
 
 const prisma = new PrismaClient();
 const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1_000_000).toString(36)}`;
@@ -43,6 +44,7 @@ const registrationIds: string[] = [];
 const loginThrottleKeys: string[] = [];
 
 let clinicUnitId: string | undefined;
+let otherUnitId: string | undefined;
 const patientIds: string[] = [];
 const appointmentIds: string[] = [];
 const clinicSessionIds: string[] = [];
@@ -163,9 +165,9 @@ async function cleanup() {
     await prisma.patPatientIdentity.deleteMany({ where: { patientId: { in: patientIds } } });
     await prisma.patPatient.deleteMany({ where: { id: { in: patientIds } } });
   }
-  if (clinicUnitId) {
-    await prisma.coreClinicUnit.deleteMany({ where: { id: clinicUnitId } });
-  }
+  await prisma.coreUnitAssignment.deleteMany({ where: { userId: { in: userIds } } });
+  const syntheticUnits = [clinicUnitId, otherUnitId].filter((id): id is string => Boolean(id));
+  await prisma.coreClinicUnit.deleteMany({ where: { id: { in: syntheticUnits } } });
   if (userIds.length) {
     await prisma.coreUser.deleteMany({ where: { id: { in: userIds } } });
   }
@@ -1346,6 +1348,92 @@ async function run() {
       !JSON.stringify(relevantAuditLogs).includes(dummyIdentity),
       'audit yang relevan tidak boleh menyimpan nomor identitas mentah',
     );
+
+    const otherUnit = await prisma.coreClinicUnit.create({ data: {
+      code: 'POLI-ABAC-' + suffix, name: 'Dummy second unit ' + suffix, unitType: 'POLYCLINIC',
+    } });
+    otherUnitId = otherUnit.id;
+    const scopedPatient = await makePatient('ABAC-IN');
+    const unrelatedPatient = await makePatient('ABAC-OTHER-DOCTOR');
+    const outsidePatient = await makePatient('ABAC-OTHER-UNIT');
+    const unassignedPatient = await makePatient('ABAC-NO-DOCTOR');
+    const createScopedVisit = async (patientId: string, polyclinicId: string, practitionerId?: string) => {
+      const scopedVisit = expectStatus(await register(adminToken, {
+        ...registrationPayload, patientId, polyclinicId, practitionerId,
+      }), 201, 'registrasi sintetis untuk uji cakupan');
+      registrationIds.push(scopedVisit.id);
+      return scopedVisit;
+    };
+    const mine = await createScopedVisit(scopedPatient.id, clinic.id, doctor.id);
+    const unrelated = await createScopedVisit(unrelatedPatient.id, clinic.id, otherDoctor.id);
+    const outside = await createScopedVisit(outsidePatient.id, otherUnit.id, doctor.id);
+    const unassigned = await createScopedVisit(unassignedPatient.id, clinic.id);
+    process.env.OUTPATIENT_ABAC_MODE = 'ENFORCE';
+
+    const startsAt = new Date(Date.now() - 2 * DAY_MS).toISOString();
+    const assignmentPayload = (userId: string, unitId: string, endsAt?: string) => ({ userId, unitId, startsAt, endsAt });
+    const grant = async (userId: string, unitId: string, endsAt?: string) => expectStatus(await api('/core/unit-assignments', {
+      method: 'POST', token: adminToken, body: assignmentPayload(userId, unitId, endsAt),
+    }), 201, 'ADMIN mengelola penugasan unit');
+
+    expectStatus(await api('/core/unit-assignments', { method: 'POST', token: nurseToken,
+      body: assignmentPayload(nurse.id, otherUnit.id),
+    }), 403, 'perawat tidak dapat menambah grant sendiri');
+    const nurseGrant = await grant(nurse.id, clinic.id);
+    assert.equal((await grant(nurse.id, clinic.id)).id, nurseGrant.id);
+    assert.equal(nurseGrant.roleCode, 'NURSE');
+    await grant(nurse.id, otherUnit.id, new Date(Date.now() - DAY_MS).toISOString());
+    await grant(doctor.id, clinic.id);
+    await grant(registrationUser.id, clinic.id);
+
+    async function visibleIds(path: string, token: string) {
+      const result = expectStatus(await api(path, { token }), 200, 'membaca daftar dengan cakupan petugas');
+      return result.map((row: { id: string }) => row.id);
+    }
+    assert.deepEqual(await visibleIds('/core/units', nurseToken), [clinic.id]);
+    assert.deepEqual(await visibleIds('/core/units', otherDoctorToken), []);
+    const unitVisits = await visibleIds('/reg/registrations?date=' + registrationDate, registrationToken);
+    assert.ok(unitVisits.includes(mine.id));
+    assert.ok(!unitVisits.includes(outside.id));
+    assert.deepEqual(await visibleIds('/reg/queues?date=' + registrationDate + '&polyclinicId=' + otherUnit.id, nurseToken), []);
+
+    const doctorQueues = await visibleIds('/reg/queues?date=' + registrationDate, doctorToken);
+    assert.ok(doctorQueues.includes(mine.queue.id));
+    for (const disallowed of [unrelated, outside, unassigned]) assert.ok(!doctorQueues.includes(disallowed.queue.id));
+    expectStatus(await updateClinicQueue(outside.queue.id, nurseToken, 'CALLED'), 403, 'triase lintas poli ditolak');
+    expectStatus(await updateClinicQueue(unrelated.queue.id, doctorToken, 'CALLED'), 403, 'dokter tidak menangani antrean rekan');
+    expectStatus(await register(registrationToken, {
+      ...registrationPayload, patientId: scopedPatient.id, polyclinicId: otherUnit.id,
+    }), 403, 'pendaftaran hanya dapat membuat kunjungan di poli penugasan');
+
+    function saveNote(token: string, id: string, data: object) {
+      return api('/cln/encounters', { method: 'POST', token, body: { registrationId: id, ...data } });
+    }
+    expectStatus(await saveNote(nurseToken, outside.id, { vitalSign: { heartRate: 80 } }), 403, 'penulisan RME lintas unit ditolak');
+    expectStatus(await saveNote(doctorToken, unassigned.id, { subjective: 'Dummy encounter without doctor' }),
+      403, 'dokter tidak dapat mengambil sendiri encounter tanpa penugasan');
+    expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 80 } }), 201, 'perawat mencatat TTV pada poli penugasan');
+    const note = expectStatus(await saveNote(doctorToken, mine.id, { subjective: 'Scoped synthetic SOAP' }),
+      201, 'dokter pemilik dengan penugasan unit mencatat SOAP');
+    const nurseView = expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: nurseToken }),
+      200, 'perawat membaca proyeksi triase');
+    assert.equal(nurseView.subjective, null);
+    assert.ok(nurseView.vitalSigns.length);
+    const rx = expectStatus(await api('/pha/prescriptions', { method: 'POST', token: doctorToken, body: {
+      encounterId: note.id, items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy scoped Rx' }],
+    } }), 201, 'dokter yang menangani pasien dapat menerbitkan resep');
+    expectStatus(await api('/pha/prescriptions/' + rx.id, { token: otherDoctorToken }), 404, 'dokter lain tidak dapat membaca resep');
+    assert.ok((await visibleIds('/pha/prescriptions', doctorToken)).includes(rx.id));
+
+    await api('/core/unit-assignments/' + nurseGrant.id + '/revoke', { method: 'PATCH', token: adminToken })
+      .then((result) => expectStatus(result, 204, 'ADMIN mencabut penugasan'));
+    assert.deepEqual(await visibleIds('/core/units', nurseToken), []);
+    expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: nurseToken }), 404,
+      'pencabutan berlaku untuk sesi yang sedang berjalan');
+    expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 84 } }), 403, 'penugasan yang dicabut menolak tulis');
+    const assignmentAudit = await prisma.coreAuditLog.findMany({ where: { entityId: nurseGrant.id } });
+    assert.deepEqual(assignmentAudit.map(({ action }) => action).sort(), ['UNIT_ASSIGNMENT_GRANT', 'UNIT_ASSIGNMENT_REVOKE']);
+    console.log('PASS: RBAC + ABAC unit dan hubungan perawatan, grant kedaluwarsa dan dicabut, proyeksi perawat, dan resep.');
 
     console.log(
       'PASS: CORE CORS, proxy, login lockout, rotasi sesi, logout, dan master unit → PAT pasien dan masking identitas → REG registrasi/antrean serentak → CLN TTV/SOAP/diagnosis/sign/addendum; seluruh fixture sintetis.',

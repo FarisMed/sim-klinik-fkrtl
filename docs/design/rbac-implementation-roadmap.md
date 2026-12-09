@@ -68,3 +68,21 @@ Konfigurasi per lingkungan disimpan di server. VClaim menyiapkan operasi baca. O
 ## Ekspor transaksi Finance
 
 Paket ZIP berisi CSV invoice, baris tarif, pembayaran, mutasi farmasi, dan total kontrol. Akses awal melalui ADMIN dari Kasir, Farmasi, dan BI. Penutupan shift, klaim, jasa medis, dan transaksi pemasok mengikuti modul sumber masing-masing. Lihat [kontrak ekspor Finance](../specs/10-finance-export.md).
+
+## Fondasi cakupan poli pada rawat jalan
+
+Migrasi `20261209030000_core_unit_assignments` menambah penugasan petugas ke unit dengan peran saat penugasan, waktu mulai, waktu berakhir opsional, dan pencabutan. Sesi poli dan dokter penanggung jawab yang sudah ada tetap menjadi sumber hubungan perawatan. Migrasi tidak membuat penugasan dari riwayat pengguna.
+
+API administrasi penugasan memerlukan peran `ADMIN`. Pemberian dan pencabutan tercatat di audit CORE.
+
+| API | Kegunaan |
+|---|---|
+| `GET /api/v1/core/unit-assignments?userId=<UUID>` | Lihat penugasan pengguna dan status pencabutan. |
+| `POST /api/v1/core/unit-assignments` | Buat penugasan dengan `userId`, `unitId`, `startsAt`, dan opsional `endsAt`. Tanggal memakai ISO 8601 dengan zona waktu. |
+| `PATCH /api/v1/core/unit-assignments/<UUID>/revoke` | Cabut penugasan. Permintaan ulang tidak menggandakan audit. |
+
+`OUTPATIENT_ABAC_MODE=OFF` adalah default dan mempertahankan alur saat ini. Setelah migrasi di lingkungan uji, isi penugasan yang telah diverifikasi untuk peran `REGISTRATION`, `DOCTOR`, dan `NURSE`. Petugas loket pusat dapat ditugaskan secara eksplisit ke lebih dari satu poli. Setelah data penugasan siap, gunakan `OUTPATIENT_ABAC_MODE=ENFORCE` di lingkungan uji. Petugas tanpa penugasan aktif tidak memperoleh akses unit. Perubahan peran tidak membawa penugasan lama ke peran baru. Pengaturan ini berlaku di API dan pilihan poli web mengikuti daftar yang diberikan server.
+
+Pada mode `ENFORCE`, cakupan diterapkan pada katalog unit petugas, sesi, registrasi, jadwal, antrean poli, data pasien bagi petugas klinis, baca/tulis RME, serta akses resep oleh dokter dan perawat. Untuk dokter, akses kunjungan juga mengikuti dokter penanggung jawab. Riwayat menampilkan catatan final dari unit yang dapat diakses dokter jika dokter memiliki hubungan perawatan aktif dengan pasien. Addendum tetap mengikuti aturan penanggung jawab dan penugasan unit.
+
+Tim perawatan lintas unit, akses darurat, aturan bangsal, serta perluasan cakupan ke modul integrasi dan keuangan dibahas pada tahap berikutnya. Pengelolaan penugasan tahap ini tersedia melalui API admin.

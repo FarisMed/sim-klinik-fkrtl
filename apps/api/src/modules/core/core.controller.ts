@@ -1,3 +1,4 @@
+import { CreateUnitAssignmentDto, UnitAccessService } from './unit-access.service';
 import {
   Body,
   Controller,
@@ -7,6 +8,9 @@ import {
   HttpCode,
   HttpException,
   Ip,
+  Param,
+  ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -30,6 +34,7 @@ export class CoreController {
   constructor(
     private readonly coreService: CoreService,
     private readonly sessions: AuthSessionService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   private cookieOptions(req: Request) {
@@ -98,8 +103,30 @@ export class CoreController {
 
   @Get('units')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER', 'MANAGEMENT')
-  units() {
-    return this.coreService.listClinicUnits();
+  units(@Req() req: AuthenticatedRequest) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.coreService.listClinicUnits(req.user);
+  }
+
+  @Get('unit-assignments')
+  @Roles('ADMIN')
+  unitAssignments(@Query('userId', ParseUUIDPipe) userId: string) {
+    return this.unitAccess.list(userId);
+  }
+
+  @Post('unit-assignments')
+  @Roles('ADMIN')
+  grantUnitAssignment(@Body() dto: CreateUnitAssignmentDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.unitAccess.grant(dto, req.user.sub, ip);
+  }
+
+  @Patch('unit-assignments/:id/revoke')
+  @Roles('ADMIN')
+  @HttpCode(204)
+  revokeUnitAssignment(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.unitAccess.revoke(id, req.user.sub, ip);
   }
 
   @Post('units')

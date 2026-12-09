@@ -23,7 +23,7 @@ test('DB-SAFE-05/06 rejects invalid server identity', () => {
   }
 });
 
-function database(queries) {
+function database(queries, occupiedTable) {
   return {
     $transaction: async (check) => check({
       $executeRaw: async ([sql]) => assert.match(sql, /^SET (TRANSACTION READ ONLY|LOCAL search_path = pg_catalog)$/),
@@ -33,15 +33,18 @@ function database(queries) {
         return queries.shift();
       },
       $queryRawUnsafe: async (sql) => {
-        assert.match(sql, /^SELECT EXISTS \(SELECT 1 FROM public\."core_auth_sessions"/);
-        return [{ found: true }];
+        const table = /^SELECT EXISTS \(SELECT 1 FROM public\."([a-z_]+)"\) AS found$/.exec(sql);
+        assert.ok(table, 'fixture verification must use an existence query');
+        return [{ found: table[1] === occupiedTable }];
       },
     }),
   };
 }
 
 test('DB-SAFE-07 rejects data in a non-fixture table with read-only operations', async () => {
-  await assert.rejects(verifyFixtures(database([]), null, directory), /could not be verified/);
+  for (const table of ['core_auth_sessions', 'core_unit_assignments']) {
+    await assert.rejects(verifyFixtures(database([], table), null, directory), /could not be verified/);
+  }
 });
 
 test('DB-SAFE-08 recognizes a fresh marked database', async () => {

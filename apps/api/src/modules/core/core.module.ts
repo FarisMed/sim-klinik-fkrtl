@@ -1,3 +1,4 @@
+import { UnitAccessService } from './unit-access.service';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
@@ -29,10 +30,10 @@ import { PrismaModule } from '../../prisma/prisma.module';
   ],
   controllers: [CoreController],
   providers: [
-    CoreService, AuthSessionService, AuditService, JwtAuthGuard, RolesGuard,
+    CoreService, AuthSessionService, AuditService, UnitAccessService, JwtAuthGuard, RolesGuard,
     { provide: APP_GUARD, useExisting: JwtAuthGuard },
     { provide: APP_GUARD, useExisting: RolesGuard },
   ],
-  exports: [CoreService, AuditService, JwtAuthGuard, RolesGuard, JwtModule],
+  exports: [CoreService, AuditService, UnitAccessService, JwtAuthGuard, RolesGuard, JwtModule],
 })
 export class CoreModule {}

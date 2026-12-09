@@ -97,27 +97,26 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
       const list = (await fetchQueues(token, todayStr)).filter((item) => !item.stage ||
         (roleCode === 'NURSE' ? item.stage === 'TRIAGE' : item.stage === 'DOCTOR'));
       setQueues(list);
-      if (!selectedRegId && list.length > 0) {
-        setSelectedRegId(list[0].registration.id);
-      }
+      setSelectedRegId((id) => list.some(({ registration }) => registration.id === id)
+        ? id : (list[0]?.registration.id ?? ''));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat daftar kunjungan poli');
     } finally {
       setLoading(false);
     }
-  }, [token, todayStr, selectedRegId, roleCode]);
+  }, [token, todayStr, roleCode]);
 
   useEffect(() => {
     void loadQueues();
   }, [loadQueues]);
 
   useEffect(() => {
-    if (!selectedRegId) return;
-    let active = true;
     setLoadedRegistrationId('');
     setUnsavedClinical(false);
     setPendingPrescription(false);
     setEncounter(null);
+    if (!selectedRegId) return;
+    let active = true;
     setError(null);
     setSystolicBp('');
     setDiastolicBp('');
@@ -146,7 +145,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     return () => { active = false; };
   }, [selectedRegId, token]);
 
-  const printableEncounterId = canSign && encounter?.signedAt ? encounter.id : null;
+  const printableEncounterId = canSign && selectedQueue && loadedRegistrationId === selectedRegId && encounter?.signedAt
+    ? encounter.id : null;
 
   useEffect(() => {
     if (!printableEncounterId) return;

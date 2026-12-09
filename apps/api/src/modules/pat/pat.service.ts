@@ -1,3 +1,4 @@
+import { UnitAccessService } from '../core/unit-access.service';
 import { activeClinicalVisitScope } from '../../clinic-care-scope';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -13,11 +14,14 @@ export class PatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   private patientScope(actorId: string, role: string): Prisma.PatPatientWhereInput {
     if (role === 'DOCTOR' || role === 'NURSE') {
-      return { registrations: { some: activeClinicalVisitScope(actorId, role) } };
+      return { registrations: { some: {
+        AND: [activeClinicalVisitScope(actorId, role), { polyclinic: this.unitAccess.unitScope({ sub: actorId, role }) }],
+      } } };
     }
     if (role === 'PHARMACY' || role === 'CASHIER') {
       return { registrations: { some: role === 'PHARMACY'

@@ -1,3 +1,5 @@
+import { UnitAccessService, type UnitActor } from '../core/unit-access.service';
+import { activeClinicalVisitScope } from '../../clinic-care-scope';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
 import {
@@ -22,6 +24,7 @@ export class RegService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   private normalizeDateOnly(input?: string): { dateObj: Date; yyyymmdd: string } {
@@ -82,19 +85,21 @@ export class RegService {
 
   private async assertWorkflowActor(tx: Prisma.TransactionClient, actorId: string, roles: string[]) {
     const actor = await tx.coreUser.findFirst({
-      where: { id: actorId, isActive: true, role: { code: { in: roles } } }, select: { id: true },
+      where: { id: actorId, isActive: true, role: { code: { in: roles } } }, select: { role: { select: { code: true } } },
     });
     if (!actor) throw new ForbiddenException('Aktor tidak berwenang mengubah alur kunjungan');
+    return { sub: actorId, role: actor.role.code };
   }
 
   async completeRegistration(id: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
       await lockClinicVisit(tx, id);
-      await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const registration = await tx.regRegistration.findUnique({
         where: { id }, include: { encounter: true, queue: true },
       });
       if (!registration) throw new NotFoundException('Data registrasi tidak ditemukan');
+      await this.unitAccess.assertUnit(tx, actor, registration.polyclinicId);
       if (registration.status !== 'IN_PROGRESS' ||
           !registration.encounter?.signedAt || !['SIGNED', 'AMENDED'].includes(registration.encounter.status) ||
           (registration.queue && !['DONE', 'SKIPPED'].includes(registration.queue.status))) {
@@ -124,9 +129,9 @@ export class RegService {
     });
   }
 
-  async listClinicSessions(date?: string) {
+  async listClinicSessions(actor: UnitActor, date?: string) {
     return this.prisma.regClinicSession.findMany({
-      where: { sessionDate: this.normalizeDateOnly(date).dateObj },
+      where: { sessionDate: this.normalizeDateOnly(date).dateObj, polyclinic: this.unitAccess.unitScope(actor) },
       include: {
         polyclinic: { select: { id: true, name: true } },
         practitioner: { select: { id: true, fullName: true } },
@@ -145,6 +150,8 @@ export class RegService {
       throw new BadRequestException('Tanggal atau rentang waktu sesi tidak valid.');
     }
     return this.prisma.$transaction(async (tx) => {
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       await lockQueueKey(tx, `REG:DOCTOR-SESSION:${dto.practitionerId}:${yyyymmdd}`);
       await this.assertPractitioner(tx, dto.practitionerId);
       const found = await tx.coreClinicUnit.findFirst({
@@ -188,6 +195,8 @@ export class RegService {
 
   async createAppointment(dto: CreateAppointmentDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       const patient = await tx.patPatient.findUnique({ where: { id: dto.patientId } });
       if (!patient || !patient.isActive) {
         throw new BadRequestException('Pasien tidak ditemukan atau tidak aktif');
@@ -272,8 +281,9 @@ export class RegService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
-  async listAppointments(date?: string, polyclinicId?: string) {
-    const where: Prisma.RegAppointmentWhereInput = {};
+  async listAppointments(actor: UnitActor, date?: string, polyclinicId?: string) {
+    const where: Prisma.RegAppointmentWhereInput = { polyclinic: this.unitAccess.unitScope(actor) };
+    if (this.unitAccess.enforced() && actor.role === 'DOCTOR') where.practitionerId = actor.sub;
     if (date) {
       where.scheduledDate = this.normalizeDateOnly(date).dateObj;
     }
@@ -295,6 +305,10 @@ export class RegService {
 
   async cancelBookedAppointment(appointmentId: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      const appointment = await tx.regAppointment.findUnique({ where: { id: appointmentId }, select: { polyclinicId: true } });
+      if (!appointment) throw new NotFoundException('Booking tidak ditemukan.');
+      await this.unitAccess.assertUnit(tx, actor, appointment.polyclinicId);
       const updated = await tx.regAppointment.updateMany({
         where: { id: appointmentId, status: 'BOOKED', registration: null },
         data: { status: 'CANCELLED', cancelReason: 'BOOKING_CANCELLED_AT_ADMISSION', updatedBy: actorId },
@@ -374,6 +388,8 @@ export class RegService {
 
   async createRegistration(dto: CreateRegistrationDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       const patient = await tx.patPatient.findUnique({ where: { id: dto.patientId } });
       if (!patient || !patient.isActive) {
         throw new BadRequestException('Pasien tidak ditemukan atau nonaktif');
@@ -562,9 +578,10 @@ export class RegService {
   async confirmAdmission(registrationId: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
       await lockClinicVisit(tx, registrationId);
-      await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const visit = await tx.regRegistration.findUnique({ where: { id: registrationId }, include: { queue: true } });
       if (!visit?.queue?.stage) throw new NotFoundException('Antrean admisi tidak ditemukan.');
+      await this.unitAccess.assertUnit(tx, actor, visit.polyclinicId);
       if (['CANCELLED', 'COMPLETED'].includes(visit.status) || visit.registrationDate.getTime() !== clinicDate().getTime()) {
         throw new ConflictException('Kunjungan tidak aktif pada hari ini.');
       }
@@ -582,8 +599,11 @@ export class RegService {
     });
   }
 
-  async listRegistrations(date?: string, polyclinicId?: string) {
-    const where: Prisma.RegRegistrationWhereInput = {};
+  async listRegistrations(actor: UnitActor, date?: string, polyclinicId?: string) {
+    const where: Prisma.RegRegistrationWhereInput = { polyclinic: this.unitAccess.unitScope(actor) };
+    if (this.unitAccess.enforced() && ['DOCTOR', 'NURSE'].includes(actor.role)) {
+      where.AND = [activeClinicalVisitScope(actor.sub, actor.role)];
+    }
     if (date) {
       where.registrationDate = this.normalizeDateOnly(date).dateObj;
     }
@@ -606,7 +626,7 @@ export class RegService {
   async cancelRegistration(id: string, dto: CancelRegistrationDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
       await lockClinicVisit(tx, id);
-      await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const reg = await tx.regRegistration.findUnique({
         where: { id },
         include: { queue: true, encounter: true },
@@ -615,6 +635,7 @@ export class RegService {
       if (!reg) {
         throw new NotFoundException('Data registrasi tidak ditemukan');
       }
+      await this.unitAccess.assertUnit(tx, actor, reg.polyclinicId);
       if (reg.status === 'CANCELLED' || reg.status === 'COMPLETED' || (reg.encounter && reg.encounter.status !== 'IN_PROGRESS')) {
         throw new ConflictException(`Registrasi berstatus ${reg.status} dan tidak dapat dibatalkan`);
       }
@@ -661,15 +682,18 @@ export class RegService {
     });
   }
 
-  async listQueues(date?: string, polyclinicId?: string, actor?: { sub: string; role: string }) {
+  async listQueues(date: string | undefined, polyclinicId: string | undefined, actor: UnitActor) {
     const { dateObj } = this.normalizeDateOnly(date);
     const where: Prisma.RegQueueWhereInput = {
       queueDate: dateObj,
+      polyclinic: this.unitAccess.unitScope(actor),
     };
     if (polyclinicId) where.polyclinicId = polyclinicId;
-    if (actor?.role === 'DOCTOR') {
-      where.OR = [{ stage: null }, { registration: { practitionerId: actor.sub } }];
-    } else if (actor?.role === 'NURSE') {
+    if (actor.role === 'DOCTOR') {
+      if (this.unitAccess.enforced()) where.registration = activeClinicalVisitScope(actor.sub, actor.role);
+      else where.OR = [{ stage: null }, { registration: { practitionerId: actor.sub } }];
+    } else if (actor.role === 'NURSE') {
+      if (this.unitAccess.enforced()) where.registration = activeClinicalVisitScope(actor.sub, actor.role);
       where.OR = [{ stage: null }, { admittedAt: { not: null } }];
     }
 
@@ -699,7 +723,7 @@ export class RegService {
       const locator = await tx.regQueue.findUnique({ where: { id: queueId }, select: { registrationId: true } });
       if (!locator) throw new NotFoundException('Data antrean tidak ditemukan');
       await lockClinicVisit(tx, locator.registrationId);
-      await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE']);
+      const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE']);
       const queue = await tx.regQueue.findUnique({
         where: { id: queueId },
         include: { registration: { include: { encounter: { select: {
@@ -714,6 +738,13 @@ export class RegService {
 
       if (!queue) {
         throw new NotFoundException('Data antrean tidak ditemukan');
+      }
+      await this.unitAccess.assertUnit(tx, actor, queue.polyclinicId);
+      if (this.unitAccess.enforced() && actor.role === 'DOCTOR') {
+        const assigned = await tx.regRegistration.findFirst({
+          where: { id: queue.registrationId, AND: [activeClinicalVisitScope(actor.sub, actor.role)] }, select: { id: true },
+        });
+        if (!assigned) throw new ForbiddenException('Antrean belum ditugaskan kepada dokter ini.');
       }
       if (['CANCELLED', 'COMPLETED'].includes(queue.registration.status)) {
         throw new ConflictException('Registrasi sudah ditutup');

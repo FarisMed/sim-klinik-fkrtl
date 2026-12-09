@@ -1,3 +1,5 @@
+import { UnitAccessService, type UnitActor } from '../core/unit-access.service';
+import { activeClinicalVisitScope } from '../../clinic-care-scope';
 import { ACTIVE_OUTPATIENT_SEP, assertAdmitted, hasPaidPrescription } from '../reg/queue-flow';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
@@ -68,6 +70,7 @@ export class PhaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly billing: BilService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   private async audit(
@@ -385,6 +388,7 @@ export class PhaService {
       })) {
         throw new ForbiddenException('Dokter hanya dapat membuat resep pada encounter miliknya');
       }
+      await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, encounter.registration.polyclinicId);
       if (dto.requestId) {
         const existing = await tx.phaPrescription.findUnique({
           where: { id: dto.requestId }, include: PRESCRIPTION_INCLUDE,
@@ -455,7 +459,14 @@ export class PhaService {
     });
   }
 
-  async listPrescriptions(filters: { status?: string; date?: string; q?: string; visitId?: string; invoiceId?: string; prescriptionId?: string } = {}, showReleaseStatus = false) {
+  private prescriptionScope(actor?: UnitActor): Prisma.PhaPrescriptionWhereInput {
+    if (!actor || !this.unitAccess.enforced() || !['DOCTOR', 'NURSE'].includes(actor.role)) return {};
+    return { encounter: { registration: {
+      AND: [activeClinicalVisitScope(actor.sub, actor.role), { polyclinic: this.unitAccess.unitScope(actor) }],
+    } } };
+  }
+
+  async listPrescriptions(filters: { status?: string; date?: string; q?: string; visitId?: string; invoiceId?: string; prescriptionId?: string } = {}, showReleaseStatus = false, actor?: UnitActor) {
     if (filters.status && !ALLOWED_PRESCRIPTION_STATUS.includes(filters.status)) {
       throw new BadRequestException('Filter status resep tidak valid');
     }
@@ -472,7 +483,7 @@ export class PhaService {
     const prescriptions = await this.prisma.phaPrescription.findMany({
       where: {
         ...(filters.prescriptionId ? { id: filters.prescriptionId } : {}),
-        ...(filters.visitId ? { encounter: { registrationId: filters.visitId } } : {}),
+        AND: [this.prescriptionScope(actor), ...(filters.visitId ? [{ encounter: { registrationId: filters.visitId } }] : [])],
         ...(filters.invoiceId ? { encounter: { registration: {
           invoices: { some: { id: filters.invoiceId, status: { not: 'VOID' } } },
         } } } : {}),
@@ -541,8 +552,10 @@ export class PhaService {
     return 'READY';
   }
 
-  async getPrescription(id: string) {
-    const prescription = await this.prisma.phaPrescription.findUnique({ where: { id }, include: PRESCRIPTION_INCLUDE });
+  async getPrescription(id: string, actor: UnitActor) {
+    const prescription = await this.prisma.phaPrescription.findFirst({
+      where: { id, AND: [this.prescriptionScope(actor)] }, include: PRESCRIPTION_INCLUDE,
+    });
     if (!prescription) throw new NotFoundException('e-Resep tidak ditemukan');
     return prescription;
   }
@@ -576,11 +589,13 @@ export class PhaService {
       await this.lockPrescription(tx, id);
       const existing = await tx.phaPrescription.findUniqueOrThrow({
         where: { id },
-        select: { status: true, prescriberId: true, prescriptionNumber: true, items: { select: { id: true } } },
+        select: { status: true, prescriberId: true, prescriptionNumber: true, items: { select: { id: true } },
+          encounter: { select: { registration: { select: { polyclinicId: true } } } } },
       });
       if (roleCode === 'DOCTOR' && existing.prescriberId !== actorId) {
         throw new ForbiddenException('Dokter hanya dapat membatalkan resep yang diterbitkannya.');
       }
+      await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, existing.encounter.registration.polyclinicId);
       if (!['ORDERED', 'VERIFIED'].includes(existing.status)) throw new ConflictException('Resep yang sudah diserahkan atau dibatalkan tidak dapat dibatalkan');
       await this.billing.removeUnpaidPrescriptionItems(
         tx, locator.encounter.registrationId, existing.items.map((item) => item.id), actorId, ip,

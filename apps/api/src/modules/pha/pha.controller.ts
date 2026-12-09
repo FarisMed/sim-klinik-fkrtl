@@ -96,7 +96,8 @@ export class PhaController {
     @Query('invoiceId') invoiceId?: string,
     @Query('prescriptionId') prescriptionId?: string,
   ) {
-    const role = req.user?.role;
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    const role = req.user.role;
     const pharmacyStation = role === 'ADMIN' || role === 'PHARMACY';
     if ((visitId || invoiceId || prescriptionId) && !pharmacyStation) {
       throw new ForbiddenException('Pencarian barcode resep hanya tersedia di farmasi.');
@@ -104,13 +105,14 @@ export class PhaController {
     if ([visitId, invoiceId, prescriptionId].filter(Boolean).length > 1) {
       throw new BadRequestException('Gunakan satu referensi barcode untuk pencarian resep.');
     }
-    return this.phaService.listPrescriptions({ status, date, q, visitId, invoiceId, prescriptionId }, pharmacyStation);
+    return this.phaService.listPrescriptions({ status, date, q, visitId, invoiceId, prescriptionId }, pharmacyStation, req.user);
   }
 
   @Get('prescriptions/:id')
   @Roles('ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
-  getPrescription(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.phaService.getPrescription(id);
+  getPrescription(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.phaService.getPrescription(id, req.user);
   }
 
   @Post('prescriptions')

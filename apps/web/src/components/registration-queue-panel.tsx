@@ -82,7 +82,8 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   }, [token, todayStr, filterPoliId, canRegister]);
 
   useEffect(() => {
-    setSelectedPoliId((selected) => selected || polyclinics[0]?.id || '');
+    setSelectedPoliId((selected) => polyclinics.some((unit) => unit.id === selected) ? selected : (polyclinics[0]?.id ?? ''));
+    setFilterPoliId((selected) => polyclinics.some((unit) => unit.id === selected) ? selected : '');
   }, [polyclinics]);
 
   useEffect(() => {
@@ -354,7 +355,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
           onChange={(e) => setFilterPoliId(e.target.value)}
           style={{ padding: 6, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
         >
-          <option value="">Semua Poliklinik</option>
+          <option value="">Semua poli yang tersedia</option>
           {polyclinics.map((poli) => (
             <option key={poli.id} value={poli.id}>
               {poli.code} — {poli.name}

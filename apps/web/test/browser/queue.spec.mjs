@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiBase, queueNumber } from './environment.mjs';
+import { apiBase, patientName, queueNumber } from './environment.mjs';
 
 test('QUEUE-01 through QUEUE-07 queue stabilizes and refreshes on demand', async ({ page, signIn }) => {
   let requests = 0;
@@ -95,4 +95,21 @@ test('QUEUE delayed response does not overwrite the latest filter', async ({ pag
   } finally {
     release();
   }
+});
+
+test('RME clears the selected visit when the scoped queue no longer includes it', async ({ page, signIn }) => {
+  await signIn('DOCTOR');
+  await page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })
+    .getByRole('button', { name: /04-CLN Rekam Medis/ }).click();
+  const visits = page.getByRole('combobox', { name: /Pilih Kunjungan/ });
+  const selected = visits.getByRole('option', { name: new RegExp(patientName) });
+  await expect(selected).toBeAttached();
+  await visits.selectOption(await selected.getAttribute('value'));
+  await expect(page.getByLabel('Subjective (Anamnesis)')).toBeVisible();
+  await page.route(`${apiBase}/reg/queues?*`, (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback());
+  await page.getByRole('button', { name: 'Segarkan Kunjungan' }).click();
+  await expect(visits).toHaveValue('');
+  await expect(selected).toHaveCount(0);
+  await expect(page.getByLabel('Subjective (Anamnesis)')).toHaveCount(0);
 });

@@ -1,3 +1,4 @@
+import { UnitAccessService, type UnitActor } from './unit-access.service';
 import {
   ConflictException,
   HttpException,
@@ -28,6 +29,7 @@ export class CoreService {
     private readonly sessions: AuthSessionService,
     private readonly auditService: AuditService,
     private readonly configService: ConfigService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   async getHealth() {
@@ -225,9 +227,9 @@ export class CoreService {
     return user;
   }
 
-  async listClinicUnits() {
+  async listClinicUnits(actor: UnitActor) {
     return this.prisma.coreClinicUnit.findMany({
-      where: { isActive: true },
+      where: { isActive: true, ...this.unitAccess.unitScope(actor) },
       orderBy: { code: 'asc' },
     });
   }

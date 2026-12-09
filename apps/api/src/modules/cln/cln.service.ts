@@ -1,3 +1,4 @@
+import { UnitAccessService } from '../core/unit-access.service';
 import { assertAdmitted, issueServiceTicket } from '../reg/queue-flow';
 import { activeClinicalVisitScope, clinicalVisitScope } from '../../clinic-care-scope';
 import { lockClinicVisit } from '../../clinic-visit-lock';
@@ -49,6 +50,7 @@ export class ClnService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly unitAccess: UnitAccessService,
   ) {}
 
   private async generateEncounterNumber(tx: Prisma.TransactionClient, yyyymmdd: string): Promise<string> {
@@ -71,6 +73,9 @@ export class ClnService {
 
   private encounterReadScope(actorId: string, role: string): Prisma.RegRegistrationWhereInput {
     const assigned = clinicalVisitScope(actorId, role);
+    if (this.unitAccess.enforced()) return {
+      AND: [activeClinicalVisitScope(actorId, role), { polyclinic: this.unitAccess.unitScope({ sub: actorId, role }) }],
+    };
     if (role !== 'DOCTOR') return assigned;
     return { OR: [assigned, {
       practitionerId: null,
@@ -80,8 +85,9 @@ export class ClnService {
     }] };
   }
 
-  private presentEncounter(row: Prisma.ClnEncounterGetPayload<{ include: typeof ENCOUNTER_INCLUDE }>) {
-    if (row.practitionerId || row.registration.practitionerId || row.status !== 'IN_PROGRESS') return row;
+  private presentEncounter(row: Prisma.ClnEncounterGetPayload<{ include: typeof ENCOUNTER_INCLUDE }>, role: string) {
+    const triageView = this.unitAccess.enforced() && role === 'NURSE';
+    if (!triageView && (row.practitionerId || row.registration.practitionerId || row.status !== 'IN_PROGRESS')) return row;
     // Shared intake only exposes preliminary observations until a doctor takes ownership.
     return {
       ...row,
@@ -113,7 +119,7 @@ export class ClnService {
       orderBy: { createdAt: 'desc' },
       include: ENCOUNTER_INCLUDE,
     });
-    return rows.map((row) => this.presentEncounter(row));
+    return rows.map((row) => this.presentEncounter(row, role));
   }
 
   async getByRegistrationId(registrationId: string, actorId: string, role: string) {
@@ -124,12 +130,16 @@ export class ClnService {
     if (!encounter) {
       throw new NotFoundException('Catatan klinis untuk registrasi ini belum dibuat');
     }
-    return this.presentEncounter(encounter);
+    return this.presentEncounter(encounter, role);
   }
 
   async getPatientClinicalHistory(patientId: string, actorId: string) {
+    const unit = this.unitAccess.unitScope({ sub: actorId, role: 'DOCTOR' });
+    const relationship: Prisma.RegRegistrationWhereInput = {
+      AND: [activeClinicalVisitScope(actorId, 'DOCTOR'), { polyclinic: unit }],
+    };
     const patient = await this.prisma.patPatient.findFirst({
-      where: { id: patientId, registrations: { some: activeClinicalVisitScope(actorId, 'DOCTOR') } },
+      where: { id: patientId, registrations: { some: relationship } },
       select: { id: true },
     });
     if (!patient) {
@@ -138,10 +148,12 @@ export class ClnService {
 
     return this.prisma.clnEncounter.findMany({
       where: {
+        ...(this.unitAccess.enforced() && { status: { in: ['SIGNED', 'AMENDED'] } }),
         registration: {
           patientId,
           status: { not: 'CANCELLED' },
-          patient: { registrations: { some: activeClinicalVisitScope(actorId, 'DOCTOR') } },
+          polyclinic: unit,
+          patient: { registrations: { some: relationship } },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -181,6 +193,7 @@ export class ClnService {
       if (!registration) {
         throw new NotFoundException('Data registrasi kunjungan tidak ditemukan');
       }
+      await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, registration.polyclinicId);
       if (!['REGISTERED', 'IN_PROGRESS'].includes(registration.status)) {
         throw new ConflictException('Kunjungan sudah ditutup dan rekam medis tidak dapat diubah');
       }
@@ -194,6 +207,9 @@ export class ClnService {
       }
       const currentPractitionerId = registration.encounter?.practitionerId ?? null;
       const assignedPractitionerId = currentPractitionerId ?? registration.practitionerId;
+      if (this.unitAccess.enforced() && roleCode === 'DOCTOR' && !assignedPractitionerId) {
+        throw new ForbiddenException('Kunjungan belum ditugaskan kepada dokter.');
+      }
       const writesDoctorFields = roleCode === 'DOCTOR' && includesDoctorOwnedFields;
       if (roleCode === 'DOCTOR' && assignedPractitionerId && assignedPractitionerId !== actorId) {
         throw new ForbiddenException('Dokter hanya dapat mengubah catatan klinis pada encounter miliknya');
@@ -363,7 +379,7 @@ export class ClnService {
         } as Prisma.InputJsonValue,
         ipAddress: ip,
       }, tx);
-      return this.presentEncounter(saved);
+      return this.presentEncounter(saved, roleCode);
     });
   }
 
@@ -371,7 +387,9 @@ export class ClnService {
     const encounter = await this.prisma.clnEncounter.findFirst({
       where: {
         id: encounterId, practitionerId: actorId, status: { in: ['SIGNED', 'AMENDED'] },
-        registration: { status: { not: 'CANCELLED' } },
+        registration: {
+          status: { not: 'CANCELLED' }, polyclinic: this.unitAccess.unitScope({ sub: actorId, role: 'DOCTOR' }),
+        },
       },
       select: { prescriptions: {
         where: { status: { in: ['ORDERED', 'VERIFIED'] } },
@@ -413,6 +431,7 @@ export class ClnService {
         throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
       }
       const { registration } = encounter;
+      await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, registration.polyclinicId);
       if (registration.queue?.stage) {
         await assertAdmitted(tx, registration, registration.queue);
         if (registration.queue.stage !== 'DOCTOR' || registration.queue.status !== 'IN_SERVICE') {
@@ -485,6 +504,7 @@ export class ClnService {
       await lockClinicVisit(tx, locator.registrationId);
       const encounter = await tx.clnEncounter.findUnique({
         where: { id: encounterId },
+        include: { registration: { select: { polyclinicId: true } } },
       });
 
       if (!encounter) {
@@ -495,6 +515,7 @@ export class ClnService {
       })) {
         throw new ForbiddenException('Hanya dokter penanggung jawab encounter yang dapat membuat addendum');
       }
+      await this.unitAccess.assertUnit(tx, { sub: actorId, role: 'DOCTOR' }, encounter.registration.polyclinicId);
       if (!encounter.signedAt || !['SIGNED', 'AMENDED'].includes(encounter.status)) {
         throw new BadRequestException('Encounter masih IN_PROGRESS; edit langsung pada catatan SOAP sebelum di-Sign');
       }

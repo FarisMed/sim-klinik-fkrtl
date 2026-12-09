@@ -29,8 +29,9 @@ export class RegController {
 
   @Get('clinic-sessions')
   @Roles('ADMIN', 'REGISTRATION')
-  listClinicSessions(@Query('date') date?: string) {
-    return this.regService.listClinicSessions(date);
+  listClinicSessions(@Req() req: AuthenticatedRequest, @Query('date') date?: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.listClinicSessions(req.user, date);
   }
 
   @Get('clinic-doctors')
@@ -108,10 +109,12 @@ export class RegController {
   @Get('appointments')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE')
   listAppointments(
+    @Req() req: AuthenticatedRequest,
     @Query('date') date?: string,
     @Query('polyclinicId') polyclinicId?: string,
   ) {
-    return this.regService.listAppointments(date, polyclinicId);
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.listAppointments(req.user, date, polyclinicId);
   }
 
   @Patch('appointments/:id/cancel')
@@ -146,10 +149,12 @@ export class RegController {
   @Get('registrations')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
   listRegistrations(
+    @Req() req: AuthenticatedRequest,
     @Query('date') date?: string,
     @Query('polyclinicId') polyclinicId?: string,
   ) {
-    return this.regService.listRegistrations(date, polyclinicId);
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.listRegistrations(req.user, date, polyclinicId);
   }
 
   @Patch('registrations/:id/cancel')
