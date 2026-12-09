@@ -186,7 +186,7 @@ export class MasterService {
       const isActive = bool(data.isActive, true);
       const details = await this.details(tx, catalog, data.details, !id || isActive);
       if (!id) {
-        const row = await tx.coreMasterRecord.create({ data: { catalog, code, name, details } });
+        const row = await tx.coreMasterRecord.create({ data: { catalog, code, name, details, isActive } });
         await this.writeAudit(tx, actor, 'MASTER_CREATE', 'CoreMasterRecord', row.id);
         return row;
       }
