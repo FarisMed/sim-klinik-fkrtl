@@ -27,6 +27,7 @@ export interface RegistrationItem {
     queueNumber: number;
     displayNumber: string;
     status: QueueStatus;
+    admittedAt?: string | null;
   } | null;
 }
 
@@ -36,6 +37,9 @@ export interface QueueItem {
   queueNumber: number;
   displayNumber: string;
   status: QueueStatus;
+  stage?: 'TRIAGE' | 'DOCTOR' | null;
+  admittedAt?: string | null;
+  clinicSession?: { startsAt: string; endsAt: string; practitioner: { fullName: string } } | null;
   polyclinic: {
     id: string;
     code: string;
@@ -58,6 +62,9 @@ export interface QueueItem {
 }
 
 export interface CreateRegistrationPayload {
+  clinicSessionId?: string;
+  admissionTicketId?: string;
+  identityVerified?: boolean;
   patientId: string;
   polyclinicId: string;
   visitType?: VisitType;
@@ -128,6 +135,7 @@ export async function updateQueueStatus(
 export interface AppointmentItem {
   id: string;
   appointmentCode: string;
+  externalBookingCode?: string | null;
   scheduledDate: string;
   scheduledTime: string | null;
   status: string;
@@ -146,7 +154,10 @@ export async function fetchAppointments(token: string, date: string): Promise<Ap
 
 export async function createAppointment(
   token: string,
-  payload: { patientId: string; polyclinicId: string; scheduledDate: string; scheduledTime?: string; payerType: PayerType },
+  payload: {
+    patientId: string; polyclinicId: string; scheduledDate: string; scheduledTime?: string; payerType: PayerType;
+    clinicSessionId?: string; bookingSource?: 'ONLINE' | 'MOBILE_JKN'; externalBookingCode?: string;
+  },
 ): Promise<AppointmentItem> {
   const response = await fetch(`${API_BASE}/reg/appointments`, {
     method: 'POST',
@@ -168,5 +179,16 @@ export async function completeRegistration(token: string, id: string): Promise<v
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.message || 'Gagal menutup registrasi');
+  }
+}
+
+export async function cancelBookedAppointment(token: string, id: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/reg/appointments/${encodeURIComponent(id)}/cancel`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.message || 'Gagal membatalkan booking.');
   }
 }

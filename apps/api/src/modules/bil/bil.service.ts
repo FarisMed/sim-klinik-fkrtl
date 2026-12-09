@@ -273,6 +273,11 @@ export class BilService {
         items: { deleteMany: { id: { in: rows.map((item) => item.id) } } },
       },
     });
+    if (status === 'PAID') {
+      await tx.regServiceTicket.updateMany({
+        where: { ticketKey: `CASHIER:${registrationId}`, status: { not: 'DONE' } }, data: { status: 'DONE' },
+      });
+    }
     await this.audit(tx, actorId, 'INVOICE_RECONCILE', 'BilInvoice', invoice.id, {
       previousStatus: invoice.status, status, removedPrescriptionItemIds: rows.map((item) => item.referenceId),
       removedAmount: reduction.toString(), totalAmount: totalAmount.toString(),
@@ -304,6 +309,12 @@ export class BilService {
       this.assertOutpatientBillingReady(billBeforeDispense, registration.encounter?.status);
       const existing = await this.syncMedication(tx, dto.registrationId, actorId, ip, billBeforeDispense);
       if (existing) return existing;
+      const stationTicket = billBeforeDispense ? await tx.regServiceTicket.findUnique({
+        where: { ticketKey: `CASHIER:${registration.id}` }, select: { status: true },
+      }) : null;
+      if (stationTicket && stationTicket.status !== 'IN_SERVICE') {
+        throw new ConflictException('Mulai pelayanan pada antrean kasir sebelum menerbitkan tagihan.');
+      }
       const rows: InvoiceRow[] = [];
 
       if ((dto.registrationFee ?? 0) > 0) {
@@ -324,9 +335,15 @@ export class BilService {
       }
       rows.push(...await this.medicationRows(tx, registration.id, [], billBeforeDispense));
 
-      return this.createInvoice(
+      const invoice = await this.createInvoice(
         tx, registration, rows, new Prisma.Decimal(dto.discountAmount ?? 0), actorId, ip, dto.notes?.trim() || null,
       );
+      if (stationTicket && invoice.status === 'PAID') {
+        await tx.regServiceTicket.update({
+          where: { ticketKey: `CASHIER:${registration.id}` }, data: { status: 'DONE' },
+        });
+      }
+      return invoice;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
@@ -440,6 +457,12 @@ export class BilService {
       const current = billBeforeDispense
         ? await this.syncMedication(tx, registration.id, actorId, ip, true) ?? invoice
         : invoice;
+      const stationTicket = billBeforeDispense ? await tx.regServiceTicket.findUnique({
+        where: { ticketKey: `CASHIER:${registration.id}` }, select: { status: true },
+      }) : null;
+      if (stationTicket && stationTicket.status !== 'IN_SERVICE') {
+        throw new ConflictException('Mulai pelayanan pada antrean kasir sebelum mencatat pembayaran.');
+      }
       const remaining = new Prisma.Decimal(current.totalAmount).sub(current.paidAmount);
       if (amount.lessThanOrEqualTo(0)) throw new BadRequestException('Nominal pembayaran harus lebih dari 0');
       if (amount.greaterThan(remaining)) throw new BadRequestException('Nominal pembayaran melebihi sisa tagihan');
@@ -466,6 +489,11 @@ export class BilService {
         where: { id },
         data: { paidAmount, remainingAmount, status, updatedBy: actorId },
       });
+      if (stationTicket && status === 'PAID') {
+        await tx.regServiceTicket.update({
+          where: { ticketKey: `CASHIER:${registration.id}` }, data: { status: 'DONE' },
+        });
+      }
       await this.audit(tx, actorId, 'PAYMENT_CREATE', 'BilPayment', payment.id, {
         invoiceNumber: invoice.invoiceNumber,
         receiptNumber,
@@ -497,6 +525,10 @@ export class BilService {
         where: { id },
         data: { status: 'VOID', voidReason: cleanReason, voidedAt: new Date(), voidedBy: actorId, updatedBy: actorId },
         include: INVOICE_INCLUDE,
+      });
+      await tx.regServiceTicket.updateMany({
+        where: { ticketKey: `CASHIER:${invoice.registrationId}`, status: 'DONE' },
+        data: { status: 'WAITING', calledAt: null },
       });
       await this.audit(tx, actorId, 'INVOICE_VOID', 'BilInvoice', id, {
         invoiceNumber: invoice.invoiceNumber,

@@ -38,6 +38,7 @@ export interface PrescriptionItem {
   notes: string | null;
   dispensedAt: string | null;
   releaseStatus?: PrescriptionReleaseStatus;
+  serviceTicket?: { displayNumber: string; status: string; lane: 'COMPOUND' | 'NON_COMPOUND' | null } | null;
   encounter: {
     id: string;
     encounterNumber: string;

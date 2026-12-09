@@ -1,3 +1,4 @@
+import { assertAdmitted, issueServiceTicket } from '../reg/queue-flow';
 import { activeClinicalVisitScope, clinicalVisitScope } from '../../clinic-care-scope';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
@@ -184,6 +185,13 @@ export class ClnService {
         throw new ConflictException('Kunjungan sudah ditutup dan rekam medis tidak dapat diubah');
       }
 
+      if (registration.queue?.stage) {
+        await assertAdmitted(tx, registration, registration.queue);
+        const stage = roleCode === 'NURSE' ? 'TRIAGE' : 'DOCTOR';
+        if (registration.queue.stage !== stage || registration.queue.status !== 'IN_SERVICE') {
+          throw new ConflictException('Mulai pelayanan pada tahap antrean yang sesuai sebelum menyimpan RME.');
+        }
+      }
       const currentPractitionerId = registration.encounter?.practitionerId ?? null;
       const assignedPractitionerId = currentPractitionerId ?? registration.practitionerId;
       const writesDoctorFields = roleCode === 'DOCTOR' && includesDoctorOwnedFields;
@@ -387,6 +395,13 @@ export class ClnService {
       if (encounter.status !== 'IN_PROGRESS') {
         throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
       }
+      const { registration } = encounter;
+      if (registration.queue?.stage) {
+        await assertAdmitted(tx, registration, registration.queue);
+        if (registration.queue.stage !== 'DOCTOR' || registration.queue.status !== 'IN_SERVICE') {
+          throw new ConflictException('Mulai pelayanan dokter di antrean sebelum final sign.');
+        }
+      }
       if (!encounter.diagnoses.some((diagnosis) => diagnosis.diagnosisType === 'PRIMARY')) {
         throw new BadRequestException('Diagnosis ICD-10 bertipe PRIMARY wajib diisi sebelum Final Sign RME');
       }
@@ -422,6 +437,26 @@ export class ClnService {
         } as Prisma.InputJsonValue,
         ipAddress: ip,
       }, tx);
+      if (registration.queue?.stage) {
+        const updatedQueue = await tx.regQueue.update({
+          where: { id: registration.queue.id }, data: { status: 'DONE', serviceEndAt: now },
+        });
+        await this.auditService.record({
+          actorId, moduleCode: 'REG', action: 'QUEUE_STATUS_UPDATE', entityType: 'RegQueue', entityId: updatedQueue.id,
+          metadata: { stage: 'DOCTOR', newStatus: 'DONE', displayNumber: updatedQueue.displayNumber }, ipAddress: ip,
+        }, tx);
+        if (registration.payerType === 'SELF_PAY') {
+          await issueServiceTicket(tx, 'CASHIER', registration.registrationDate, `CASHIER:${registration.id}`, { registrationId: registration.id });
+        }
+        const prescriptions = await tx.phaPrescription.findMany({
+          where: { encounterId, status: { in: ['ORDERED', 'VERIFIED'] } }, select: { id: true },
+        });
+        for (const { id } of prescriptions) {
+          await issueServiceTicket(tx, 'PHARMACY', registration.registrationDate, `PHARMACY:${id}`, {
+            registrationId: registration.id, prescriptionId: id,
+          });
+        }
+      }
       return signed;
     });
   }

@@ -36,6 +36,7 @@ model CoreClinicUnit {
   appointments  RegAppointment[]
   registrations RegRegistration[]
   queues        RegQueue[]
+  clinicSessions RegClinicSession[]
 
   @@map("core_clinic_units")
 }
@@ -58,6 +59,7 @@ model CoreUser {
   updatedAt           DateTime          @updatedAt @map("updated_at")
   authSessions        CoreAuthSession[]
   auditLogs           CoreAuditLog[]
+  clinicSessions      RegClinicSession[]
   doctorAppointments  RegAppointment[]  @relation("DoctorAppointments")
   doctorRegistrations RegRegistration[] @relation("DoctorRegistrations")
   doctorEncounters    ClnEncounter[]    @relation("DoctorEncounters")
@@ -171,6 +173,9 @@ model RegAppointment {
   polyclinic      CoreClinicUnit   @relation(fields: [polyclinicId], references: [id])
   practitionerId  String?          @map("practitioner_id")
   practitioner    CoreUser?        @relation("DoctorAppointments", fields: [practitionerId], references: [id])
+  clinicSessionId String?          @map("clinic_session_id")
+  clinicSession   RegClinicSession? @relation(fields: [clinicSessionId], references: [id], onDelete: Restrict)
+  externalBookingCode String?      @unique @map("external_booking_code")
   scheduledDate   DateTime         @db.Date @map("scheduled_date")
   scheduledTime   String?          @map("scheduled_time")
   payerType       String           @default("SELF_PAY") @map("payer_type")
@@ -185,6 +190,7 @@ model RegAppointment {
   updatedAt       DateTime         @updatedAt @map("updated_at")
 
   @@index([scheduledDate, polyclinicId])
+  @@index([clinicSessionId, status])
   @@index([patientId])
   @@map("reg_appointments")
 }
@@ -214,6 +220,7 @@ model RegRegistration {
   invoices           BilInvoice[]
   bpjsSepRecords     BpjsSepRecord[]
   bpjsQueueTasks     BpjsQueueTask[]
+  serviceTickets     RegServiceTicket[]
   createdBy          String?          @map("created_by")
   updatedBy          String?          @map("updated_by")
   createdAt          DateTime         @default(now()) @map("created_at")
@@ -230,6 +237,12 @@ model RegQueue {
   registration   RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   polyclinicId   String          @map("polyclinic_id")
   polyclinic     CoreClinicUnit  @relation(fields: [polyclinicId], references: [id])
+  clinicSessionId String?           @map("clinic_session_id")
+  clinicSession   RegClinicSession? @relation(fields: [clinicSessionId], references: [id], onDelete: Restrict)
+  stage          String?
+  admittedAt     DateTime?         @map("admitted_at")
+  readyAt        DateTime?         @map("ready_at")
+  triagedAt      DateTime?         @map("triaged_at")
   queueDate      DateTime        @db.Date @map("queue_date")
   queueNumber    Int             @map("queue_number")
   displayNumber  String          @map("display_number")
@@ -242,7 +255,50 @@ model RegQueue {
 
   @@unique([polyclinicId, queueDate, queueNumber])
   @@index([polyclinicId, queueDate, status])
+  @@index([clinicSessionId, stage, status, readyAt])
   @@map("reg_queues")
+}
+
+model RegClinicSession {
+  id               String           @id @default(uuid())
+  polyclinicId     String           @map("polyclinic_id")
+  polyclinic       CoreClinicUnit   @relation(fields: [polyclinicId], references: [id])
+  practitionerId   String           @map("practitioner_id")
+  practitioner     CoreUser         @relation(fields: [practitionerId], references: [id])
+  sessionDate      DateTime         @db.Date @map("session_date")
+  startsAt         String           @map("starts_at") @db.VarChar(5)
+  endsAt           String           @map("ends_at") @db.VarChar(5)
+  capacity         Int
+  appointments     RegAppointment[]
+  queues           RegQueue[]
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  @@unique([practitionerId, sessionDate, startsAt])
+  @@index([polyclinicId, sessionDate])
+  @@map("reg_clinic_sessions")
+}
+
+model RegServiceTicket {
+  id             String           @id @default(uuid())
+  ticketKey      String           @unique @map("ticket_key")
+  registrationId String?          @map("registration_id")
+  registration   RegRegistration? @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  prescriptionId String?          @unique @map("prescription_id")
+  prescription   PhaPrescription? @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  service        String
+  lane           String?
+  ticketDate     DateTime         @map("ticket_date") @db.Date
+  queueNumber    Int              @map("queue_number")
+  displayNumber  String           @map("display_number")
+  status         String           @default("WAITING")
+  calledAt       DateTime?        @map("called_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  @@unique([service, ticketDate, queueNumber])
+  @@index([service, ticketDate, status, queueNumber])
+  @@index([registrationId])
+  @@map("reg_service_tickets")
 }
 
 // ============================================================================
@@ -445,6 +501,7 @@ model PhaPrescription {
   createdAt          DateTime              @default(now()) @map("created_at")
   updatedAt          DateTime              @updatedAt @map("updated_at")
   items              PhaPrescriptionItem[]
+  serviceTicket      RegServiceTicket?
 
   @@index([encounterId])
   @@index([status, createdAt])

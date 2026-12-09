@@ -9,6 +9,7 @@ import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sideb
 import { PatientPanel } from '../../components/patient-panel';
 import { RegistrationQueuePanel } from '../../components/registration-queue-panel';
 import { ClinicalEmrPanel } from '../../components/clinical-emr-panel';
+import { ServiceQueuePanel } from '../../components/service-queue-panel';
 import { PharmacyPanel } from '../../components/pharmacy-panel';
 import { BillingPanel } from '../../components/billing-panel';
 import { BpjsPanel } from '../../components/bpjs-panel';
@@ -346,6 +347,8 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} medicines={medicines} />}
 
           {activeTab === 'pharmacy' && (
+            <>
+            {canAccess(roleCode, 'dispense') && <ServiceQueuePanel token={token} service="PHARMACY" onChanged={refreshAll} />}
             <PharmacyPanel
               token={token}
               roleCode={roleCode}
@@ -353,15 +356,19 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
               prescriptions={prescriptions}
               onRefresh={() => refreshAll()}
             />
+            </>
           )}
 
           {activeTab === 'billing' && (
+            <>
+            {canAccess(roleCode, 'bill') && <ServiceQueuePanel token={token} service="CASHIER" onChanged={refreshAll} />}
             <BillingPanel
               token={token}
               roleCode={roleCode}
               invoices={invoices}
               onRefresh={() => refreshAll()}
             />
+            </>
           )}
 
           {activeTab === 'bpjs' && (

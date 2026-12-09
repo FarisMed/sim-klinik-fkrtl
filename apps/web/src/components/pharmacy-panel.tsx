@@ -150,6 +150,7 @@ export function PharmacyPanel({
                       <div className="text-[11px] font-normal text-slate-400">
                         {rx.encounter?.encounterNumber}
                       </div>
+                      {rx.serviceTicket && <div className="text-xs">Antrean {rx.serviceTicket.displayNumber}</div>}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-medium text-slate-900">
@@ -207,12 +208,16 @@ export function PharmacyPanel({
                       {canAccess(roleCode, 'dispense') && rx.status === 'VERIFIED' && (
                         <button
                           type="button"
-                          disabled={busyId !== null || rx.releaseStatus !== 'READY'}
+                          disabled={busyId !== null || rx.releaseStatus !== 'READY' ||
+                            Boolean(rx.serviceTicket && rx.serviceTicket.status !== 'IN_SERVICE')}
                           onClick={() => void handlePrescription(rx.id, 'dispense')}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                         >
                           {busyId === rx.id ? 'Memproses...' : 'Serahkan (FEFO)'}
                         </button>
+                      )}
+                      {rx.status === 'VERIFIED' && rx.serviceTicket && rx.serviceTicket.status !== 'IN_SERVICE' && (
+                        <p className="mt-1 text-xs text-slate-600">Panggil dan mulai pelayanan di antrean farmasi.</p>
                       )}
                       {(rx.status === 'DISPENSED' || rx.status === 'CANCELLED') && <span className="text-xs text-slate-400">Selesai</span>}
                     </td>

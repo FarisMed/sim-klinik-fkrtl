@@ -14,6 +14,8 @@ import { CreateRegistrationDto } from './dto/create-registration.dto';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
+import { CreateClinicSessionDto } from './dto/queue-flow.dto';
+import { assertAdmitted, lockQueueKey } from './queue-flow';
 
 @Injectable()
 export class RegService {
@@ -98,6 +100,11 @@ export class RegService {
           (registration.queue && !['DONE', 'SKIPPED'].includes(registration.queue.status))) {
         throw new ConflictException('Registrasi memerlukan catatan final dan antrean yang sudah ditutup');
       }
+      if (registration.queue?.stage && await tx.regServiceTicket.findFirst({
+        where: { registrationId: id, status: { notIn: ['DONE', 'CANCELLED'] } }, select: { id: true },
+      })) {
+        throw new ConflictException('Selesaikan antrean kasir dan farmasi yang masih aktif sebelum menutup registrasi.');
+      }
       const completed = await tx.regRegistration.update({
         where: { id }, data: { status: 'COMPLETED', updatedBy: actorId },
       });
@@ -107,6 +114,76 @@ export class RegService {
       }, tx);
       return completed;
     });
+  }
+
+  async listClinicDoctors() {
+    return this.prisma.coreUser.findMany({
+      where: { isActive: true, role: { code: 'DOCTOR' } },
+      select: { id: true, fullName: true },
+      orderBy: { fullName: 'asc' },
+    });
+  }
+
+  async listClinicSessions(date?: string) {
+    return this.prisma.regClinicSession.findMany({
+      where: { sessionDate: this.normalizeDateOnly(date).dateObj },
+      include: {
+        polyclinic: { select: { id: true, name: true } },
+        practitioner: { select: { id: true, fullName: true } },
+        _count: { select: {
+          appointments: { where: { status: 'BOOKED' } },
+          queues: { where: { registration: { status: { not: 'CANCELLED' } } } },
+        } },
+      },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async createClinicSession(dto: CreateClinicSessionDto, actorId: string, ip?: string) {
+    const { dateObj, yyyymmdd } = this.normalizeDateOnly(dto.sessionDate);
+    if (dto.startsAt >= dto.endsAt || dateObj < clinicDate()) {
+      throw new BadRequestException('Tanggal atau rentang waktu sesi tidak valid.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await lockQueueKey(tx, `REG:DOCTOR-SESSION:${dto.practitionerId}:${yyyymmdd}`);
+      await this.assertPractitioner(tx, dto.practitionerId);
+      const found = await tx.coreClinicUnit.findFirst({
+        where: { id: dto.polyclinicId, unitType: 'POLYCLINIC', isActive: true }, select: { id: true },
+      });
+      if (!found) throw new BadRequestException('Poliklinik tidak aktif.');
+      const sameTime = await tx.regClinicSession.findFirst({
+        where: {
+          practitionerId: dto.practitionerId, sessionDate: dateObj,
+          startsAt: { lt: dto.endsAt }, endsAt: { gt: dto.startsAt },
+        },
+      });
+      if (sameTime) throw new ConflictException('Jadwal dokter bertumpang tindih dengan sesi lain.');
+      const session = await tx.regClinicSession.create({ data: { ...dto, sessionDate: dateObj } });
+      await this.auditService.record({
+        actorId, moduleCode: 'REG', action: 'CLINIC_SESSION_CREATE', entityType: 'RegClinicSession',
+        entityId: session.id, ipAddress: ip,
+      }, tx);
+      return session;
+    });
+  }
+
+  private async reserveClinicSession(
+    tx: Prisma.TransactionClient, id: string, polyclinicId: string, date: Date, doctorId?: string, hasReservation = false,
+  ) {
+    await tx.$queryRaw`SELECT id FROM reg_clinic_sessions WHERE id = ${id} FOR UPDATE`;
+    const session = await tx.regClinicSession.findUnique({ where: { id } });
+    if (!session || session.polyclinicId !== polyclinicId || session.sessionDate.getTime() !== date.getTime() ||
+        (doctorId && session.practitionerId !== doctorId)) {
+      throw new BadRequestException('Sesi dokter tidak sesuai dengan poli, tanggal, atau dokter tujuan.');
+    }
+    if (!hasReservation) {
+      const reserved = await tx.regAppointment.count({ where: { clinicSessionId: id, status: 'BOOKED' } });
+      const arrived = await tx.regQueue.count({
+        where: { clinicSessionId: id, registration: { status: { not: 'CANCELLED' } } },
+      });
+      if (reserved + arrived >= session.capacity) throw new ConflictException('Kuota sesi dokter sudah penuh.');
+    }
+    return session;
   }
 
   async createAppointment(dto: CreateAppointmentDto, actorId: string, ip?: string) {
@@ -123,17 +200,49 @@ export class RegService {
 
       const { dateObj, yyyymmdd } = this.normalizeDateOnly(dto.scheduledDate);
 
+      if (dto.clinicSessionId) await lockQueueKey(tx, `REG:VISIT:${yyyymmdd}`);
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`REG:APT:${yyyymmdd}`}))::text AS lock_status`;
-      await this.assertPractitioner(tx, dto.practitionerId);
+      if (dto.externalBookingCode && dto.bookingSource !== 'MOBILE_JKN') {
+        throw new BadRequestException('Kode booking eksternal hanya untuk booking Mobile JKN.');
+      }
+      if (dto.bookingSource === 'MOBILE_JKN' && (!dto.externalBookingCode || !dto.clinicSessionId || dto.payerType !== 'BPJS')) {
+        throw new BadRequestException('Booking Mobile JKN perlu kode booking, sesi dokter, dan penjamin BPJS.');
+      }
+      if (dto.externalBookingCode) {
+        await lockQueueKey(tx, `REG:EXTERNAL-BOOKING:${dto.externalBookingCode}`);
+        const existing = await tx.regAppointment.findUnique({ where: { externalBookingCode: dto.externalBookingCode } });
+        if (existing) throw new ConflictException('Kode booking Mobile JKN sudah tercatat. Gunakan check-in booking.');
+      }
+      if (dto.clinicSessionId && await tx.regRegistration.findFirst({
+        where: {
+          patientId: dto.patientId, polyclinicId: dto.polyclinicId, registrationDate: dateObj,
+          status: { in: ['REGISTERED', 'IN_PROGRESS'] },
+        }, select: { id: true },
+      })) {
+        throw new ConflictException('Pasien sudah terdaftar pada poli dan tanggal ini.');
+      }
+      if (dto.clinicSessionId && await tx.regAppointment.findFirst({
+        where: { patientId: dto.patientId, polyclinicId: dto.polyclinicId, scheduledDate: dateObj, status: 'BOOKED' },
+        select: { id: true },
+      })) {
+        throw new ConflictException('Pasien sudah memiliki booking aktif pada poli dan tanggal ini.');
+      }
+      const session = dto.clinicSessionId
+        ? await this.reserveClinicSession(tx, dto.clinicSessionId, dto.polyclinicId, dateObj, dto.practitionerId)
+        : null;
+      const practitionerId = session?.practitionerId ?? dto.practitionerId;
+      await this.assertPractitioner(tx, practitionerId);
       const appointmentCode = await this.generateAppointmentCode(tx, dateObj, yyyymmdd);
       const created = await tx.regAppointment.create({
         data: {
           appointmentCode,
           patientId: dto.patientId,
           polyclinicId: dto.polyclinicId,
-          practitionerId: dto.practitionerId ?? null,
+          practitionerId: practitionerId ?? null,
+          clinicSessionId: session?.id,
+          externalBookingCode: dto.externalBookingCode,
           scheduledDate: dateObj,
-          scheduledTime: dto.scheduledTime ?? null,
+          scheduledTime: session?.startsAt ?? dto.scheduledTime ?? null,
           payerType: dto.payerType ?? 'SELF_PAY',
           bookingSource: dto.bookingSource ?? 'WALK_IN',
           status: 'BOOKED',
@@ -184,7 +293,37 @@ export class RegService {
     });
   }
 
-  async checkInAppointment(appointmentId: string, actorId: string, ip?: string) {
+  async cancelBookedAppointment(appointmentId: string, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.regAppointment.updateMany({
+        where: { id: appointmentId, status: 'BOOKED', registration: null },
+        data: { status: 'CANCELLED', cancelReason: 'BOOKING_CANCELLED_AT_ADMISSION', updatedBy: actorId },
+      });
+      if (updated.count !== 1) throw new ConflictException('Hanya booking yang belum check-in dapat dibatalkan.');
+      await this.auditService.record({
+        actorId, moduleCode: 'REG', action: 'APPOINTMENT_CANCEL', entityType: 'RegAppointment', entityId: appointmentId,
+        metadata: { reasonCode: 'BOOKING_CANCELLED_AT_ADMISSION' }, ipAddress: ip,
+      }, tx);
+      return { id: appointmentId, status: 'CANCELLED' as const };
+    });
+  }
+
+  async checkInBooking(bookingCode: string, actorId: string, ip?: string, admissionTicketId?: string) {
+    const code = bookingCode.trim();
+    if (!code) throw new BadRequestException('Kode booking wajib diisi.');
+    const matches = await this.prisma.regAppointment.findMany({
+      where: { OR: [{ appointmentCode: code }, { externalBookingCode: code }] },
+      select: { id: true, clinicSessionId: true },
+      take: 2,
+    });
+    if (matches.length > 1) throw new ConflictException('Kode booking ambigu. Gunakan kode internal yang unik.');
+    const [appointment] = matches;
+    if (!appointment) throw new NotFoundException('Booking tidak ditemukan.');
+    if (!appointment.clinicSessionId) throw new ConflictException('Booking belum terhubung ke sesi dokter.');
+    return this.checkInAppointment(appointment.id, actorId, ip, true, admissionTicketId);
+  }
+
+  async checkInAppointment(appointmentId: string, actorId: string, ip?: string, confirmIdentity = false, admissionTicketId?: string) {
     const appt = await this.prisma.regAppointment.findUnique({
       where: { id: appointmentId },
       include: { registration: true },
@@ -193,7 +332,7 @@ export class RegService {
     if (!appt) {
       throw new NotFoundException('Data janji temu tidak ditemukan');
     }
-    if (appt.status !== 'BOOKED') {
+    if (appt.status !== 'BOOKED' && !(appt.status === 'CHECKED_IN' && appt.registration && (appt.clinicSessionId || confirmIdentity))) {
       throw new ConflictException(`Janji temu berstatus ${appt.status} dan tidak dapat check-in`);
     }
 
@@ -203,6 +342,9 @@ export class RegService {
         polyclinicId: appt.polyclinicId,
         practitionerId: appt.practitionerId ?? undefined,
         appointmentId: appt.id,
+        clinicSessionId: appt.clinicSessionId ?? undefined,
+        identityVerified: confirmIdentity,
+        admissionTicketId,
         registrationDate: appt.scheduledDate.toISOString().slice(0, 10),
         visitType: 'FOLLOW_UP',
         payerType: appt.payerType as 'SELF_PAY' | 'BPJS' | 'INSURANCE',
@@ -211,6 +353,23 @@ export class RegService {
       actorId,
       ip,
     );
+  }
+
+  private async linkAdmissionTicket(
+    tx: Prisma.TransactionClient, ticketId: string, visit: { id: string; payerType: string; registrationDate: Date }, admitted: boolean,
+  ) {
+    const service = visit.payerType === 'BPJS' ? 'ADM_BPJS' : 'ADM_UMUM';
+    const result = await tx.regServiceTicket.updateMany({
+      where: {
+        id: ticketId, service, ticketDate: visit.registrationDate, registrationId: null, status: 'IN_SERVICE',
+      },
+      data: { registrationId: visit.id, ...(admitted ? { status: 'DONE' } : {}) },
+    });
+    if (result.count !== 1 && !await tx.regServiceTicket.findFirst({
+      where: { id: ticketId, service, registrationId: visit.id }, select: { id: true },
+    })) {
+      throw new ConflictException('Nomor loket tidak aktif atau tidak sesuai dengan penjamin.');
+    }
   }
 
   async createRegistration(dto: CreateRegistrationDto, actorId: string, ip?: string) {
@@ -233,6 +392,64 @@ export class RegService {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`REG:VISIT:${yyyymmdd}`}))::text AS lock_status`;
 
       if (dto.forceDuplicateSameDay) throw new ForbiddenException('Override duplikasi belum diotorisasi');
+      const appointment = dto.appointmentId ? await tx.regAppointment.findUnique({
+        where: { id: dto.appointmentId },
+        include: { registration: { include: {
+          patient: { select: { id: true, mrn: true, fullName: true, allergiesNote: true } },
+          polyclinic: { select: { id: true, code: true, name: true } },
+          queue: true,
+        } } },
+      }) : null;
+      if (appointment && (appointment.patientId !== dto.patientId || appointment.polyclinicId !== dto.polyclinicId ||
+          (dto.payerType !== undefined && appointment.payerType !== dto.payerType) ||
+          appointment.scheduledDate.getTime() !== dateObj.getTime())) {
+        throw new ConflictException('Booking tidak cocok dengan pasien, poli, tanggal, atau penjamin.');
+      }
+      const clinicSessionId = appointment?.clinicSessionId ?? dto.clinicSessionId;
+      if (appointment?.registration && (clinicSessionId || dto.identityVerified)) {
+        const registered = appointment.registration;
+        if (registered.status === 'CANCELLED') throw new ConflictException('Registrasi pada booking sudah dibatalkan.');
+        if (dto.identityVerified && registered.payerType !== 'BPJS' && registered.queue?.stage && !registered.queue.admittedAt) {
+          await lockClinicVisit(tx, registered.id);
+          const now = new Date();
+          const updated = await tx.regQueue.updateMany({
+            where: { id: registered.queue.id, admittedAt: null, registration: { status: 'REGISTERED' } },
+            data: { admittedAt: now, readyAt: now },
+          });
+          if (updated.count > 0) {
+            await this.auditService.record({
+              actorId, moduleCode: 'REG', action: 'ADMISSION_CONFIRM', entityType: 'RegQueue',
+              entityId: registered.queue.id, ipAddress: ip,
+            }, tx);
+          }
+          const queue = await tx.regQueue.findUniqueOrThrow({ where: { id: registered.queue.id } });
+          if (dto.admissionTicketId) await this.linkAdmissionTicket(tx, dto.admissionTicketId, registered, Boolean(queue.admittedAt));
+          return { ...registered, queue };
+        }
+        if (dto.admissionTicketId) {
+          await lockClinicVisit(tx, registered.id);
+          const latest = await tx.regRegistration.findUniqueOrThrow({
+            where: { id: registered.id }, include: { queue: true },
+          });
+          if (['CANCELLED', 'COMPLETED'].includes(latest.status)) throw new ConflictException('Registrasi sudah ditutup.');
+          await this.linkAdmissionTicket(tx, dto.admissionTicketId, latest, Boolean(latest.queue?.admittedAt));
+        }
+        return registered;
+      }
+      if (clinicSessionId && dateObj.getTime() !== clinicDate().getTime()) {
+        throw new ConflictException('Check-in dan registrasi dilakukan pada tanggal sesi.');
+      }
+      if (dto.admissionTicketId && !clinicSessionId) throw new BadRequestException('Pilih sesi dokter untuk nomor loket.');
+      const payerType = dto.payerType ?? 'SELF_PAY';
+      if (clinicSessionId && !appointment) {
+        const existingBooking = await tx.regAppointment.findFirst({
+          where: {
+            patientId: dto.patientId, polyclinicId: dto.polyclinicId, scheduledDate: dateObj,
+            clinicSessionId: { not: null }, status: 'BOOKED',
+          }, select: { id: true },
+        });
+        if (existingBooking) throw new ConflictException('Pasien sudah punya booking. Gunakan check-in dengan kode booking.');
+      }
       const activeSameDay = await tx.regRegistration.findFirst({
         where: {
           patientId: dto.patientId,
@@ -247,10 +464,11 @@ export class RegService {
         );
       }
 
-      const appointment = dto.appointmentId
-        ? await tx.regAppointment.findUnique({ where: { id: dto.appointmentId }, select: { practitionerId: true } })
-        : null;
-      const practitionerId = dto.practitionerId ?? appointment?.practitionerId ?? null;
+      const session = clinicSessionId ? await this.reserveClinicSession(
+        tx, clinicSessionId, dto.polyclinicId, dateObj, dto.practitionerId, Boolean(appointment?.clinicSessionId),
+      ) : null;
+      const practitionerId = session?.practitionerId ?? dto.practitionerId ?? appointment?.practitionerId ?? null;
+      const admittedAt = session && payerType !== 'BPJS' && dto.identityVerified ? new Date() : null;
       await this.assertPractitioner(tx, practitionerId ?? undefined);
       const registrationNumber = await this.generateRegistrationNumber(tx, dateObj, yyyymmdd);
 
@@ -291,7 +509,7 @@ export class RegService {
           registrationDate: dateObj,
           visitType: dto.visitType ?? 'NEW_VISIT',
           careType: 'OUTPATIENT',
-          payerType: dto.payerType ?? 'SELF_PAY',
+          payerType,
           chiefComplaint: dto.chiefComplaint?.trim() ?? null,
           status: 'REGISTERED',
           isDummy: true,
@@ -300,6 +518,10 @@ export class RegService {
           queue: {
             create: {
               polyclinicId: dto.polyclinicId,
+              clinicSessionId: session?.id,
+              stage: session ? 'TRIAGE' : null,
+              admittedAt,
+              readyAt: admittedAt,
               queueDate: dateObj,
               queueNumber: nextQueueNumber,
               displayNumber,
@@ -313,6 +535,10 @@ export class RegService {
           queue: true,
         },
       });
+
+      if (dto.admissionTicketId) {
+        await this.linkAdmissionTicket(tx, dto.admissionTicketId, created, Boolean(admittedAt));
+      }
 
       await this.auditService.record({
         actorId,
@@ -331,6 +557,29 @@ export class RegService {
       }, tx);
       return created;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  async confirmAdmission(registrationId: string, actorId: string, ip?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockClinicVisit(tx, registrationId);
+      await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
+      const visit = await tx.regRegistration.findUnique({ where: { id: registrationId }, include: { queue: true } });
+      if (!visit?.queue?.stage) throw new NotFoundException('Antrean admisi tidak ditemukan.');
+      if (['CANCELLED', 'COMPLETED'].includes(visit.status) || visit.registrationDate.getTime() !== clinicDate().getTime()) {
+        throw new ConflictException('Kunjungan tidak aktif pada hari ini.');
+      }
+      await assertAdmitted(tx, visit, { ...visit.queue, admittedAt: visit.queue.admittedAt ?? new Date() });
+      if (visit.queue.admittedAt) return visit.queue;
+      const now = new Date();
+      const updated = await tx.regQueue.update({ where: { id: visit.queue.id }, data: { admittedAt: now, readyAt: now } });
+      await tx.regServiceTicket.updateMany({
+        where: { registrationId, service: { in: ['ADM_BPJS', 'ADM_UMUM'] }, status: 'IN_SERVICE' }, data: { status: 'DONE' },
+      });
+      await this.auditService.record({
+        actorId, moduleCode: 'REG', action: 'ADMISSION_CONFIRM', entityType: 'RegQueue', entityId: updated.id, ipAddress: ip,
+      }, tx);
+      return updated;
+    });
   }
 
   async listRegistrations(date?: string, polyclinicId?: string) {
@@ -377,6 +626,11 @@ export class RegService {
         });
       }
 
+      await tx.regServiceTicket.updateMany({
+        where: { registrationId: id, status: { in: ['WAITING', 'CALLED', 'IN_SERVICE', 'SKIPPED'] } },
+        data: { status: 'CANCELLED' },
+      });
+
       const updated = await tx.regRegistration.update({
         where: { id },
         data: {
@@ -407,19 +661,23 @@ export class RegService {
     });
   }
 
-  async listQueues(date?: string, polyclinicId?: string) {
+  async listQueues(date?: string, polyclinicId?: string, actor?: { sub: string; role: string }) {
     const { dateObj } = this.normalizeDateOnly(date);
     const where: Prisma.RegQueueWhereInput = {
       queueDate: dateObj,
     };
-    if (polyclinicId) {
-      where.polyclinicId = polyclinicId;
+    if (polyclinicId) where.polyclinicId = polyclinicId;
+    if (actor?.role === 'DOCTOR') {
+      where.OR = [{ stage: null }, { registration: { practitionerId: actor.sub } }];
+    } else if (actor?.role === 'NURSE') {
+      where.OR = [{ stage: null }, { admittedAt: { not: null } }];
     }
 
     return this.prisma.regQueue.findMany({
       where,
-      orderBy: [{ polyclinicId: 'asc' }, { queueNumber: 'asc' }],
+      orderBy: [{ clinicSession: { startsAt: 'asc' } }, { readyAt: 'asc' }, { polyclinicId: 'asc' }, { queueNumber: 'asc' }],
       include: {
+        clinicSession: { select: { startsAt: true, endsAt: true, practitioner: { select: { fullName: true } } } },
         polyclinic: { select: { id: true, code: true, name: true } },
         registration: {
           select: {
@@ -444,7 +702,14 @@ export class RegService {
       await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE']);
       const queue = await tx.regQueue.findUnique({
         where: { id: queueId },
-        include: { registration: true },
+        include: { registration: { include: { encounter: { select: {
+          signedAt: true,
+          vitalSigns: { where: { OR: [
+            { systolicBp: { not: null } }, { heartRate: { not: null } }, { temperatureC: { not: null } },
+            { respiratory: { not: null } }, { spo2: { not: null } }, { weightKg: { not: null } },
+            { heightCm: { not: null } }, { diastolicBp: { not: null } },
+          ] }, select: { id: true }, take: 1 },
+        } } } } },
       });
 
       if (!queue) {
@@ -458,19 +723,53 @@ export class RegService {
       const queueData: Prisma.RegQueueUpdateInput = {
         status: dto.status,
       };
+      if (queue.stage) {
+        if (queue.queueDate.getTime() !== clinicDate().getTime()) throw new ConflictException('Antrean sesi bukan untuk hari ini.');
+        await assertAdmitted(tx, queue.registration, queue);
+        if (queue.stage === 'TRIAGE') {
+          await this.assertWorkflowActor(tx, actorId, ['NURSE']);
+        } else {
+          await this.assertWorkflowActor(tx, actorId, ['DOCTOR']);
+          if (queue.registration.practitionerId !== actorId) throw new ForbiddenException('Antrean hanya dapat dilayani dokter sesi.');
+        }
+        if (dto.status === 'DONE') {
+          if (queue.stage === 'TRIAGE' && !queue.registration.encounter?.vitalSigns.length) {
+            throw new ConflictException('Simpan tanda vital sebelum meneruskan pasien ke dokter.');
+          }
+          if (queue.stage === 'DOCTOR' && !queue.registration.encounter?.signedAt) {
+            throw new ConflictException('Tandatangani RME sebelum menyelesaikan antrean dokter.');
+          }
+        }
+        if (dto.status === 'CALLED' && queue.status === 'WAITING') {
+          await lockQueueKey(tx, `REG:POLI-CALL:${queue.clinicSessionId}:${queue.stage}`);
+          const activeCall = await tx.regQueue.findFirst({
+            where: { clinicSessionId: queue.clinicSessionId, stage: queue.stage, status: { in: ['CALLED', 'IN_SERVICE'] } },
+            select: { id: true },
+          });
+          if (activeCall) throw new ConflictException('Selesaikan panggilan aktif pada tahap dan sesi ini terlebih dahulu.');
+        }
+      }
       const allowed: Record<string, string[]> = {
-        WAITING: ['CALLED', 'IN_SERVICE', 'SKIPPED'],
+        WAITING: queue.stage ? ['CALLED', 'SKIPPED'] : ['CALLED', 'IN_SERVICE', 'SKIPPED'],
         CALLED: ['IN_SERVICE', 'SKIPPED'],
         IN_SERVICE: ['DONE', 'SKIPPED'],
         DONE: [],
-        SKIPPED: [],
+        SKIPPED: queue.stage ? ['WAITING'] : [],
       };
       if (dto.status !== queue.status && !allowed[queue.status]?.includes(dto.status)) {
         throw new ConflictException('Transisi status antrean tidak valid');
       }
+      if (dto.status === queue.status && queue.stage) return queue;
+      if (dto.status === 'WAITING') Object.assign(queueData, { readyAt: now, calledAt: null, serviceStartAt: null });
       if (dto.status === 'CALLED') queueData.calledAt = queue.calledAt ?? now;
       if (dto.status === 'IN_SERVICE') queueData.serviceStartAt = queue.serviceStartAt ?? now;
       if (dto.status === 'DONE') queueData.serviceEndAt = queue.serviceEndAt ?? now;
+      if (dto.status === 'DONE' && queue.stage === 'TRIAGE') {
+        Object.assign(queueData, {
+          stage: 'DOCTOR', status: 'WAITING', triagedAt: now, readyAt: now,
+          calledAt: null, serviceStartAt: null, serviceEndAt: null,
+        });
+      }
 
       const updated = await tx.regQueue.update({
         where: { id: queueId },
@@ -497,6 +796,7 @@ export class RegService {
         metadata: {
           displayNumber: updated.displayNumber,
           newStatus: updated.status,
+          stage: updated.stage,
           registrationNumber: updated.registration.registrationNumber,
         } as Prisma.InputJsonValue,
         ipAddress: ip,

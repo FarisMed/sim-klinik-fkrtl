@@ -1,6 +1,18 @@
 import { IsBoolean, IsDateString, IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class CreateRegistrationDto {
+  @IsOptional()
+  @IsUUID()
+  clinicSessionId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  admissionTicketId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  identityVerified?: boolean;
+
   @IsUUID()
   patientId!: string;
 

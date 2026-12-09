@@ -3,6 +3,10 @@
 import { clinicDateString } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppointmentReminders } from './appointment-reminders';
+import { ClinicSessionManager } from './clinic-session-manager';
+import { QueueCallDisplay } from './queue-call-display';
+import { ServiceQueuePanel } from './service-queue-panel';
+import { confirmQueueAdmission, fetchClinicSessions, type ClinicSession, type StationTicket } from '../lib/queue-flow-api';
 import { ClinicUnit } from '../lib/core-api';
 import { PatientItem, searchPatients } from '../lib/pat-api';
 import {
@@ -34,6 +38,11 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   const [payerType, setPayerType] = useState<PayerType>('SELF_PAY');
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [filterPoliId, setFilterPoliId] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('');
+  const [sessions, setSessions] = useState<ClinicSession[]>([]);
+  const [sessionId, setSessionId] = useState('');
+  const [admissionTicket, setAdmissionTicket] = useState<StationTicket | null>(null);
+  const [identityVerified, setIdentityVerified] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loadingQueues, setLoadingQueues] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,18 +56,21 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
     const version = ++requestVersion.current;
     setLoadingQueues(true);
     try {
-      const [patList, queueList] = await Promise.all([
+      const [patList, queueList, clinicSessions] = await Promise.all([
         canRegister ? searchPatients(token) : Promise.resolve([]),
         fetchQueues(token, todayStr, filterPoliId || undefined),
+        canRegister ? fetchClinicSessions(token, todayStr) : Promise.resolve([]),
       ]);
       if (version !== requestVersion.current) return;
       setPatients(patList);
       setQueues(queueList);
+      setSessions(clinicSessions);
       setSelectedPatientId((selected) => selected || patList[0]?.id || '');
     } catch (err) {
       if (version === requestVersion.current) {
         setPatients([]);
         setQueues([]);
+        setSessions([]);
         setError(err instanceof Error ? err.message : 'Gagal memuat data registrasi & antrean');
       }
     } finally {
@@ -75,6 +87,24 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
     return () => { requestVersion.current += 1; };
   }, [loadData, reloadVersion]);
 
+  function reload() { setReloadVersion((version) => version + 1); }
+
+  function chooseAdmission(ticket: StationTicket) {
+    setAdmissionTicket(ticket);
+    setIdentityVerified(false);
+    setPayerType(ticket.service === 'ADM_BPJS' ? 'BPJS' : 'SELF_PAY');
+  }
+
+  async function handleAdmission(registrationId: string) {
+    setError(null);
+    try {
+      await confirmQueueAdmission(token, registrationId);
+      reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Admisi gagal dikonfirmasi.');
+    }
+  }
+
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedPatientId || !selectedPoliId) {
@@ -82,6 +112,10 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
       return;
     }
 
+    if (!sessionId || !admissionTicket || !identityVerified) {
+      setError('Pilih sesi dokter dan nomor loket yang sedang dilayani, lalu verifikasi identitas pasien.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setSuccessMsg(null);
@@ -90,6 +124,9 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
       const created = await createRegistration(token, {
         patientId: selectedPatientId,
         polyclinicId: selectedPoliId,
+        clinicSessionId: sessionId,
+        admissionTicketId: admissionTicket.id,
+        identityVerified,
         visitType,
         payerType,
         chiefComplaint: chiefComplaint.trim() || undefined,
@@ -99,7 +136,9 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         `Registrasi ${created.registrationNumber} berhasil — No. Antrean ${created.queue?.displayNumber ?? '-'}`,
       );
       setChiefComplaint('');
-      setReloadVersion((version) => version + 1);
+      setAdmissionTicket(null);
+      setIdentityVerified(false);
+      reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mendaftarkan kunjungan');
     } finally {
@@ -130,6 +169,19 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   return (
     <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
       <h2 style={{ marginTop: 0 }}>Modul REG — Pendaftaran Kunjungan &amp; Antrean Poli ({todayStr})</h2>
+      <QueueCallDisplay token={token} />
+      {canRegister && (
+        <>
+          <ClinicSessionManager
+            token={token} units={polyclinics} admissionTicket={admissionTicket}
+            onChange={(usedTicket) => { if (usedTicket) setAdmissionTicket(null); reload(); }}
+          />
+          <div className="grid gap-3 xl:grid-cols-2">
+            <ServiceQueuePanel token={token} service="ADM_BPJS" onSelect={chooseAdmission} revision={reloadVersion} />
+            <ServiceQueuePanel token={token} service="ADM_UMUM" onSelect={chooseAdmission} revision={reloadVersion} />
+          </div>
+        </>
+      )}
 
       {canRegister && (
         <form
@@ -149,7 +201,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             <span>Pasien (PAT)*</span>
             <select
               value={selectedPatientId}
-              onChange={(e) => setSelectedPatientId(e.target.value)}
+              onChange={(e) => { setSelectedPatientId(e.target.value); setIdentityVerified(false); }}
               required
               style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
             >
@@ -166,7 +218,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             <span>Poliklinik Tujuan*</span>
             <select
               value={selectedPoliId}
-              onChange={(e) => setSelectedPoliId(e.target.value)}
+              onChange={(e) => { setSelectedPoliId(e.target.value); setSessionId(''); }}
               required
               style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
             >
@@ -177,6 +229,23 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                 </option>
               ))}
             </select>
+          </label>
+
+          <label className="grid gap-1">
+            Sesi dokter
+            <select value={sessionId} required onChange={(event) => setSessionId(event.target.value)} className="rounded border p-2">
+              <option value="">Pilih sesi dokter</option>
+              {sessions.filter((session) => session.polyclinic.id === selectedPoliId).map((session) => (
+                <option key={session.id} value={session.id} disabled={session._count.appointments + session._count.queues >= session.capacity}>
+                  {session.startsAt}–{session.endsAt} · {session.practitioner.fullName} · {Math.max(0, session.capacity - session._count.appointments - session._count.queues)} tempat
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="self-end text-sm">Nomor loket: <strong>{admissionTicket?.displayNumber ?? 'Pilih nomor dari daftar loket'}</strong></p>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={identityVerified} onChange={(event) => setIdentityVerified(event.target.checked)} />
+            Identitas dan kehadiran pasien sudah diverifikasi
           </label>
 
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -196,7 +265,13 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             <span>Penjamin</span>
             <select
               value={payerType}
-              onChange={(e) => setPayerType(e.target.value as PayerType)}
+              onChange={(e) => {
+                const chosen = e.target.value as PayerType;
+                setPayerType(chosen);
+                if (admissionTicket && admissionTicket.service !== (chosen === 'BPJS' ? 'ADM_BPJS' : 'ADM_UMUM')) {
+                  setAdmissionTicket(null);
+                }
+              }}
               style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
             >
               <option value="SELF_PAY">Umum / Mandiri (SELF_PAY)</option>
@@ -219,7 +294,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
           <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !admissionTicket || !identityVerified || !sessionId}
               style={{
                 padding: '9px 16px',
                 borderRadius: 6,
@@ -251,7 +326,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
       )}
 
       {canRegister && (
-        <AppointmentReminders token={token} patientId={selectedPatientId} polyclinicId={selectedPoliId} payerType={payerType} />
+        <AppointmentReminders token={token} patientId={selectedPatientId} polyclinicId={selectedPoliId} payerType={payerType} sessionRevision={reloadVersion} />
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -271,6 +346,15 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
         </select>
       </div>
 
+      <label className="my-2 flex flex-wrap items-center gap-2">
+        Sesi antrean poli
+        <select className="rounded border p-2" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)}>
+          <option value="">Semua sesi</option>
+          {[...new Set(queues.flatMap((queue) => queue.clinicSession ?
+            [`${queue.clinicSession.startsAt} · ${queue.clinicSession.practitioner.fullName}`] : []))].map((session) =>
+            <option value={session} key={session}>{session}</option>)}
+        </select>
+      </label>
       {loadingQueues ? (
         <p style={{ color: '#64748b' }}>Memuat antrean poli...</p>
       ) : (
@@ -294,7 +378,11 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                 </td>
               </tr>
             ) : (
-              queues.map((q) => (
+              queues.filter((queue) => !sessionFilter ||
+                `${queue.clinicSession?.startsAt} · ${queue.clinicSession?.practitioner.fullName}` === sessionFilter).map((q) => {
+                const canCall = !q.stage || (Boolean(q.admittedAt) &&
+                  ((q.stage === 'TRIAGE' && roleCode === 'NURSE') || (q.stage === 'DOCTOR' && roleCode === 'DOCTOR')));
+                return (
                 <tr key={q.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                   <td style={{ padding: 8 }}>
                     <strong>{q.displayNumber}</strong>
@@ -302,21 +390,31 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                   <td style={{ padding: 8 }}>
                     <code>{q.registration.registrationNumber}</code>
                   </td>
-                  <td style={{ padding: 8 }}>{q.polyclinic.name}</td>
+                  <td style={{ padding: 8 }}>
+                    {q.polyclinic.name}
+                    {q.clinicSession && <div className="text-xs">{q.clinicSession.startsAt} · {q.clinicSession.practitioner.fullName}</div>}
+                  </td>
                   <td style={{ padding: 8 }}>
                     {q.registration.patient.fullName} (<code>{q.registration.patient.mrn}</code>)
                   </td>
                   <td style={{ padding: 8 }}>{q.registration.payerType}</td>
                   <td style={{ padding: 8 }}>
-                    <code>{q.status}</code>
+                    <code>{q.stage && !q.admittedAt ? 'Menunggu admisi' : q.status}</code>
+                    {q.stage && <div>{q.stage === 'TRIAGE' ? 'Perawat' : 'Dokter'}</div>}
                   </td>
                   <td style={{ padding: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {q.status === 'WAITING' && (
+                    {q.stage && !q.admittedAt && canRegister && q.registration.status !== 'CANCELLED' && (
+                      <button type="button" onClick={() => void handleAdmission(q.registration.id)}>Konfirmasi admisi</button>
+                    )}
+                    {q.stage && canCall && q.status === 'SKIPPED' && (
+                      <button type="button" onClick={() => void handleStatusChange(q.id, 'WAITING')}>Antrekan ulang</button>
+                    )}
+                    {canCall && q.status === 'WAITING' && (
                       <button type="button" onClick={() => void handleStatusChange(q.id, 'CALLED')}>
                         Panggil
                       </button>
                     )}
-                    {(q.status === 'WAITING' || q.status === 'CALLED') && (
+                    {canCall && (q.status === 'CALLED' || (!q.stage && q.status === 'WAITING')) && (
                       <button type="button" onClick={() => void handleStatusChange(q.id, 'IN_SERVICE')}>
                         Layani
                       </button>
@@ -325,19 +423,20 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                       q.registration.encounter?.signedAt && ['DONE', 'SKIPPED'].includes(q.status) && (
                         <button type="button" onClick={() => void handleComplete(q.registration.id)}>Tutup registrasi</button>
                       )}
-                    {q.status === 'IN_SERVICE' && (
+                    {canCall && q.status === 'IN_SERVICE' && q.stage !== 'DOCTOR' && (
                       <button type="button" onClick={() => void handleStatusChange(q.id, 'DONE')}>
-                        Selesai
+                        {q.stage === 'TRIAGE' ? 'Teruskan ke dokter' : 'Selesai'}
                       </button>
                     )}
-                    {(q.status === 'WAITING' || q.status === 'CALLED') && (
+                    {canCall && (q.status === 'WAITING' || q.status === 'CALLED') && (
                       <button type="button" onClick={() => void handleStatusChange(q.id, 'SKIPPED')}>
                         Lewati
                       </button>
                     )}
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

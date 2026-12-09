@@ -4,6 +4,7 @@ import {
   Get,
   Ip,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -17,11 +18,81 @@ import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
 import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
+import { CreateClinicSessionDto, IssueAdmissionTicketDto, UpdateServiceTicketDto, PharmacyLaneDto, CheckInBookingDto } from './dto/queue-flow.dto';
+import { ServiceQueueService } from './service-queue.service';
+import type { QueueService } from './queue-flow';
 
 @Controller('reg')
 
 export class RegController {
-  constructor(private readonly regService: RegService) {}
+  constructor(private readonly regService: RegService, private readonly serviceQueue: ServiceQueueService) {}
+
+  @Get('clinic-sessions')
+  @Roles('ADMIN', 'REGISTRATION')
+  listClinicSessions(@Query('date') date?: string) {
+    return this.regService.listClinicSessions(date);
+  }
+
+  @Get('clinic-doctors')
+  @Roles('ADMIN', 'REGISTRATION')
+  listClinicDoctors() {
+    return this.regService.listClinicDoctors();
+  }
+
+  @Post('clinic-sessions')
+  @Roles('ADMIN', 'REGISTRATION')
+  createClinicSession(@Body() dto: CreateClinicSessionDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.createClinicSession(dto, req.user.sub, ip);
+  }
+
+  @Post('bookings/check-in')
+  @Roles('ADMIN', 'REGISTRATION')
+  checkInBooking(@Body() dto: CheckInBookingDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.checkInBooking(dto.bookingCode, req.user.sub, ip, dto.admissionTicketId);
+  }
+
+  @Patch('registrations/:id/admit')
+  @Roles('ADMIN', 'REGISTRATION')
+  confirmAdmission(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.confirmAdmission(id, req.user.sub, ip);
+  }
+
+  @Get('service-queues/:service')
+  @Roles('ADMIN', 'REGISTRATION', 'CASHIER', 'PHARMACY')
+  listServiceQueue(@Param('service') service: QueueService, @Req() req: AuthenticatedRequest) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.serviceQueue.list(service, req.user.role);
+  }
+
+  @Post('service-queues/admission')
+  @Roles('ADMIN', 'REGISTRATION')
+  issueAdmissionTicket(@Body() dto: IssueAdmissionTicketDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.serviceQueue.issueAdmission(dto, req.user.sub, ip);
+  }
+
+  @Patch('service-queues/tickets/:id')
+  @Roles('ADMIN', 'REGISTRATION', 'CASHIER', 'PHARMACY')
+  updateServiceTicket(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateServiceTicketDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.serviceQueue.update(id, dto, { id: req.user.sub, role: req.user.role }, ip);
+  }
+
+  @Patch('service-queues/tickets/:id/pharmacy-lane')
+  @Roles('ADMIN', 'PHARMACY')
+  classifyPharmacy(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PharmacyLaneDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.serviceQueue.classifyPharmacy(id, dto, req.user.sub, ip);
+  }
+
+  @Get('queue-display')
+  @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'CASHIER', 'PHARMACY')
+  queueDisplay() {
+    return this.serviceQueue.callDisplay();
+  }
 
   @Post('appointments')
   @Roles('ADMIN', 'REGISTRATION')
@@ -41,6 +112,13 @@ export class RegController {
     @Query('polyclinicId') polyclinicId?: string,
   ) {
     return this.regService.listAppointments(date, polyclinicId);
+  }
+
+  @Patch('appointments/:id/cancel')
+  @Roles('ADMIN', 'REGISTRATION')
+  cancelBookedAppointment(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.cancelBookedAppointment(id, req.user.sub, ip);
   }
 
   @Post('appointments/:id/check-in')
@@ -96,10 +174,12 @@ export class RegController {
   @Get('queues')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE')
   listQueues(
+    @Req() req: AuthenticatedRequest,
     @Query('date') date?: string,
     @Query('polyclinicId') polyclinicId?: string,
   ) {
-    return this.regService.listQueues(date, polyclinicId);
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.listQueues(date, polyclinicId, req.user);
   }
 
   @Patch('queues/:id/status')

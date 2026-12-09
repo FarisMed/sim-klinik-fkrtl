@@ -34,3 +34,17 @@ Sebelum implementasi, selesaikan gate parsial dan review independen. Dokumen awa
 | 3 | Pengecualian biaya BPJS | Aktifkan alur penagihan mandiri setelah dasar pembebanan dan kebijakan klinik ditetapkan. Item di luar Fornas memerlukan telaah sebelum keputusan penagihan. |
 
 Untuk UAT berikutnya, gunakan pasien sintetis dan BPJS mock. Cakupan minimum meliputi alur pasien umum sampai bukti pelunasan, penolakan penyerahan sebelum tagihan lunas, alur BPJS tanpa kasir, dan penolakan penyerahan tanpa SEP aktif. Status pengujian paket ini menunggu kesiapan sistem.
+
+
+## Antrean rawat jalan untuk online dan walk-in
+
+| Tahap | Perilaku yang disiapkan |
+|---|---|
+| Jadwal | Petugas membuka sesi dokter dengan kuota gabungan booking dan walk-in. Booking yang dibatalkan sebelum check-in mengembalikan kuota. |
+| Online | Petugas memasukkan kode booking internal atau kode Mobile JKN yang telah dicatat, lalu memverifikasi identitas dan kehadiran. Check-in ulang mengembalikan nomor poli yang sama. |
+| Walk-in | Petugas mengeluarkan nomor loket umum atau BPJS dari dashboard. Nomor dikaitkan pada kunjungan setelah petugas memanggil dan mulai melayani. Pasien yang ternyata sudah punya booking menggunakan jalur check-in booking. |
+| Poli | Setelah admisi, perawat memanggil dan mencatat tanda vital, lalu meneruskan nomor yang sama ke dokter pada sesi yang dituju. Nomor yang terlewat bisa diantrekan ulang. |
+| Pasca pemeriksaan | Final Sign menutup tahap dokter, membuka antrean kasir untuk pasien umum dan membuat tiket farmasi untuk resep aktif. Farmasi memverifikasi resep dan memilih racikan atau non-racikan. Penyerahan menutup tiket farmasi. Kasir menutup tiket saat tagihan lunas. |
+| Monitor | Layar panggilan di dashboard memperlihatkan nomor antrean dan tujuan, tanpa nama, nomor rekam medis, atau nomor SEP. |
+
+Alur antrean baru diterapkan saat registrasi dikaitkan ke sesi dokter. Registrasi lama tanpa sesi mempertahankan alur lama. Integrasi Mobile JKN live, APM/fingerprint, cetak SEP otomatis, antrean lab/radiologi, dan Surat Kontrol berada di tahap berikutnya. Penanda SEP mock tetap untuk data sintetis. Berlakukan migrasi antrean bersama versi API dan web baru pada saat lingkungan siap. Pengujian paket antrean belum dijalankan.

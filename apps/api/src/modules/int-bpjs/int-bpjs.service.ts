@@ -216,6 +216,16 @@ export class IntBpjsService {
           updatedBy: actorId,
         },
       });
+      if (outpatient && registration.isDummy && registration.registrationDate.getTime() === sepDateOnly.getTime()) {
+        const now = new Date();
+        const admitted = await tx.regQueue.updateMany({
+          where: { registrationId: registration.id, stage: { not: null }, admittedAt: null },
+          data: { admittedAt: now, readyAt: now },
+        });
+        if (admitted.count > 0) await tx.regServiceTicket.updateMany({
+          where: { registrationId: registration.id, service: 'ADM_BPJS', status: 'IN_SERVICE' }, data: { status: 'DONE' },
+        });
+      }
       await this.auditService.record({
         actorId,
         moduleCode: 'INT-BPJS',
@@ -285,6 +295,19 @@ export class IntBpjsService {
           updatedBy: actorId,
         },
       });
+      if (sep.jenisPelayanan === 'RJTL') {
+        const cleared = await tx.regQueue.updateMany({
+          where: {
+            registrationId: sep.registrationId, stage: { not: null },
+            registration: { payerType: 'BPJS', registrationDate: sep.sepDate, status: { in: ['REGISTERED', 'IN_PROGRESS'] } },
+          },
+          data: { admittedAt: null, readyAt: null },
+        });
+        if (cleared.count > 0) await tx.regServiceTicket.updateMany({
+          where: { registrationId: sep.registrationId, service: 'PHARMACY', status: { in: ['CALLED', 'IN_SERVICE'] } },
+          data: { status: 'WAITING', calledAt: null },
+        });
+      }
       await this.auditService.record({
         actorId,
         moduleCode: 'INT-BPJS',

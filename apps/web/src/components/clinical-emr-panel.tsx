@@ -3,7 +3,7 @@
 import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
-import { fetchQueues, QueueItem } from '../lib/reg-api';
+import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
 import type { MedicineItem } from '../lib/pha-api';
 import { EncounterPrescriptionForm } from './encounter-prescription-form';
 import {
@@ -66,11 +66,31 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const selectedQueue = queues.find((q) => q.registration.id === selectedRegId) ?? null;
+  const canRecord = Boolean(selectedQueue && (!selectedQueue.stage || selectedQueue.status === 'IN_SERVICE'));
+
+  async function changeSelectedQueue(status: QueueStatus) {
+    if (!selectedQueue || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await updateQueueStatus(token, selectedQueue.id, status);
+      await loadQueues();
+      if (status === 'DONE' && selectedQueue.stage === 'TRIAGE') {
+        setSelectedRegId('');
+        setSuccessMsg('Pasien diteruskan ke antrean dokter.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Antrean tidak dapat diperbarui.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const loadQueues = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await fetchQueues(token, todayStr);
+      const list = (await fetchQueues(token, todayStr)).filter((item) => !item.stage ||
+        (roleCode === 'NURSE' ? item.stage === 'TRIAGE' : item.stage === 'DOCTOR'));
       setQueues(list);
       if (!selectedRegId && list.length > 0) {
         setSelectedRegId(list[0].registration.id);
@@ -80,7 +100,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     } finally {
       setLoading(false);
     }
-  }, [token, todayStr, selectedRegId]);
+  }, [token, todayStr, selectedRegId, roleCode]);
 
   useEffect(() => {
     void loadQueues();
@@ -128,7 +148,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
       return;
     }
 
-    if (loadedRegistrationId !== selectedRegId) return;
+    if (loadedRegistrationId !== selectedRegId || !canRecord) return;
     const form = new FormData(e.currentTarget);
     setSaving(true);
     setError(null);
@@ -187,7 +207,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   }
 
   async function handleFinalSign() {
-    if (!encounter || !canSign || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
+    if (!encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -263,6 +283,17 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         </label>
       </div>
 
+      {selectedQueue?.stage && selectedQueue.admittedAt && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <strong>{selectedQueue.stage === 'TRIAGE' ? 'Antrean perawat' : 'Antrean dokter'} · {selectedQueue.displayNumber}</strong>
+          {selectedQueue.status === 'WAITING' && <button type="button" disabled={saving} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('CALLED')}>Panggil</button>}
+          {selectedQueue.status === 'CALLED' && <button type="button" disabled={saving} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('IN_SERVICE')}>Mulai pelayanan</button>}
+          {selectedQueue.status === 'CALLED' && <button type="button" disabled={saving} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('SKIPPED')}>Lewati</button>}
+          {selectedQueue.status === 'SKIPPED' && <button type="button" disabled={saving} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('WAITING')}>Antrekan ulang</button>}
+          {selectedQueue.stage === 'TRIAGE' && selectedQueue.status === 'IN_SERVICE' &&
+            <button type="button" disabled={saving || unsavedClinical || !canRecord} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('DONE')}>Teruskan ke dokter</button>}
+        </div>
+      )}
       {selectedQueue && (
         <div
           style={{
@@ -531,7 +562,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
-                    disabled={saving || sendingPrescription || loadedRegistrationId !== selectedRegId}
+                    disabled={saving || sendingPrescription || !canRecord || loadedRegistrationId !== selectedRegId}
                     style={{
                       padding: '9px 16px',
                       borderRadius: 6,
@@ -566,7 +597,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                 />
                 <button
                   type="button"
-                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical}
+                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical || !canRecord}
                   onClick={() => void handleFinalSign()}
                   className="rounded-md bg-green-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 >

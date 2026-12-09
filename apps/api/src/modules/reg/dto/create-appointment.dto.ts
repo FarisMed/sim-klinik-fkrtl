@@ -1,6 +1,15 @@
 import { IsDateString, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 
 export class CreateAppointmentDto {
+  @IsOptional()
+  @IsUUID()
+  clinicSessionId?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  externalBookingCode?: string;
+
   @IsUUID()
   patientId!: string;
 

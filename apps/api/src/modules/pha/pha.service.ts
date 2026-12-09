@@ -1,3 +1,4 @@
+import { ACTIVE_OUTPATIENT_SEP, assertAdmitted, hasPaidPrescription } from '../reg/queue-flow';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate, clinicDayStart, DAY_MS } from '../../clinic-date';
 import {
@@ -58,15 +59,6 @@ const PRESCRIPTION_INCLUDE = {
     orderBy: { createdAt: 'asc' as const },
   },
 };
-
-const ACTIVE_OUTPATIENT_SEP = {
-  status: 'ACTIVE',
-  jenisPelayanan: 'RJTL',
-  OR: [
-    { bridgeMode: 'LIVE_BPJS' },
-    { bridgeMode: 'SANDBOX_MOCK', registration: { isDummy: true } },
-  ],
-} satisfies Prisma.BpjsSepRecordWhereInput;
 
 type PrescriptionReleaseStatus = 'READY' | 'RME_PENDING' | 'SEP_PENDING' | 'PAYMENT_PENDING' | 'CLOSED';
 
@@ -385,7 +377,7 @@ export class PhaService {
       await lockClinicVisit(tx, locator.registrationId);
       const encounter = await tx.clnEncounter.findUnique({
         where: { id: dto.encounterId },
-        include: { registration: true },
+        include: { registration: { include: { queue: true } } },
       });
       if (!encounter) throw new NotFoundException('Encounter klinis tidak ditemukan');
       if (encounter.practitionerId !== actorId || !await tx.coreUser.findFirst({
@@ -414,6 +406,13 @@ export class PhaService {
       }
       if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
         throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
+      }
+      if (encounter.registration.queue?.stage) {
+        const queue = encounter.registration.queue;
+        await assertAdmitted(tx, encounter.registration, queue);
+        if (queue.stage !== 'DOCTOR' || queue.status !== 'IN_SERVICE') {
+          throw new ConflictException('Mulai pelayanan dokter sebelum menerbitkan resep.');
+        }
       }
       const medicineIds = [...new Set(dto.items.map((item) => item.medicineId))];
       const medicines = await tx.phaMedicine.findMany({ where: { id: { in: medicineIds }, isActive: true } });
@@ -483,15 +482,18 @@ export class PhaService {
       },
       take: 100,
       orderBy: { createdAt: 'desc' },
-      include: PRESCRIPTION_INCLUDE,
+      include: {
+        ...PRESCRIPTION_INCLUDE,
+        serviceTicket: showReleaseStatus ? { select: { displayNumber: true, status: true, lane: true } } : false,
+      },
     });
     if (!showReleaseStatus || !prescriptions.length) return prescriptions;
     const registrationIds = [...new Set(prescriptions.map((rx) => rx.encounter.registration.id))];
     const registrations = await this.prisma.regRegistration.findMany({
       where: { id: { in: registrationIds } },
       select: {
-        id: true, status: true, payerType: true, careType: true,
-        bpjsSepRecords: { where: ACTIVE_OUTPATIENT_SEP, select: { id: true }, take: 1 },
+        id: true, status: true, payerType: true, careType: true, registrationDate: true,
+        bpjsSepRecords: { where: ACTIVE_OUTPATIENT_SEP, select: { sepDate: true } },
         invoices: {
           where: { status: 'PAID', remainingAmount: 0 },
           select: { items: { where: { referenceType: 'PHA_PRESCRIPTION_ITEM' }, select: { referenceId: true } } },
@@ -507,7 +509,7 @@ export class PhaService {
       const releaseStatus = registration
         ? this.prescriptionReleaseStatus(
           rx.status, rx.encounter.status, registration,
-          registration.bpjsSepRecords.length > 0,
+          registration.bpjsSepRecords.some((record) => record.sepDate.getTime() === registration.registrationDate.getTime()),
           rx.items.length > 0 && rx.items.every((item) => registration.paidItemIds.has(item.id)),
         )
         : 'CLOSED';
@@ -578,6 +580,9 @@ export class PhaService {
       const result = await tx.phaPrescription.update({
         where: { id }, data: { status: 'CANCELLED', cancelReason: cleanReason, updatedBy: actorId }, include: PRESCRIPTION_INCLUDE,
       });
+      await tx.regServiceTicket.updateMany({
+        where: { prescriptionId: id }, data: { status: 'CANCELLED' },
+      });
       await this.audit(tx, {
         actorId, action: 'PRESCRIPTION_CANCEL', entityType: 'PhaPrescription', entityId: id,
         metadata: { prescriptionNumber: existing.prescriptionNumber, reasonCode: 'PRESCRIPTION_CANCELLED' }, ipAddress: ip,
@@ -609,18 +614,14 @@ export class PhaService {
       const isOutpatient = registration.careType === 'OUTPATIENT';
       const sep = isOutpatient && registration.payerType === 'BPJS'
         ? await tx.bpjsSepRecord.findFirst({
-          where: { ...ACTIVE_OUTPATIENT_SEP, registrationId: registration.id }, select: { id: true },
+          where: { ...ACTIVE_OUTPATIENT_SEP, registrationId: registration.id, sepDate: registration.registrationDate }, select: { id: true },
         })
         : null;
-      const paidInvoice = isOutpatient && registration.payerType === 'SELF_PAY'
-        ? await tx.bilInvoice.findFirst({
-          where: { registrationId: registration.id, status: 'PAID', remainingAmount: 0 },
-          select: { items: { where: { referenceType: 'PHA_PRESCRIPTION_ITEM' }, select: { referenceId: true } } },
-        })
-        : null;
-      const paidItems = new Set(paidInvoice?.items.map((item) => item.referenceId));
+      const paid = isOutpatient && registration.payerType === 'SELF_PAY'
+        ? await hasPaidPrescription(tx, registration.id, rx.items.map((item) => item.id))
+        : false;
       const releaseStatus = this.prescriptionReleaseStatus(
-        rx.status, rx.encounter.status, registration, Boolean(sep), rx.items.every((item) => paidItems.has(item.id)),
+        rx.status, rx.encounter.status, registration, Boolean(sep), paid,
       );
       if (releaseStatus !== 'READY') {
         const reasons = {
@@ -630,6 +631,13 @@ export class PhaService {
           PAYMENT_PENDING: 'Tagihan yang mencakup resep ini harus lunas sebelum obat diserahkan.',
         };
         throw new ConflictException(reasons[releaseStatus]);
+      }
+
+      const stationTicket = await tx.regServiceTicket.findUnique({
+        where: { prescriptionId }, select: { id: true, status: true, lane: true },
+      });
+      if (stationTicket && (stationTicket.status !== 'IN_SERVICE' || !stationTicket.lane)) {
+        throw new ConflictException('Pilih jalur resep dan mulai pelayanan antrean farmasi sebelum penyerahan.');
       }
 
       // Lock medicine rows in a stable order. Stock receipt and adjustment also lock these rows.
@@ -679,6 +687,7 @@ export class PhaService {
           items: rx.items.map((item) => ({ medicineId: item.medicineId, quantity: item.quantity, subtotal: item.subtotal.toString() })),
         }, ipAddress: ip,
       });
+      if (stationTicket) await tx.regServiceTicket.update({ where: { id: stationTicket.id }, data: { status: 'DONE' } });
       if (!isOutpatient || registration.payerType !== 'SELF_PAY') {
         await this.billing.reconcileDispensing(tx, registration, actorId, ip);
       }
