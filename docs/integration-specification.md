@@ -265,13 +265,27 @@ Konfigurasi berada di environment server API. Contoh nama variabel tersedia di `
 - **SATUSEHAT.** OAuth client credentials server-to-server dan pencarian IHS pasien melalui MPI. Worker membaca NIK dari pasien lokal yang dirujuk, lalu menyimpan pemetaan jika hasil tunggal dan konsisten. Pencarian tidak membuat resource Patient baru. Kecocokan IHS yang meragukan masuk penelaahan.
 - **Outbox.** Payload baru terikat ke target, profil, URL, dan akun organisasi. Event yang pasti bisa dicoba ulang memakai jeda bertahap. Respons tulis yang ambigu atau lease yang kedaluwarsa diberi status `NEEDS_REVIEW` untuk rekonsiliasi. Panel kesiapan hanya memeriksa konfigurasi lokal.
 
+### Uji adapter dengan API tiruan HTTPS
+
+Jalankan `npm --prefix apps/api run test:bridging` setelah migrasi pada PostgreSQL lokal dengan nama database berakhiran `_test`. Tes memerlukan Node.js sesuai `.nvmrc` dan OpenSSL. Suite `test:integration` juga menjalankannya.
+
+Tes membuka server HTTPS sementara di loopback, menghasilkan sertifikat dan kredensial sintetis, lalu mengirim permintaan dari aplikasi melalui jalur jaringan. Profil BPJS DEV dan SATUSEHAT STAGING dipakai untuk menjalankan adapter dan worker. Pengalihan SATUSEHAT ke API tiruan hanya berlaku di proses tes. Permintaan HTTP dari tes dibatasi ke kedua server lokal.
+
+| Adapter | Skenario uji |
+|---|---|
+| VClaim | Validasi HMAC, dekripsi AES-256-CBC dan dekompresi LZ-String untuk respons peserta, penanganan penolakan rujukan, dan pemblokiran penerbitan SEP pada mode eksternal. |
+| Antrean BPJS | Task berurutan, duplikasi permintaan tidak membuat baris baru, HTTP 429 diulang, dan HTTP 503 untuk operasi tulis masuk `NEEDS_REVIEW`. |
+| SATUSEHAT | OAuth2 client credentials, perbarui token saat HTTP 401, baca Bundle Patient, dan simpan pemetaan IHS dari hasil tunggal. |
+
+UAT dengan endpoint resmi masih diperlukan untuk memverifikasi kontrak penyedia, kredensial, jaringan, dan kebijakan fasilitas.
+
 ### Dependensi sebelum koneksi produksi
 
 1. Gunakan database terpisah untuk pengujian dan produksi. Profil nonproduksi pada worker hanya memproses data sintetis. Profil produksi menolak event untuk data bertanda dummy.
 2. Konfirmasi hostname, whitelist IP keluar, dan ketentuan sertifikat dengan penyedia. API masuk untuk Mobile JKN memerlukan setup endpoint HTTPS, autentikasi, dan persetujuan jaringan tersendiri. Menyimpan URL provider tidak membuka endpoint masuk.
 3. Gunakan katalog resmi yang diberikan BPJS cabang untuk melengkapi penerbitan dan pembatalan SEP, pemicu Task ID otomatis, callback Mobile JKN, serta operasi Aplicares.
 4. Validasi resource, referensi ID dan terminologi sesuai playbook SATUSEHAT sebelum mengaktifkan pengiriman klinis. Bundle lokal bertanda simulasi tetap disimpan lokal dan tidak dikirim worker ini.
-5. Migrasi `20261209010000_bpjs_booking_task_key` memperbarui indeks task antrean dan diperlukan sebelum worker dipakai. Pengujian, aktivasi worker pada server, dan migrasi belum dijalankan.
+5. Migrasi `20261209010000_bpjs_booking_task_key` memperbarui indeks task antrean dan diperlukan sebelum worker dipakai. Migrasi telah diverifikasi pada PostgreSQL lokal dengan data sintetis. Aktivasi worker pada server memerlukan UAT penyedia.
 
 Rujukan penyedia:
 

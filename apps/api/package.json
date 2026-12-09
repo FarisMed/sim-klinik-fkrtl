@@ -7,7 +7,8 @@
     "start:dev": "node --watch -r ts-node/register src/main.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate:deploy": "prisma migrate deploy",
-    "test:integration": "ts-node test/integration-core-pat-reg-cln.ts && ts-node test/integration-modules.ts",
+    "test:integration": "ts-node test/integration-core-pat-reg-cln.ts && ts-node test/integration-modules.ts && npm run test:bridging",
+    "test:bridging": "ts-node test/integration-bridging.ts",
     "prisma:seed": "prisma db seed"
   },
   "prisma": {
