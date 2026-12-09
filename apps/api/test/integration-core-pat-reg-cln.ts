@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { PrismaClient } from '@prisma/client';
+import { strFromU8, unzipSync } from 'fflate';
 import * as bcrypt from 'bcryptjs';
 import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -27,6 +28,8 @@ if (
 // Secret default ini hanya untuk proses test lokal/CI yang dibatasi ke database *_test.
 process.env.JWT_SECRET ??= 'integration-test-only-secret-never-use-outside-disposable-test';
 process.env.BPJS_BRIDGE_MODE = 'SANDBOX_MOCK';
+process.env.SATUSEHAT_ENVIRONMENT = 'OFF';
+process.env.INTEGRATION_WORKER_ENABLED = 'false';
 process.env.CORS_ALLOWED_ORIGINS = 'https://clinic.example.test';
 process.env.TRUSTED_PROXY_CIDRS = '';
 
@@ -42,6 +45,8 @@ const loginThrottleKeys: string[] = [];
 let clinicUnitId: string | undefined;
 const patientIds: string[] = [];
 const appointmentIds: string[] = [];
+const clinicSessionIds: string[] = [];
+const admissionTicketIds: string[] = [];
 let encounterId: string | undefined;
 let medicineId: string | undefined;
 let app: NestExpressApplication | undefined;
@@ -133,10 +138,6 @@ async function cleanup() {
   if (encounterId) {
     await prisma.clnEncounter.deleteMany({ where: { id: encounterId } });
   }
-  if (medicineId) {
-    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
-    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
-  }
   if (registrationIds.length) {
     await prisma.bpjsSepRecord.deleteMany({ where: { registrationId: { in: registrationIds } } });
     await prisma.bpjsQueueTask.deleteMany({ where: { registrationId: { in: registrationIds } } });
@@ -146,6 +147,16 @@ async function cleanup() {
   }
   if (appointmentIds.length) {
     await prisma.regAppointment.deleteMany({ where: { id: { in: appointmentIds } } });
+  }
+  if (medicineId) {
+    await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
+    await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
+  }
+  if (admissionTicketIds.length) {
+    await prisma.regServiceTicket.deleteMany({ where: { id: { in: admissionTicketIds } } });
+  }
+  if (clinicSessionIds.length) {
+    await prisma.regClinicSession.deleteMany({ where: { id: { in: clinicSessionIds } } });
   }
   if (patientIds.length) {
     await prisma.intOutboxEvent.deleteMany({ where: { aggregateId: { in: patientIds } } });
@@ -1150,6 +1161,174 @@ async function run() {
       'API pembayaran mewajibkan idempotency key',
     );
     assert.equal(await prisma.bilPayment.count({ where: { invoiceId: invoice.id } }), 0);
+
+    const session = expectStatus(await api('/reg/clinic-sessions', {
+      method: 'POST', token: registrationToken,
+      body: { polyclinicId: clinic.id, practitionerId: doctor.id, sessionDate: registrationDate,
+        startsAt: '07:00', endsAt: '11:00', capacity: 2 },
+    }), 201, 'sesi poli untuk dua jalur masuk');
+    clinicSessionIds.push(session.id);
+
+    const updateTicket = (id: string, token: string, status: string) =>
+      api('/reg/service-queues/tickets/' + id, { method: 'PATCH', token, body: { status } });
+    const admission = expectStatus(await api('/reg/service-queues/admission', {
+      method: 'POST', token: registrationToken, body: { requestId: randomUUID(), service: 'ADM_UMUM' },
+    }), 201, 'tiket loket umum');
+    admissionTicketIds.push(admission.id);
+    expectStatus(await updateTicket(admission.id, registrationToken, 'CALLED'), 200, 'panggilan loket');
+    expectStatus(await updateTicket(admission.id, registrationToken, 'IN_SERVICE'), 200, 'layanan loket');
+
+    const makePatient = async (payer: string) => {
+      const person = expectStatus(await api('/pat/patients', {
+        method: 'POST', token: registrationToken,
+        body: { fullName: 'Dummy Queue ' + payer + ' ' + suffix, gender: 'UNKNOWN', birthDate: '2000-01-01' },
+      }), 201, 'pasien sintetis untuk alur antrean');
+      patientIds.push(person.id);
+      return person;
+    };
+    const generalPatient = await makePatient('UMUM');
+    const general = expectStatus(await register(registrationToken, {
+      ...registrationPayload, patientId: generalPatient.id, clinicSessionId: session.id,
+      admissionTicketId: admission.id, identityVerified: true,
+    }), 201, 'pasien umum dari loket ke poli');
+    registrationIds.push(general.id);
+    assert.equal((await prisma.regServiceTicket.findUniqueOrThrow({ where: { id: admission.id } })).status, 'DONE');
+
+    const bpjsPatient = await makePatient('BPJS');
+    const bookingCode = 'JKN-' + suffix;
+    const booking = expectStatus(await api('/reg/appointments', {
+      method: 'POST', token: registrationToken,
+      body: { patientId: bpjsPatient.id, polyclinicId: clinic.id, scheduledDate: registrationDate,
+        clinicSessionId: session.id, bookingSource: 'MOBILE_JKN', externalBookingCode: bookingCode, payerType: 'BPJS' },
+    }), 201, 'booking Mobile JKN sintetis');
+    appointmentIds.push(booking.id);
+    const checkIn = () => api('/reg/bookings/check-in', { method: 'POST', token: registrationToken, body: { bookingCode } });
+    const bpjs = expectStatus(await checkIn(), 201, 'check-in booking BPJS');
+    registrationIds.push(bpjs.id);
+    assert.equal(expectStatus(await checkIn(), 201, 'check-in ulang menggunakan antrean yang sama').queue.id, bpjs.queue.id);
+
+    const updateClinicQueue = (id: string, token: string, status: string) =>
+      api('/reg/queues/' + id + '/status', { method: 'PATCH', token, body: { status } });
+    expectStatus(await updateClinicQueue(bpjs.queue.id, nurseToken, 'CALLED'), 409, 'BPJS menunggu SEP sebelum dipanggil');
+    const sep = expectStatus(await api('/int-bpjs/seps', {
+      method: 'POST', token: registrationToken,
+      body: { registrationId: bpjs.id, noKartu: '0000000000123', poliTujuan: clinic.code },
+    }), 201, 'SEP simulasi untuk kunjungan sintetis');
+    assert.equal(sep.status, 'ACTIVE');
+
+    const readiness = expectStatus(await api('/integrations/readiness', { token: adminToken }), 200, 'status konfigurasi bridging');
+    assert.equal(readiness.verification, 'CONFIGURATION_ONLY');
+    assert.equal(readiness.workerEnabled, false);
+    assert.equal(readiness.bpjs.mode, 'SANDBOX_MOCK');
+    assert.equal(readiness.satusehat.environment, 'OFF');
+
+    const taskTimestamp = Date.now();
+    const sendBpjsTask = async (taskId: number) => expectStatus(await api('/int-bpjs/antrean/task', {
+      method: 'POST', token: registrationToken,
+      body: { registrationId: bpjs.id, taskId, timestampMs: taskTimestamp + taskId },
+    }), 201, 'Task ID BPJS simulasi ' + taskId);
+    const firstTask = await sendBpjsTask(1);
+    const secondTask = await sendBpjsTask(2);
+    assert.equal(firstTask.kodeBooking, bookingCode);
+    assert.equal(firstTask.syncStatus, 'MOCK_ONLY');
+    assert.notEqual(firstTask.id, secondTask.id);
+    assert.equal(secondTask.kodeBooking, bookingCode);
+    assert.equal((await sendBpjsTask(2)).id, secondTask.id, 'pengiriman ulang memakai Task ID yang sama');
+
+
+    let paidInvoiceNumber = '';
+    for (const [visit, lane] of [[general, 'NON_COMPOUND'], [bpjs, 'COMPOUND']]) {
+      const step = async (token: string, status: string) =>
+        expectStatus(await updateClinicQueue(visit.queue.id, token, status), 200, 'tahap antrean poli ' + status);
+      await step(nurseToken, 'CALLED');
+      await step(nurseToken, 'IN_SERVICE');
+      expectStatus(await api('/cln/encounters', {
+        method: 'POST', token: nurseToken, body: { registrationId: visit.id, vitalSign: { heartRate: 80 } },
+      }), 201, 'perawat mencatat tanda vital');
+      const handedOff = await step(nurseToken, 'DONE');
+      assert.equal(handedOff.stage, 'DOCTOR');
+      assert.equal(handedOff.status, 'WAITING');
+      await step(doctorToken, 'CALLED');
+      await step(doctorToken, 'IN_SERVICE');
+
+      const record = expectStatus(await api('/cln/encounters', {
+        method: 'POST', token: doctorToken, body: { registrationId: visit.id, subjective: 'Dummy flow',
+          diagnoses: [{ icd10Code: 'J06.9', icd10Name: 'Dummy diagnosis', diagnosisType: 'PRIMARY' }] },
+      }), 201, 'dokter mencatat SOAP dan diagnosis');
+      const rx = expectStatus(await api('/pha/prescriptions', {
+        method: 'POST', token: doctorToken, body: { encounterId: record.id,
+          items: [{ medicineId: medicine.id, quantity: 1, dosageSigna: 'Dummy only' }] },
+      }), 201, 'dokter membuat e-resep');
+      const rxList = expectStatus(await api('/pha/prescriptions?visitId=' + visit.id, { token: pharmacyToken }),
+        200, 'pencarian resep dari barcode kunjungan');
+      assert.ok(rxList.some((entry: { id: string }) => entry.id === rx.id));
+
+      const signed = expectStatus(await api('/cln/encounters/' + record.id + '/sign', {
+        method: 'POST', token: doctorToken, headers: { 'If-Match': record.updatedAt },
+      }), 201, 'final sign mengunci RME');
+      assert.equal(signed.status, 'SIGNED');
+      const pharmacyTickets = expectStatus(await api('/reg/service-queues/PHARMACY', { token: pharmacyToken }), 200, 'antrean farmasi');
+      const pharmacyTicket = pharmacyTickets.find((ticket: { prescriptionId: string }) => ticket.prescriptionId === rx.id);
+      assert.ok(pharmacyTicket);
+      expectStatus(await api('/pha/prescriptions/' + rx.id + '/verify', {
+        method: 'POST', token: pharmacyToken,
+      }), 201, 'farmasi dapat menyiapkan obat');
+      expectStatus(await api('/reg/service-queues/tickets/' + pharmacyTicket.id + '/pharmacy-lane', {
+        method: 'PATCH', token: pharmacyToken, body: { lane },
+      }), 200, 'farmasi menentukan jalur ' + lane);
+      const cashierTickets = expectStatus(await api('/reg/service-queues/CASHIER', { token: cashierToken }), 200, 'antrean kasir');
+      const cashierTicket = cashierTickets.find((ticket: { registrationId: string }) => ticket.registrationId === visit.id);
+
+      if (visit.id === general.id) {
+        assert.ok(cashierTicket);
+        expectStatus(await updateTicket(pharmacyTicket.id, pharmacyToken, 'CALLED'), 409, 'farmasi menunggu pembayaran pasien umum');
+        expectStatus(await updateTicket(cashierTicket.id, cashierToken, 'CALLED'), 200, 'panggilan kasir');
+        expectStatus(await updateTicket(cashierTicket.id, cashierToken, 'IN_SERVICE'), 200, 'layanan kasir');
+        const invoice = expectStatus(await api('/bil/invoices/generate', {
+          method: 'POST', token: cashierToken, body: { registrationId: visit.id, registrationFee: 100 },
+        }), 201, 'tagihan pasien umum mencakup obat');
+        expectStatus(await api('/bil/invoices/' + invoice.id + '/payments', {
+          method: 'POST', token: cashierToken,
+          body: { paymentMethod: 'CASH', idempotencyKey: randomUUID(), amount: Number(invoice.totalAmount) },
+        }), 201, 'pelunasan kasir');
+        paidInvoiceNumber = invoice.invoiceNumber;
+        assert.equal((await prisma.bilInvoice.findUniqueOrThrow({ where: { id: invoice.id } })).status, 'PAID');
+      } else {
+        assert.equal(cashierTicket, undefined, 'pasien BPJS langsung ke farmasi');
+        assert.equal(await prisma.bilInvoice.count({ where: { registrationId: visit.id } }), 0);
+      }
+
+      expectStatus(await updateTicket(pharmacyTicket.id, pharmacyToken, 'CALLED'), 200, 'panggilan farmasi');
+      expectStatus(await updateTicket(pharmacyTicket.id, pharmacyToken, 'IN_SERVICE'), 200, 'layanan farmasi');
+      const dispensed = expectStatus(await api('/pha/prescriptions/' + rx.id + '/dispense', {
+        method: 'POST', token: pharmacyToken,
+      }), 201, 'farmasi menyerahkan obat');
+      assert.equal(dispensed.status, 'DISPENSED');
+      assert.equal((await prisma.regServiceTicket.findUniqueOrThrow({ where: { id: pharmacyTicket.id } })).status, 'DONE');
+    }
+
+    const financePath = '/finance/exports/csv?from=' + registrationDate + '&to=' + registrationDate;
+    const download = async (scope: string, token: string) => {
+      const response = await fetch(baseUrl + financePath + '&scope=' + scope, { headers: { Authorization: 'Bearer ' + token } });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /application\/zip/);
+      const archive = unzipSync(new Uint8Array(await response.arrayBuffer()));
+      return Object.fromEntries(Object.entries(archive).map(([name, content]) => [name, strFromU8(content)]));
+    };
+    expectStatus(await api(financePath + '&scope=SYNTHETIC', { token: cashierToken }), 403, 'ekspor Finance terbatas untuk ADMIN');
+    const finance = await download('SYNTHETIC', adminToken);
+    const repeatedFinance = await download('SYNTHETIC', adminToken);
+    assert.deepEqual(Object.keys(finance).sort(), ['control.csv', 'invoice_lines.csv', 'invoices.csv', 'payments.csv', 'stock.csv']);
+    for (const dataset of ['invoices.csv', 'invoice_lines.csv', 'payments.csv', 'stock.csv']) {
+      assert.equal(finance[dataset], repeatedFinance[dataset], 'ekspor ulang mempertahankan ID dan isi transaksi');
+    }
+    for (const dataset of ['invoices.csv', 'invoice_lines.csv', 'payments.csv']) {
+      assert.ok(finance[dataset].includes(paidInvoiceNumber));
+    }
+    assert.ok(finance['stock.csv'].includes('OUT_DISPENSE'));
+    assert.ok(!Object.values(finance).some((csv) => csv.includes(generalPatient.fullName) || csv.includes(bpjsPatient.fullName)));
+    assert.ok(!(await download('OPERATIONAL', adminToken))['payments.csv'].includes(paidInvoiceNumber));
+    console.log('PASS: alur walk-in umum dan booking BPJS → poli → kasir sesuai penjamin → farmasi serta ZIP Finance sintetis.');
 
     const auditLogs = expectStatus(
       await api('/core/audit-logs?limit=200', { token: adminToken }),

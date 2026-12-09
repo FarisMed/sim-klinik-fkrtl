@@ -9,6 +9,7 @@ import {
   fetchAuditLogs,
   fetchClinicUnits,
 } from '../lib/core-api';
+import { fetchMedicines, type MedicineItem } from '../lib/pha-api';
 import { canAccess } from '../lib/dashboard-access';
 import { useCoreSession } from '../lib/use-core-session';
 import { PatientPanel } from '../components/patient-panel';
@@ -23,8 +24,10 @@ export default function HomePage() {
   const user = session?.user;
   const contextKey = session && JSON.stringify([session.sessionId, session.user.id, session.user.roleCode]);
   const [unitData, setUnits] = useState<{ contextKey: string; rows: ClinicUnit[] }>();
+  const [medicineData, setMedicineData] = useState<{ contextKey: string; rows: MedicineItem[] }>();
   const [auditData, setLogs] = useState<{ contextKey: string; rows: AuditLogItem[] }>();
   const units = unitData?.contextKey === contextKey ? unitData?.rows ?? [] : [];
+  const medicines = medicineData?.contextKey === contextKey ? medicineData?.rows ?? [] : [];
   const logs = auditData?.contextKey === contextKey ? auditData?.rows ?? [] : [];
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -46,11 +49,17 @@ export default function HomePage() {
   useEffect(() => {
     setUnits(undefined);
     setLogs(undefined);
+    setMedicineData(undefined);
     if (!token || !contextKey || !canAccess(user?.roleCode, 'overview')) return;
     let active = true;
     void fetchClinicUnits(token)
       .then((data) => { if (active) setUnits({ contextKey, rows: data }); })
       .catch(() => { if (active) setError('Gagal memuat daftar unit layanan.'); });
+    if (user?.roleCode === 'DOCTOR') {
+      void fetchMedicines(token)
+        .then((rows) => { if (active) setMedicineData({ contextKey, rows }); })
+        .catch(() => { if (active) setError('Gagal memuat katalog obat.'); });
+    }
     if (canAccess(user?.roleCode, 'audit')) {
       void fetchAuditLogs(token, 15)
         .then((data) => { if (active) setLogs({ contextKey, rows: data }); })
@@ -167,7 +176,7 @@ export default function HomePage() {
             </div>
           </section>
 
-          {token && canAccess(user.roleCode, 'clinical') && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} />}
+          {token && canAccess(user.roleCode, 'clinical') && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} medicines={medicines} />}
 
           {token && canAccess(user.roleCode, 'registration') && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
 

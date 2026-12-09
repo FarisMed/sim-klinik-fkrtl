@@ -25,6 +25,55 @@ async function readOnly(prisma, check) {
   }, { isolationLevel: 'RepeatableRead', timeout: 15000 });
 }
 
+async function verifyFinanceMigration(tx, directory) {
+  const migration = readFileSync(join(directory, 'prisma', 'migrations', '20261209020000_finance_csv_events', 'migration.sql'), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const routines = [...migration.matchAll(
+    /^CREATE FUNCTION (\w+)\(([\s\S]*?)\) RETURNS (\w+)\s+LANGUAGE (\w+)( STABLE)? AS \$\$([\s\S]*?)\$\$;/gm,
+  )].map(([, name, params, returns, language, stable, source]) => ({
+    name, returns, language: language.toLowerCase(), source: source.trim(), volatility: stable ? 's' : 'v',
+    arguments: params.trim() ? params.split(',').map((parameter) => {
+      const type = parameter.trim().split(/\s+/)[1];
+      if (type.startsWith('bil_') || type.startsWith('pha_')) return `public.${type}`;
+      return type === 'timestamp' ? 'timestamp without time zone' : type;
+    }).join(', ') : '',
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  const triggers = [...migration.matchAll(
+    /^CREATE TRIGGER (\w+) AFTER ([A-Z ]+) ON (\w+)\s+FOR EACH ROW EXECUTE FUNCTION (\w+)\(\);/gm,
+  )].map(([, name, events, table, routine]) => {
+    const eventBits = { INSERT: 4, UPDATE: 16, DELETE: 8 };
+    return { name, table, routine, type: 1 + events.split(' OR ').reduce((bits, event) => bits + eventBits[event], 0) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  if (routines.length !== 10 || triggers.length !== 4) reject();
+
+  const existingRoutines = await tx.$queryRaw`
+    SELECT p.proname AS name, pg_catalog.oidvectortypes(p.proargtypes) AS arguments,
+           pg_catalog.format_type(p.prorettype, NULL) AS returns, l.lanname AS language,
+           p.provolatile::text AS volatility, p.prosrc AS source,
+           p.prosecdef OR p.proconfig IS NOT NULL OR p.prokind <> 'f' OR p.proisstrict
+             OR p.proretset OR p.proleakproof OR p.proargdefaults IS NOT NULL
+             OR p.proargmodes IS NOT NULL OR p.proparallel <> 'u' AS unexpected
+    FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+    WHERE p.pronamespace = 'public'::regnamespace
+  `;
+  if (existingRoutines.some(({ unexpected }) => unexpected)) reject();
+  const exactRoutines = existingRoutines.map(({ unexpected, ...routine }) => ({
+    ...routine, source: routine.source.replaceAll('\r\n', '\n').trim(),
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  if (!isDeepStrictEqual(exactRoutines, routines)) reject();
+
+  const existingTriggers = await tx.$queryRaw`
+    SELECT t.tgname AS name, c.relname AS table, p.proname AS routine, t.tgtype::int AS type,
+           t.tgenabled <> 'O' OR t.tgnargs <> 0 OR t.tgqual IS NOT NULL OR t.tgconstraint <> 0
+             OR p.pronamespace <> 'public'::regnamespace AS unexpected
+    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
+    WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace
+  `;
+  if (existingTriggers.some(({ unexpected }) => unexpected)) reject();
+  const exactTriggers = existingTriggers.map(({ unexpected, ...trigger }) => trigger).sort((a, b) => a.name.localeCompare(b.name));
+  if (!isDeepStrictEqual(exactTriggers, triggers)) reject();
+}
+
 export async function verifyDatabase(prisma, directory) {
   return readOnly(prisma, async (tx) => {
     const [identity] = await tx.$queryRaw`
@@ -38,13 +87,14 @@ export async function verifyDatabase(prisma, directory) {
       SELECT EXISTS (
         SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('public', 'information_schema')
           AND nspname !~ '^pg_'
-        UNION ALL SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
         UNION ALL SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typrelid = 0 AND typelem = 0
         UNION ALL SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
         UNION ALL SELECT 1 FROM pg_event_trigger
+      ) AS found, EXISTS (
+        SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
         UNION ALL SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
           WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace
-      ) AS found
+      ) AS executable
     `;
     if (extra[0]?.found !== false) reject();
     const objects = await tx.$queryRaw`
@@ -52,7 +102,10 @@ export async function verifyDatabase(prisma, directory) {
              relispartition AS partition, relpersistence::text AS persistence
       FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind <> 'i'
     `;
-    if (objects.length === 0) return true;
+    if (objects.length === 0) {
+      if (extra[0]?.executable) reject();
+      return true;
+    }
     if (objects.some(({ kind, rls, partition, persistence }) => kind !== 'r' || rls || partition || persistence !== 'p')) reject();
     const expected = [...expectedTables(directory), '_prisma_migrations'].sort();
     if (!isDeepStrictEqual(objects.map(({ name }) => name).sort(), expected)) reject();
@@ -69,6 +122,7 @@ export async function verifyDatabase(prisma, directory) {
       if (!uuid.test(row.id) || !checksums.includes(row.checksum) || !row.started_at || !row.finished_at ||
           row.finished_at < row.started_at || row.rolled_back_at || row.logs || row.applied_steps_count !== 1) reject();
     }
+    await verifyFinanceMigration(tx, directory);
     return false;
   });
 }
@@ -126,6 +180,7 @@ export async function verifyFixtures(prisma, bcrypt, directory) {
       if (!queue || !matches(queue, {
         registration_id: registration.id, polyclinic_id: unit.id, queue_date: date, queue_number: 1,
         display_number: queueNumber, status: 'WAITING', called_at: null, service_start_at: null, service_end_at: null,
+        clinic_session_id: null, stage: null, admitted_at: null, ready_at: null, triaged_at: null,
       })) reject();
     }
   });
