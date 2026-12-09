@@ -1,3 +1,5 @@
+import { activeClinicalVisitScope, clinicalVisitScope } from '../../clinic-care-scope';
+import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
@@ -50,6 +52,7 @@ export class ClnService {
 
   private async generateEncounterNumber(tx: Prisma.TransactionClient, yyyymmdd: string): Promise<string> {
     const prefix = `ENC-${yyyymmdd}-`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))::text AS lock_status`;
     const count = await tx.clnEncounter.count({
       where: { encounterNumber: { startsWith: prefix } },
     });
@@ -65,7 +68,29 @@ export class ClnService {
     }
   }
 
-  async listEncounters(date?: string, polyclinicId?: string) {
+  private encounterReadScope(actorId: string, role: string): Prisma.RegRegistrationWhereInput {
+    const assigned = clinicalVisitScope(actorId, role);
+    if (role !== 'DOCTOR') return assigned;
+    return { OR: [assigned, {
+      practitionerId: null,
+      registrationDate: clinicDate(),
+      status: { in: ['REGISTERED', 'IN_PROGRESS'] },
+      encounter: { practitionerId: null, status: 'IN_PROGRESS', signedAt: null },
+    }] };
+  }
+
+  private presentEncounter(row: Prisma.ClnEncounterGetPayload<{ include: typeof ENCOUNTER_INCLUDE }>) {
+    if (row.practitionerId || row.registration.practitionerId || row.status !== 'IN_PROGRESS') return row;
+    // Shared intake only exposes preliminary observations until a doctor takes ownership.
+    return {
+      ...row,
+      subjective: null, objective: null, assessment: null, plan: null,
+      clinicalInstruction: null, followUpPlan: null, obstetricAssessment: null,
+      diagnoses: [], procedures: [], addendums: [],
+    };
+  }
+
+  async listEncounters(actorId: string, role: string, date?: string, polyclinicId?: string) {
     const where: Prisma.ClnEncounterWhereInput = {};
     if (date || polyclinicId) {
       where.registration = {};
@@ -81,34 +106,42 @@ export class ClnService {
       }
     }
 
-    return this.prisma.clnEncounter.findMany({
-      where,
+    const rows = await this.prisma.clnEncounter.findMany({
+      where: { AND: [where, { registration: this.encounterReadScope(actorId, role) }] },
       take: 100,
       orderBy: { createdAt: 'desc' },
       include: ENCOUNTER_INCLUDE,
     });
+    return rows.map((row) => this.presentEncounter(row));
   }
 
-  async getByRegistrationId(registrationId: string) {
-    const encounter = await this.prisma.clnEncounter.findUnique({
-      where: { registrationId },
+  async getByRegistrationId(registrationId: string, actorId: string, role: string) {
+    const encounter = await this.prisma.clnEncounter.findFirst({
+      where: { registrationId, registration: { AND: [this.encounterReadScope(actorId, role), { status: { not: 'CANCELLED' } }] } },
       include: ENCOUNTER_INCLUDE,
     });
     if (!encounter) {
       throw new NotFoundException('Catatan klinis untuk registrasi ini belum dibuat');
     }
-    return encounter;
+    return this.presentEncounter(encounter);
   }
 
-  async getPatientClinicalHistory(patientId: string) {
-    const patient = await this.prisma.patPatient.findUnique({ where: { id: patientId } });
+  async getPatientClinicalHistory(patientId: string, actorId: string) {
+    const patient = await this.prisma.patPatient.findFirst({
+      where: { id: patientId, registrations: { some: activeClinicalVisitScope(actorId, 'DOCTOR') } },
+      select: { id: true },
+    });
     if (!patient) {
       throw new NotFoundException('Pasien tidak ditemukan');
     }
 
     return this.prisma.clnEncounter.findMany({
       where: {
-        registration: { patientId },
+        registration: {
+          patientId,
+          status: { not: 'CANCELLED' },
+          patient: { registrations: { some: activeClinicalVisitScope(actorId, 'DOCTOR') } },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -116,58 +149,74 @@ export class ClnService {
     });
   }
 
-  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string) {
-    const includesDoctorOwnedFields =
-      dto.subjective !== undefined ||
-      dto.objective !== undefined ||
-      dto.assessment !== undefined ||
-      dto.plan !== undefined ||
-      dto.clinicalInstruction !== undefined ||
-      dto.followUpPlan !== undefined ||
-      dto.diagnoses !== undefined ||
-      dto.procedures !== undefined ||
-      dto.obstetricAssessment != null;
-    if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
-      throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
-    }
+  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string, expectedVersion?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const snapshot = await tx.clnEncounter.findUnique({
+        where: { registrationId: dto.registrationId }, select: { updatedAt: true },
+      });
+      await lockClinicVisit(tx, dto.registrationId);
+      if (!['DOCTOR', 'NURSE'].includes(roleCode) || !await tx.coreUser.findFirst({
+        where: { id: actorId, isActive: true, role: { code: roleCode } }, select: { id: true },
+      })) throw new ForbiddenException('Otoritas klinis diperlukan');
+      const includesDoctorOwnedFields =
+        dto.subjective !== undefined ||
+        dto.objective !== undefined ||
+        dto.assessment !== undefined ||
+        dto.plan !== undefined ||
+        dto.clinicalInstruction !== undefined ||
+        dto.followUpPlan !== undefined ||
+        dto.diagnoses !== undefined ||
+        dto.procedures !== undefined ||
+        dto.obstetricAssessment != null;
+      if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
+        throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
+      }
 
-    const registration = await this.prisma.regRegistration.findUnique({
-      where: { id: dto.registrationId },
-      include: { queue: true, encounter: true },
-    });
+      const registration = await tx.regRegistration.findUnique({
+        where: { id: dto.registrationId },
+        include: { queue: true, encounter: true },
+      });
 
-    if (!registration) {
-      throw new NotFoundException('Data registrasi kunjungan tidak ditemukan');
-    }
-    if (registration.status === 'CANCELLED') {
-      throw new ConflictException('Kunjungan berstatus CANCELLED tidak dapat diisi rekam medis');
-    }
+      if (!registration) {
+        throw new NotFoundException('Data registrasi kunjungan tidak ditemukan');
+      }
+      if (!['REGISTERED', 'IN_PROGRESS'].includes(registration.status)) {
+        throw new ConflictException('Kunjungan sudah ditutup dan rekam medis tidak dapat diubah');
+      }
 
-    const currentPractitionerId = registration.encounter?.practitionerId ?? null;
-    const assignedPractitionerId = currentPractitionerId ?? registration.practitionerId;
-    const writesDoctorFields = roleCode === 'DOCTOR' && includesDoctorOwnedFields;
-    if (writesDoctorFields && assignedPractitionerId && assignedPractitionerId !== actorId) {
-      throw new ForbiddenException('Dokter hanya dapat mengubah catatan klinis pada encounter miliknya');
-    }
+      const currentPractitionerId = registration.encounter?.practitionerId ?? null;
+      const assignedPractitionerId = currentPractitionerId ?? registration.practitionerId;
+      const writesDoctorFields = roleCode === 'DOCTOR' && includesDoctorOwnedFields;
+      if (roleCode === 'DOCTOR' && assignedPractitionerId && assignedPractitionerId !== actorId) {
+        throw new ForbiddenException('Dokter hanya dapat mengubah catatan klinis pada encounter miliknya');
+      }
 
-    if (registration.encounter && registration.encounter.status !== 'IN_PROGRESS') {
-      throw new ConflictException(
-        `Rekam medis berstatus ${registration.encounter.status} (terkunci). Gunakan fitur Addendum untuk koreksi pasca-sign.`,
-      );
-    }
+      if (registration.encounter && registration.encounter.status !== 'IN_PROGRESS') {
+        throw new ConflictException(
+          `Rekam medis berstatus ${registration.encounter.status} (terkunci). Gunakan fitur Addendum untuk koreksi pasca-sign.`,
+        );
+      }
 
-    const yyyymmdd = registration.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
-    const practitionerId = assignedPractitionerId ?? (writesDoctorFields ? actorId : null);
-    const notes = {
-      subjective: dto.subjective?.trim(),
-      objective: dto.objective?.trim(),
-      assessment: dto.assessment?.trim(),
-      plan: dto.plan?.trim(),
-      clinicalInstruction: dto.clinicalInstruction?.trim(),
-      followUpPlan: dto.followUpPlan?.trim(),
-    };
+      if ((roleCode === 'NURSE' || !assignedPractitionerId) &&
+          registration.registrationDate.getTime() !== clinicDate().getTime()) {
+        throw new ForbiddenException('Asesmen tanpa penugasan hanya untuk kunjungan aktif hari ini');
+      }
+      if ((registration.encounter?.practitionerId && writesDoctorFields && !expectedVersion) ||
+          (expectedVersion !== undefined && registration.encounter?.updatedAt.toISOString() !== expectedVersion) ||
+          snapshot?.updatedAt.getTime() !== registration.encounter?.updatedAt.getTime()) {
+        throw new ConflictException('Catatan berubah. Muat ulang sebelum menyimpan.');
+      }
+      const yyyymmdd = registration.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
+      const practitionerId = assignedPractitionerId ?? (writesDoctorFields ? actorId : null);
+      const notes = {
+        subjective: dto.subjective?.trim(),
+        objective: dto.objective?.trim(),
+        assessment: dto.assessment?.trim(),
+        plan: dto.plan?.trim(),
+        clinicalInstruction: dto.clinicalInstruction?.trim(),
+        followUpPlan: dto.followUpPlan?.trim(),
+      };
 
-    const saved = await this.prisma.$transaction(async (tx) => {
       let encounterId = registration.encounter?.id;
 
       if (!encounterId) {
@@ -191,6 +240,7 @@ export class ClnService {
           data: {
             ...(practitionerId !== currentPractitionerId ? { practitionerId } : {}),
             ...notes,
+            updatedAt: new Date(Math.max(Date.now(), registration.encounter!.updatedAt.getTime() + 1)),
             updatedBy: actorId,
           },
         });
@@ -286,85 +336,69 @@ export class ClnService {
           data: { status: 'IN_PROGRESS', updatedBy: actorId },
         });
       }
-      if (registration.queue && (registration.queue.status === 'WAITING' || registration.queue.status === 'CALLED')) {
-        await tx.regQueue.update({
-          where: { id: registration.queue.id },
-          data: {
-            status: 'IN_SERVICE',
-            serviceStartAt: registration.queue.serviceStartAt ?? new Date(),
-          },
-        });
-      }
-
-      return tx.clnEncounter.findUniqueOrThrow({
+      const saved = await tx.clnEncounter.findUniqueOrThrow({
         where: { id: encounterId },
         include: ENCOUNTER_INCLUDE,
       });
-    });
 
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'CLN',
-      action: registration.encounter ? 'ENCOUNTER_UPDATE' : 'ENCOUNTER_CREATE',
-      entityType: 'ClnEncounter',
-      entityId: saved.id,
-      metadata: {
-        encounterNumber: saved.encounterNumber,
-        registrationNumber: saved.registration.registrationNumber,
-        diagnosisCount: saved.diagnoses.length,
-        procedureCount: saved.procedures.length,
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'CLN',
+        action: registration.encounter ? 'ENCOUNTER_UPDATE' : 'ENCOUNTER_CREATE',
+        entityType: 'ClnEncounter',
+        entityId: saved.id,
+        metadata: {
+          encounterNumber: saved.encounterNumber,
+          registrationNumber: saved.registration.registrationNumber,
+          diagnosisCount: saved.diagnoses.length,
+          procedureCount: saved.procedures.length,
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+      return this.presentEncounter(saved);
     });
-
-    return saved;
   }
 
-  async signEncounter(encounterId: string, actorId: string, roleCode: string, ip?: string) {
-    if (roleCode !== 'DOCTOR') {
-      throw new ForbiddenException('Hanya dokter (DOCTOR) yang dapat menandatangani (Sign) RME');
-    }
-
-    const encounter = await this.prisma.clnEncounter.findUnique({
-      where: { id: encounterId },
-      include: {
-        diagnoses: true,
-        registration: { include: { queue: true } },
-      },
-    });
-
-    if (!encounter) {
-      throw new NotFoundException('Encounter klinis tidak ditemukan');
-    }
-    if (roleCode === 'DOCTOR' && encounter.practitionerId !== actorId) {
-      throw new ForbiddenException('Dokter hanya dapat menandatangani encounter miliknya');
-    }
-    if (encounter.status !== 'IN_PROGRESS') {
-      throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
-    }
-    if (!encounter.diagnoses.some((diagnosis) => diagnosis.diagnosisType === 'PRIMARY')) {
-      throw new BadRequestException('Diagnosis ICD-10 bertipe PRIMARY wajib diisi sebelum Final Sign RME');
-    }
-
-    const now = new Date();
-    const signed = await this.prisma.$transaction(async (tx) => {
-      await tx.regRegistration.update({
-        where: { id: encounter.registrationId },
-        data: { status: 'COMPLETED', updatedBy: actorId },
-      });
-
-      if (encounter.registration.queue && encounter.registration.queue.status !== 'DONE') {
-        await tx.regQueue.update({
-          where: { id: encounter.registration.queue.id },
-          data: {
-            status: 'DONE',
-            serviceEndAt: now,
-          },
-        });
+  async signEncounter(encounterId: string, actorId: string, roleCode: string, ip?: string, expectedVersion?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const locator = await tx.clnEncounter.findUnique({ where: { id: encounterId }, select: { registrationId: true, updatedAt: true } });
+      if (!locator) throw new NotFoundException('Encounter klinis tidak ditemukan');
+      await lockClinicVisit(tx, locator.registrationId);
+      if (roleCode !== 'DOCTOR' || !await tx.coreUser.findFirst({
+        where: { id: actorId, isActive: true, role: { code: 'DOCTOR' } }, select: { id: true },
+      })) {
+        throw new ForbiddenException('Hanya dokter (DOCTOR) yang dapat menandatangani (Sign) RME');
       }
 
-      return tx.clnEncounter.update({
+      const encounter = await tx.clnEncounter.findUnique({
         where: { id: encounterId },
+        include: {
+          diagnoses: true,
+          registration: { include: { queue: true } },
+        },
+      });
+
+      if (!encounter) {
+        throw new NotFoundException('Encounter klinis tidak ditemukan');
+      }
+      if (roleCode === 'DOCTOR' && encounter.practitionerId !== actorId) {
+        throw new ForbiddenException('Dokter hanya dapat menandatangani encounter miliknya');
+      }
+      if (encounter.status !== 'IN_PROGRESS') {
+        throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
+      }
+      if (!encounter.diagnoses.some((diagnosis) => diagnosis.diagnosisType === 'PRIMARY')) {
+        throw new BadRequestException('Diagnosis ICD-10 bertipe PRIMARY wajib diisi sebelum Final Sign RME');
+      }
+
+      const now = new Date();
+
+      if (encounter.registration.status !== 'IN_PROGRESS' || encounter.updatedAt.getTime() !== locator.updatedAt.getTime() ||
+          expectedVersion !== encounter.updatedAt.toISOString()) {
+        throw new ConflictException('Kunjungan atau catatan berubah. Muat ulang sebelum final sign.');
+      }
+      const signed = await tx.clnEncounter.update({
+        where: { id: encounterId, status: 'IN_PROGRESS', practitionerId: actorId },
         data: {
           status: 'SIGNED',
           practitionerId: encounter.practitionerId ?? actorId,
@@ -374,41 +408,45 @@ export class ClnService {
         },
         include: ENCOUNTER_INCLUDE,
       });
-    });
 
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'CLN',
-      action: 'ENCOUNTER_SIGN',
-      entityType: 'ClnEncounter',
-      entityId: signed.id,
-      metadata: {
-        encounterNumber: signed.encounterNumber,
-        registrationNumber: signed.registration.registrationNumber,
-        signedAt: now.toISOString(),
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'CLN',
+        action: 'ENCOUNTER_SIGN',
+        entityType: 'ClnEncounter',
+        entityId: signed.id,
+        metadata: {
+          encounterNumber: signed.encounterNumber,
+          registrationNumber: signed.registration.registrationNumber,
+          signedAt: now.toISOString(),
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+      return signed;
     });
-
-    return signed;
   }
 
   async createAddendum(encounterId: string, dto: CreateAddendumDto, actorId: string, ip?: string) {
-    const encounter = await this.prisma.clnEncounter.findUnique({
-      where: { id: encounterId },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const locator = await tx.clnEncounter.findUnique({ where: { id: encounterId }, select: { registrationId: true } });
+      if (!locator) throw new NotFoundException('Encounter klinis tidak ditemukan');
+      await lockClinicVisit(tx, locator.registrationId);
+      const encounter = await tx.clnEncounter.findUnique({
+        where: { id: encounterId },
+      });
 
-    if (!encounter) {
-      throw new NotFoundException('Encounter klinis tidak ditemukan');
-    }
-    if (encounter.practitionerId !== actorId) {
-      throw new ForbiddenException('Hanya dokter penanggung jawab encounter yang dapat membuat addendum');
-    }
-    if (encounter.status === 'IN_PROGRESS') {
-      throw new BadRequestException('Encounter masih IN_PROGRESS; edit langsung pada catatan SOAP sebelum di-Sign');
-    }
+      if (!encounter) {
+        throw new NotFoundException('Encounter klinis tidak ditemukan');
+      }
+      if (encounter.practitionerId !== actorId || !await tx.coreUser.findFirst({
+        where: { id: actorId, isActive: true, role: { code: 'DOCTOR' } }, select: { id: true },
+      })) {
+        throw new ForbiddenException('Hanya dokter penanggung jawab encounter yang dapat membuat addendum');
+      }
+      if (!encounter.signedAt || !['SIGNED', 'AMENDED'].includes(encounter.status)) {
+        throw new BadRequestException('Encounter masih IN_PROGRESS; edit langsung pada catatan SOAP sebelum di-Sign');
+      }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
       await tx.clnAddendum.create({
         data: {
           encounterId,
@@ -418,7 +456,7 @@ export class ClnService {
         },
       });
 
-      return tx.clnEncounter.update({
+      const updated = await tx.clnEncounter.update({
         where: { id: encounterId, practitionerId: actorId },
         data: {
           status: 'AMENDED',
@@ -426,21 +464,20 @@ export class ClnService {
         },
         include: ENCOUNTER_INCLUDE,
       });
-    });
 
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'CLN',
-      action: 'ENCOUNTER_ADDENDUM',
-      entityType: 'ClnEncounter',
-      entityId: updated.id,
-      metadata: {
-        encounterNumber: updated.encounterNumber,
-        reason: dto.reason.trim(),
-      } as Prisma.InputJsonValue,
-      ipAddress: ip,
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'CLN',
+        action: 'ENCOUNTER_ADDENDUM',
+        entityType: 'ClnEncounter',
+        entityId: updated.id,
+        metadata: {
+          encounterNumber: updated.encounterNumber,
+          reasonCode: 'CLINICAL_ADDENDUM',
+        } as Prisma.InputJsonValue,
+        ipAddress: ip,
+      }, tx);
+      return updated;
     });
-
-    return updated;
   }
 }

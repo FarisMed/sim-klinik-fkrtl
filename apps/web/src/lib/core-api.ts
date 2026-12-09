@@ -10,6 +10,7 @@ export interface AuthUser {
 export interface LoginResponse {
   accessToken: string;
   expiresIn: number;
+  sessionId: string;
   user: AuthUser;
 }
 
@@ -95,20 +96,18 @@ export function refreshCore() {
 
 export function logoutCore() {
   return withSessionLock(async () => {
-    const response = await fetch(`${API_BASE}/core/auth/logout`, { method: 'POST', credentials: 'include' });
+    const response = await fetch(`${API_BASE}/core/auth/logout`, { method: 'POST', credentials: 'include', keepalive: true });
     if (!response.ok) throw new Error('Gagal mengakhiri sesi');
   });
 }
 
-export async function fetchCurrentUser(token: string): Promise<CurrentUser> {
+export async function fetchCurrentUser(token: string): Promise<CurrentUser | null> {
   const res = await fetch(`${API_BASE}/core/auth/me`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.message || 'Sesi login tidak valid');
-  }
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) throw new Error('Gagal memeriksa sesi login');
 
   return res.json() as Promise<CurrentUser>;
 }

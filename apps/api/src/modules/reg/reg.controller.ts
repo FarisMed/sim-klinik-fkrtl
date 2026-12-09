@@ -9,19 +9,17 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import { RegService } from './reg.service';
 import { CreateRegistrationDto } from './dto/create-registration.dto';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 
 @Controller('reg')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class RegController {
   constructor(private readonly regService: RegService) {}
 
@@ -86,6 +84,13 @@ export class RegController {
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
     return this.regService.cancelRegistration(id, dto, req.user.sub, ip);
+  }
+
+  @Patch('registrations/:id/complete')
+  @Roles('ADMIN', 'REGISTRATION')
+  completeRegistration(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.completeRegistration(id, req.user.sub, ip);
   }
 
   @Get('queues')

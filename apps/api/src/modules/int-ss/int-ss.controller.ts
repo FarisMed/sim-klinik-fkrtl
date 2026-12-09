@@ -9,17 +9,15 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 import { IntSsService } from './int-ss.service';
 import { ResolveIhsDto } from './dto/resolve-ihs.dto';
 import { SyncEncounterDto, SyncMedicationDto } from './dto/sync-resource.dto';
 
 @Controller('int-ss')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class IntSsController {
   constructor(private readonly ssService: IntSsService) {}
 

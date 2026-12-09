@@ -4,6 +4,7 @@ import {
   IsIn,
   IsNumber,
   IsOptional,
+  ValidateIf,
   IsString,
   IsInt,
   MaxLength,
@@ -12,7 +13,7 @@ import {
 } from 'class-validator';
 
 export class UpdateMedicineDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MinLength(2)
   @MaxLength(32)
@@ -23,7 +24,7 @@ export class UpdateMedicineDto {
   @MaxLength(32)
   kfaCode?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MinLength(2)
   @MaxLength(200)
@@ -34,7 +35,7 @@ export class UpdateMedicineDto {
   @MaxLength(200)
   genericName?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsIn(['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS'])
   dosageForm?: 'TABLET' | 'CAPSULE' | 'SYRUP' | 'INJECTION' | 'OINTMENT' | 'DROPS';
 
@@ -43,28 +44,28 @@ export class UpdateMedicineDto {
   @MaxLength(64)
   strength?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(32)
   unit?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   unitPrice?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @Type(() => Number)
   @IsInt()
   @Min(0)
   minStock?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isFornas?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isActive?: boolean;
 }

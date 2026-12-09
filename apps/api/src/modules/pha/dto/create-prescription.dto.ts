@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsObject,
   IsIn,
   IsInt,
   IsOptional,
@@ -50,6 +51,7 @@ export class CreatePrescriptionDto {
 
   @IsArray()
   @ArrayMinSize(1, { message: 'Resep minimal berisi 1 item obat' })
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => PrescriptionItemInputDto)
   items!: PrescriptionItemInputDto[];

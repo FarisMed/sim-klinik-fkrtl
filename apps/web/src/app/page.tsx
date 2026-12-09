@@ -9,6 +9,7 @@ import {
   fetchAuditLogs,
   fetchClinicUnits,
 } from '../lib/core-api';
+import { canAccess } from '../lib/dashboard-access';
 import { useCoreSession } from '../lib/use-core-session';
 import { PatientPanel } from '../components/patient-panel';
 import { RegistrationQueuePanel } from '../components/registration-queue-panel';
@@ -20,8 +21,11 @@ export default function HomePage() {
   const { session, restoring, login, logout } = useCoreSession();
   const token = session?.accessToken;
   const user = session?.user;
-  const [units, setUnits] = useState<ClinicUnit[]>([]);
-  const [logs, setLogs] = useState<AuditLogItem[]>([]);
+  const contextKey = session && JSON.stringify([session.sessionId, session.user.id, session.user.roleCode]);
+  const [unitData, setUnits] = useState<{ contextKey: string; rows: ClinicUnit[] }>();
+  const [auditData, setLogs] = useState<{ contextKey: string; rows: AuditLogItem[] }>();
+  const units = unitData?.contextKey === contextKey ? unitData?.rows ?? [] : [];
+  const logs = auditData?.contextKey === contextKey ? auditData?.rows ?? [] : [];
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -40,28 +44,28 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    if (!token) return;
+    setUnits(undefined);
+    setLogs(undefined);
+    if (!token || !contextKey || !canAccess(user?.roleCode, 'overview')) return;
     let active = true;
     void fetchClinicUnits(token)
-      .then((data) => { if (active) setUnits(data); })
+      .then((data) => { if (active) setUnits({ contextKey, rows: data }); })
       .catch(() => { if (active) setError('Gagal memuat daftar unit layanan.'); });
-    if (user?.roleCode === 'ADMIN' || user?.roleCode === 'MANAGEMENT') {
+    if (canAccess(user?.roleCode, 'audit')) {
       void fetchAuditLogs(token, 15)
-        .then((data) => { if (active) setLogs(data); })
+        .then((data) => { if (active) setLogs({ contextKey, rows: data }); })
         .catch(() => { if (active) setError('Gagal memuat audit log.'); });
-    } else {
-      setLogs([]);
     }
     return () => { active = false; };
-  }, [token, user?.roleCode]);
+  }, [contextKey, token, user?.roleCode]);
 
   async function handleLogout() {
     setLoading(true);
     setError(null);
     try {
       await logout();
-      setUnits([]);
-      setLogs([]);
+      setUnits(undefined);
+      setLogs(undefined);
     } catch {
       setError('Gagal mengakhiri sesi. Coba kembali.');
     } finally {
@@ -111,7 +115,7 @@ export default function HomePage() {
                 style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
               />
             </label>
-            {error && <p style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
+            {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
             <button
               type="submit"
               disabled={loading}
@@ -129,7 +133,7 @@ export default function HomePage() {
           </form>
         </section>
       ) : (
-        <div key={user.id} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div key={contextKey} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {error && <p role="alert" style={{ color: '#b91c1c' }}>{error}</p>}
           <section
             style={{
@@ -163,11 +167,11 @@ export default function HomePage() {
             </div>
           </section>
 
-          {token && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} />}
+          {token && canAccess(user.roleCode, 'clinical') && <ClinicalEmrPanel token={token} roleCode={user.roleCode} userId={user.id} />}
 
-          {token && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
+          {token && canAccess(user.roleCode, 'registration') && <RegistrationQueuePanel token={token} roleCode={user.roleCode} units={units} />}
 
-          {token && <PatientPanel token={token} roleCode={user.roleCode} />}
+          {token && canAccess(user.roleCode, 'patients') && <PatientPanel token={token} roleCode={user.roleCode} />}
 
           <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
             <h2 style={{ marginTop: 0 }}>Master Unit Layanan Aktif ({units.length})</h2>
@@ -193,7 +197,7 @@ export default function HomePage() {
             </table>
           </section>
 
-          {(user.roleCode === 'ADMIN' || user.roleCode === 'MANAGEMENT') && logs.length > 0 && (
+          {canAccess(user.roleCode, 'audit') && logs.length > 0 && (
             <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
               <h2 style={{ marginTop: 0 }}>Audit Log Terbaru ({logs.length})</h2>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>

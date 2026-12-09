@@ -8,16 +8,14 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 import { BiService } from './bi.service';
 import { BiQueryDto, ExportBiQueryDto } from './dto/bi-query.dto';
 
 @Controller('bi')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class BiController {
   constructor(private readonly biService: BiService) {}
 

@@ -9,10 +9,8 @@ import {
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 import { BilService } from './bil.service';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
@@ -21,7 +19,7 @@ import { VoidInvoiceDto } from './dto/void-invoice.dto';
 import { InvoiceQueryDto } from './dto/invoice-query.dto';
 
 @Controller('bil')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class BilController {
   constructor(private readonly bilService: BilService) {}
 

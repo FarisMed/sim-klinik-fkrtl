@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { canAccess } from '../lib/dashboard-access';
 import {
   SatuSehatSyncItem,
   resolveSatuSehatIhs,
@@ -10,11 +11,12 @@ import {
 
 interface SatuSehatPanelProps {
   token: string;
+  roleCode: string;
   syncs: SatuSehatSyncItem[];
   onRefresh: () => Promise<void>;
 }
 
-export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps) {
+export function SatuSehatPanel({ token, roleCode, syncs, onRefresh }: SatuSehatPanelProps) {
   const [nik, setNik] = useState('');
   const [patientId, setPatientId] = useState('');
   const [encounterId, setEncounterId] = useState('');
@@ -26,6 +28,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
 
   async function handleResolveIhs(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'ssResolve')) return;
     setBusy(true);
     setFeedback(null);
     setErrorMsg(null);
@@ -48,6 +51,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
 
   async function handleSyncEncounter(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'ssEncounter')) return;
     setBusy(true);
     setFeedback(null);
     setErrorMsg(null);
@@ -68,6 +72,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
 
   async function handleSyncMedication(e: React.FormEvent) {
     e.preventDefault();
+    if (!canAccess(roleCode, 'ssMedication')) return;
     setBusy(true);
     setFeedback(null);
     setErrorMsg(null);
@@ -97,7 +102,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <form onSubmit={handleResolveIhs} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+        {canAccess(roleCode, 'ssResolve') && (<form onSubmit={handleResolveIhs} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <h2 className="text-sm font-bold text-slate-900">1. Resolve IHS Number (NIK)</h2>
           <input
             type="text"
@@ -122,9 +127,9 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
           >
             Resolve IHS
           </button>
-        </form>
+        </form>)}
 
-        <form onSubmit={handleSyncEncounter} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+        {canAccess(roleCode, 'ssEncounter') && (<form onSubmit={handleSyncEncounter} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <h2 className="text-sm font-bold text-slate-900">2. Sync Bundle Encounter & ICD-10</h2>
           <input
             type="text"
@@ -148,9 +153,9 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
           >
             Sync FHIR Bundle
           </button>
-        </form>
+        </form>)}
 
-        <form onSubmit={handleSyncMedication} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+        {canAccess(roleCode, 'ssMedication') && (<form onSubmit={handleSyncMedication} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <h2 className="text-sm font-bold text-slate-900">3. Sync MedicationRequest / Dispense</h2>
           <input
             type="text"
@@ -167,7 +172,7 @@ export function SatuSehatPanel({ token, syncs, onRefresh }: SatuSehatPanelProps)
           >
             Sync Medication FHIR
           </button>
-        </form>
+        </form>)}
       </div>
 
       <section className="bg-white rounded-2xl border border-slate-200 p-5">

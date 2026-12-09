@@ -2,56 +2,60 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Ip,
   Param,
   Post,
   Query,
   Req,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import { ClnService } from './cln.service';
 import { UpsertEncounterDto } from './dto/upsert-encounter.dto';
 import { CreateAddendumDto } from './dto/create-addendum.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from '../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../core/guards/roles.guard';
+import { AuthenticatedRequest } from '../core/guards/jwt-auth.guard';
 import { Roles } from '../core/decorators/roles.decorator';
 
 @Controller('cln')
-@UseGuards(JwtAuthGuard, RolesGuard)
+
 export class ClnController {
   constructor(private readonly clnService: ClnService) {}
 
   @Get('encounters')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE')
+  @Roles('DOCTOR', 'NURSE')
   listEncounters(
+    @Req() req: AuthenticatedRequest,
     @Query('date') date?: string,
     @Query('polyclinicId') polyclinicId?: string,
   ) {
-    return this.clnService.listEncounters(date, polyclinicId);
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.listEncounters(req.user.sub, req.user.role, date, polyclinicId);
   }
 
   @Get('encounters/by-registration/:registrationId')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE')
-  getByRegistration(@Param('registrationId') registrationId: string) {
-    return this.clnService.getByRegistrationId(registrationId);
+  @Roles('DOCTOR', 'NURSE')
+  getByRegistration(@Param('registrationId') registrationId: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.getByRegistrationId(registrationId, req.user.sub, req.user.role);
   }
 
   @Get('patients/:patientId/history')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE')
-  getPatientHistory(@Param('patientId') patientId: string) {
-    return this.clnService.getPatientClinicalHistory(patientId);
+  @Roles('DOCTOR')
+  getPatientHistory(@Param('patientId') patientId: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.getPatientClinicalHistory(patientId, req.user.sub);
   }
 
   @Post('encounters')
-  @Roles('ADMIN', 'DOCTOR', 'NURSE')
+  @Roles('DOCTOR', 'NURSE')
   upsertEncounter(
     @Body() dto: UpsertEncounterDto,
     @Req() req: AuthenticatedRequest,
     @Ip() ip: string,
+    @Headers('if-match') expectedVersion?: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip);
+    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip, expectedVersion);
   }
 
   @Post('encounters/:id/sign')
@@ -60,9 +64,10 @@ export class ClnController {
     @Param('id') id: string,
     @Req() req: AuthenticatedRequest,
     @Ip() ip: string,
+    @Headers('if-match') expectedVersion?: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.clnService.signEncounter(id, req.user.sub, req.user.role, ip);
+    return this.clnService.signEncounter(id, req.user.sub, req.user.role, ip, expectedVersion);
   }
 
   @Post('encounters/:id/addendums')

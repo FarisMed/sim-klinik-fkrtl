@@ -1,13 +1,13 @@
-import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsOptional, ValidateIf, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class UpdatePatientDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MinLength(2)
   @MaxLength(160)
   fullName?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsIn(['MALE', 'FEMALE', 'UNKNOWN'])
   gender?: 'MALE' | 'FEMALE' | 'UNKNOWN';
 
@@ -43,11 +43,11 @@ export class UpdatePatientDto {
   @MaxLength(1000)
   allergiesNote?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isActive?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MaxLength(300)
   deactivatedReason?: string;

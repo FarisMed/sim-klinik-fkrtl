@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './workspace.css';
+import { canAccess } from '../../lib/dashboard-access';
 import { useCoreSession } from '../../lib/use-core-session';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
 import { PatientPanel } from '../../components/patient-panel';
@@ -43,18 +44,58 @@ import {
 
 export default function ClinicDashboardPage() {
   const { session, restoring, logout } = useCoreSession();
+  const [logoutError, setLogoutError] = useState(false);
+  async function endSession() {
+    setLogoutError(false);
+    try {
+      await logout();
+    } catch {
+      setLogoutError(true);
+    }
+  }
   if (!session) {
     return (
       <main className="max-w-2xl mx-auto p-6">
+        {logoutError && (
+          <div role="alert" className="mb-4 text-rose-900">
+            Gagal mengakhiri sesi. <button className="underline" onClick={endSession}>Coba kembali</button>
+          </div>
+        )}
         {restoring ? 'Memulihkan sesi…' : <Link className="underline" href="/">Masuk untuk membuka dashboard</Link>}
       </main>
     );
   }
-  return <ClinicDashboard key={session.user.id} token={session.accessToken} roleCode={session.user.roleCode} userId={session.user.id} logout={logout} />;
+  return <ClinicDashboard key={JSON.stringify([session.sessionId, session.user.id, session.user.roleCode])} token={session.accessToken} roleCode={session.user.roleCode} userId={session.user.id} logout={endSession} />;
 }
 
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
-  const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
+  const [selectedTab, setSelectedTab] = useState<DashboardTab>('overview');
+  const activeTab = canAccess(roleCode, selectedTab) ? selectedTab : 'overview';
+  function setActiveTab(tab: DashboardTab) {
+    if (canAccess(roleCode, tab)) setSelectedTab(tab);
+  }
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const copilotDialog = useRef<HTMLDialogElement>(null);
+  const copilotTrigger = useRef<HTMLButtonElement>(null);
+  const moduleLabels: Record<DashboardTab, string> = {
+    overview: 'Ringkasan Operasional', patients: 'Master Pasien',
+    registration: 'Pendaftaran dan Antrean', clinical: 'Rekam Medis',
+    pharmacy: 'Farmasi', billing: 'Kasir dan Billing', bpjs: 'BPJS Kesehatan',
+    satusehat: 'SATUSEHAT', bi: 'Business Intelligence',
+  };
+
+  function openCopilot() {
+    const dialog = copilotDialog.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      setCopilotOpen(true);
+    }
+  }
+
+  function restoreCopilotFocus() {
+    setCopilotOpen(false);
+    copilotTrigger.current?.focus();
+  }
   const [loading, setLoading] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -75,6 +116,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
   const [revenue, setRevenue] = useState<RevenueBreakdownResponse | null>(null);
 
   useEffect(() => {
+    if (!canAccess(roleCode, 'overview')) return;
     let active = true;
     void fetchClinicUnits(token).then((clinicUnits) => {
       if (active) setUnits(clinicUnits);
@@ -82,85 +124,60 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
       if (active) setAuthError('Gagal memuat daftar unit layanan.');
     });
     return () => { active = false; };
-  }, [token]);
-
-  useEffect(() => {
-    if (!roleCode) return;
-    const allowedRoles: Partial<Record<DashboardTab, string[]>> = {
-      patients: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'],
-      registration: ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'],
-      clinical: ['ADMIN', 'DOCTOR', 'NURSE'],
-    };
-    const allowed = allowedRoles[activeTab];
-    if (allowed && !allowed.includes(roleCode)) setActiveTab('overview');
-  }, [activeTab, roleCode]);
+  }, [token, roleCode]);
 
   async function handleLogout() {
     setLoggingOut(true);
     setAuthError(null);
     try {
       await logout();
-    } catch {
-      setAuthError('Gagal mengakhiri sesi. Coba kembali.');
     } finally {
       setLoggingOut(false);
     }
   }
 
-  const refreshAll = useCallback(async (authToken?: string) => {
-    const activeToken = (authToken ?? token).trim();
-    if (!activeToken) return;
+  const requestGeneration = useRef(0);
+  const refreshAll = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
-    try {
-      const [
-        medsRes,
-        rxRes,
-        invRes,
-        sepRes,
-        taskRes,
-        logRes,
-        ssRes,
-        execRes,
-        poliRes,
-        diagRes,
-        revRes,
-      ] = await Promise.allSettled([
-        fetchMedicines(activeToken),
-        fetchPrescriptions(activeToken),
-        fetchInvoices(activeToken),
-        fetchBpjsSeps(activeToken),
-        fetchBpjsTasks(activeToken),
-        fetchBpjsLogs(activeToken),
-        fetchSatuSehatSyncs(activeToken),
-        fetchExecutiveSummary(activeToken),
-        fetchPolyclinicVisits(activeToken),
-        fetchTopDiagnoses(activeToken),
-        fetchRevenueBreakdown(activeToken),
-      ]);
-
-      if (medsRes.status === 'fulfilled') setMedicines(medsRes.value);
-      if (rxRes.status === 'fulfilled') setPrescriptions(rxRes.value);
-      if (invRes.status === 'fulfilled') setInvoices(invRes.value);
-      if (sepRes.status === 'fulfilled') setSeps(sepRes.value);
-      if (taskRes.status === 'fulfilled') setTasks(taskRes.value);
-      if (logRes.status === 'fulfilled') setBpjsLogs(logRes.value);
-      if (ssRes.status === 'fulfilled') setSsSyncs(ssRes.value);
-      setSummaryFailed(execRes.status !== 'fulfilled');
-      if (execRes.status === 'fulfilled') setKpis(execRes.value.kpis);
-      else setKpis(null);
-      if (poliRes.status === 'fulfilled') setPolyclinics(poliRes.value);
-      if (diagRes.status === 'fulfilled') setTopDiagnoses(diagRes.value);
-      if (revRes.status === 'fulfilled') setRevenue(revRes.value);
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
+    setSummaryFailed(false);
+    const load = async <T,>(
+      capability: Parameters<typeof canAccess>[1],
+      fetchData: () => Promise<T>,
+      apply: (data: T) => void,
+      fallback: T,
+      failed?: () => void,
+    ) => {
+      if (!canAccess(roleCode, capability)) return;
+      try {
+        const data = await fetchData();
+        if (generation === requestGeneration.current) apply(data);
+      } catch {
+        if (generation !== requestGeneration.current) return;
+        apply(fallback);
+        failed?.();
+      }
+    };
+    await Promise.all([
+      load('pharmacy', () => fetchMedicines(token), setMedicines, []),
+      load('pharmacy', () => fetchPrescriptions(token), setPrescriptions, []),
+      load('billing', () => fetchInvoices(token), setInvoices, []),
+      load('bpjsSep', () => fetchBpjsSeps(token), setSeps, []),
+      load('bpjsTask', () => fetchBpjsTasks(token), setTasks, []),
+      load('bpjsLog', () => fetchBpjsLogs(token), setBpjsLogs, []),
+      load('ssRead', () => fetchSatuSehatSyncs(token), setSsSyncs, []),
+      load('bi', async () => (await fetchExecutiveSummary(token)).kpis, setKpis, null, () => setSummaryFailed(true)),
+      load('bi', () => fetchPolyclinicVisits(token), setPolyclinics, []),
+      load('bi', () => fetchTopDiagnoses(token), setTopDiagnoses, []),
+      load('bi', () => fetchRevenueBreakdown(token), setRevenue, null),
+    ]);
+    if (generation === requestGeneration.current) setLoading(false);
+  }, [token, roleCode]);
 
   useEffect(() => {
-    if (token.trim()) {
-      void refreshAll(token);
-    }
-  }, [token, refreshAll]);
+    void refreshAll();
+    return () => { requestGeneration.current += 1; };
+  }, [refreshAll]);
 
   return (
     <div className="clinical-workspace">
@@ -189,6 +206,9 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             </div>
 
             <div className="workspace-actions">
+              <button ref={copilotTrigger} type="button" aria-haspopup="dialog" aria-expanded={copilotOpen} aria-controls="workspace-copilot" onClick={openCopilot}>
+                Buka Copilot
+              </button>
               <button
                 type="button"
                 disabled={loggingOut}
@@ -216,7 +236,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
           {activeTab === 'overview' && (
             <div className="workspace-overview">
-              <p role="status" className="workspace-status">{loading ? "Memuat ringkasan…" : summaryFailed ? "Ringkasan tidak tersedia atau akses dibatasi." : kpis ? "Ringkasan dari API klinik" : "Ringkasan belum tersedia."}</p>
+              {canAccess(roleCode, 'bi') && (<><p role="status" className="workspace-status">{loading ? "Memuat ringkasan…" : summaryFailed ? "Ringkasan tidak tersedia atau akses dibatasi." : kpis ? "Ringkasan dari API klinik" : "Ringkasan belum tersedia."}</p>
               <div className="workspace-kpis">
                 <div className="workspace-kpi">
                   <div className="text-xs text-slate-500">Kunjungan Aktif</div>
@@ -242,20 +262,15 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                     {kpis?.ssSyncCount ?? '—'}
                   </div>
                 </div>
-              </div>
+              </div></>)}
 
-              <section className="workspace-card workspace-ai" aria-labelledby="ai-heading">
-                <span className="workspace-eyebrow">AI READY · BELUM AKTIF</span>
-                <h3 id="ai-heading">Clinical Copilot</h3>
-                <p>Ruang persiapan untuk ringkasan klinis, bantuan dokumentasi dan analitik. Belum terhubung ke model AI; tidak ada data pasien yang dikirim.</p>
-              </section>
               <div className="workspace-card">
                 <h3 className="text-sm font-bold text-slate-900 mb-2">Pintasan Operasional Modul</h3>
                 <p className="text-xs text-slate-500 mb-4">
                   Alur yang tersedia mencakup master pasien, pendaftaran dan antrean, catatan klinis, farmasi, billing, integrasi, dan laporan. Akses tindakan tetap diperiksa oleh API sesuai role.
                 </p>
                 <div className="workspace-shortcuts">
-                  {roleCode && ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER'].includes(roleCode) && (
+                  {canAccess(roleCode, 'patients') && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('patients')}
@@ -264,7 +279,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                     Buka 02-PAT Pasien
                   </button>
                   )}
-                  {roleCode && ['ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE'].includes(roleCode) && (
+                  {canAccess(roleCode, 'registration') && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('registration')}
@@ -273,7 +288,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                     Buka 03-REG Pendaftaran
                   </button>
                   )}
-                  {roleCode && ['ADMIN', 'DOCTOR', 'NURSE'].includes(roleCode) && (
+                  {canAccess(roleCode, 'clinical') && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('clinical')}
@@ -282,41 +297,41 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                     Buka 04-CLN Rekam Medis
                   </button>
                   )}
-                  <button
+                  {canAccess(roleCode, 'pharmacy') && (<button
                     type="button"
                     onClick={() => setActiveTab('pharmacy')}
                     className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
                   >
                     Buka 05-PHA Farmasi
-                  </button>
-                  <button
+                  </button>)}
+                  {canAccess(roleCode, 'billing') && (<button
                     type="button"
                     onClick={() => setActiveTab('billing')}
                     className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
                   >
                     Buka 06-BIL Kasir
-                  </button>
-                  <button
+                  </button>)}
+                  {canAccess(roleCode, 'bpjs') && (<button
                     type="button"
                     onClick={() => setActiveTab('bpjs')}
                     className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
                   >
                     Buka 07-INT-BPJS
-                  </button>
-                  <button
+                  </button>)}
+                  {canAccess(roleCode, 'satusehat') && (<button
                     type="button"
                     onClick={() => setActiveTab('satusehat')}
                     className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
                   >
                     Buka 08-INT-SS SATUSEHAT
-                  </button>
-                  <button
+                  </button>)}
+                  {canAccess(roleCode, 'bi') && (<button
                     type="button"
                     onClick={() => setActiveTab('bi')}
                     className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-800 text-xs font-semibold hover:bg-slate-50"
                   >
                     Buka 09-BI Dashboard
-                  </button>
+                  </button>)}
                 </div>
               </div>
             </div>
@@ -333,6 +348,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           {activeTab === 'pharmacy' && (
             <PharmacyPanel
               token={token}
+              roleCode={roleCode}
               medicines={medicines}
               prescriptions={prescriptions}
               onRefresh={() => refreshAll()}
@@ -342,6 +358,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           {activeTab === 'billing' && (
             <BillingPanel
               token={token}
+              roleCode={roleCode}
               invoices={invoices}
               onRefresh={() => refreshAll()}
             />
@@ -350,6 +367,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           {activeTab === 'bpjs' && (
             <BpjsPanel
               token={token}
+              roleCode={roleCode}
               seps={seps}
               tasks={tasks}
               logs={bpjsLogs}
@@ -360,6 +378,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           {activeTab === 'satusehat' && (
             <SatuSehatPanel
               token={token}
+              roleCode={roleCode}
               syncs={ssSyncs}
               onRefresh={() => refreshAll()}
             />
@@ -375,6 +394,14 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             />
           )}
         </main>
+        <dialog ref={copilotDialog} id="workspace-copilot" className="workspace-copilot" aria-labelledby="workspace-copilot-title" onClose={restoreCopilotFocus}>
+          <span className="workspace-eyebrow">FARIS INTELLIGENCE · AI READY</span>
+          <h2 id="workspace-copilot-title">AI Copilot</h2>
+          <p>Model AI belum aktif.</p>
+          <p>Ruang persiapan asisten kontekstual untuk modul {moduleLabels[activeTab]}.</p>
+          <p>Tidak ada data pasien yang dikirim ke model AI eksternal.</p>
+          <button type="button" autoFocus onClick={() => copilotDialog.current?.close()}>Tutup panel</button>
+        </dialog>
       </div>
     </div>
   );

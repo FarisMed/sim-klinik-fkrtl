@@ -12,7 +12,6 @@ import {
   Req,
   Res,
   UnauthorizedException,
-  UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { parse } from 'cookie';
@@ -20,9 +19,8 @@ import { AuthSessionService } from './auth-session.service';
 import { CoreService } from './core.service';
 import { LoginDto } from './dto/login.dto';
 import { CreateClinicUnitDto } from './dto/create-clinic-unit.dto';
-import { AuthenticatedRequest, JwtAuthGuard } from './guards/jwt-auth.guard';
-import { RolesGuard } from './guards/roles.guard';
-import { Roles } from './decorators/roles.decorator';
+import { AuthenticatedRequest } from './guards/jwt-auth.guard';
+import { Public, Roles } from './decorators/roles.decorator';
 
 const REFRESH_COOKIE = 'sim_klinik_refresh';
 const AUTH_PATH = '/api/v1/core/auth';
@@ -40,11 +38,13 @@ export class CoreController {
 
 
   @Get('health')
+  @Public()
   health() {
     return this.coreService.getHealth();
   }
 
   @Post('auth/login')
+  @Public()
   @Header('Cache-Control', 'no-store')
   async login(
     @Body() dto: LoginDto,
@@ -69,6 +69,7 @@ export class CoreController {
   }
 
   @Post('auth/refresh')
+  @Public()
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
@@ -78,6 +79,7 @@ export class CoreController {
   }
 
   @Post('auth/logout')
+  @Public()
   @HttpCode(204)
   @Header('Cache-Control', 'no-store')
   async logout(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
@@ -86,7 +88,7 @@ export class CoreController {
   }
 
   @Get('auth/me')
-  @UseGuards(JwtAuthGuard)
+  @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER', 'MANAGEMENT')
   me(@Req() req: AuthenticatedRequest) {
     if (!req.user?.sub) {
       throw new UnauthorizedException('Token tidak valid');
@@ -95,13 +97,12 @@ export class CoreController {
   }
 
   @Get('units')
-  @UseGuards(JwtAuthGuard)
+  @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER', 'MANAGEMENT')
   units() {
     return this.coreService.listClinicUnits();
   }
 
   @Post('units')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   createUnit(
     @Body() dto: CreateClinicUnitDto,
@@ -115,7 +116,6 @@ export class CoreController {
   }
 
   @Get('audit-logs')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'MANAGEMENT')
   auditLogs(@Query('limit') limit?: string) {
     const parsed = limit ? Number.parseInt(limit, 10) : 50;

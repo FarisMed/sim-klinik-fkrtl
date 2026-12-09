@@ -2,6 +2,7 @@ import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   NotImplementedException,
   ServiceUnavailableException,
@@ -65,6 +66,8 @@ export class IntBpjsService {
     }
     return value;
   }
+
+  private readonly logger = new Logger(IntBpjsService.name);
 
   private async logBridge(params: {
     serviceType: 'VCLAIM' | 'ANTREAN_FKRTL' | 'ICARE';
@@ -182,29 +185,41 @@ export class IntBpjsService {
       response: { sep: { noSep: sepNumber, tglSep: sepDateOnly.toISOString().slice(0, 10), status: 'MOCK_ONLY' } },
     };
 
-    const created = await this.prisma.bpjsSepRecord.create({
-      data: {
-        sepNumber,
-        registrationId: registration.id,
-        noKartu: dto.noKartu,
-        nik: dto.nik ?? null,
-        pesertaNama: dto.pesertaNama ?? registration.patient.fullName,
-        hakKelas: dto.hakKelas ?? 'KELAS_2',
-        jenisPelayanan: dto.jenisPelayanan ?? 'RJTL',
-        poliTujuan: dto.poliTujuan,
-        ppkRujukan: dto.ppkRujukan ?? null,
-        noRujukan: dto.noRujukan ?? null,
-        tglRujukan: dto.tglRujukan ? new Date(dto.tglRujukan) : null,
-        diagAwal: dto.diagAwal ?? null,
-        catatan: dto.catatan ?? null,
-        sepDate: sepDateOnly,
-        status: 'ACTIVE',
-        bridgeMode: 'SANDBOX_MOCK',
-        requestPayload: this.redact(dto) as Prisma.InputJsonValue,
-        responsePayload: this.redact(responsePayload) as Prisma.InputJsonValue,
-        createdBy: actorId,
-        updatedBy: actorId,
-      },
+    const created = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.bpjsSepRecord.create({
+        data: {
+          sepNumber,
+          registrationId: registration.id,
+          noKartu: dto.noKartu,
+          nik: dto.nik ?? null,
+          pesertaNama: dto.pesertaNama ?? registration.patient.fullName,
+          hakKelas: dto.hakKelas ?? 'KELAS_2',
+          jenisPelayanan: dto.jenisPelayanan ?? 'RJTL',
+          poliTujuan: dto.poliTujuan,
+          ppkRujukan: dto.ppkRujukan ?? null,
+          noRujukan: dto.noRujukan ?? null,
+          tglRujukan: dto.tglRujukan ? new Date(dto.tglRujukan) : null,
+          diagAwal: dto.diagAwal ?? null,
+          catatan: dto.catatan ?? null,
+          sepDate: sepDateOnly,
+          status: 'ACTIVE',
+          bridgeMode: 'SANDBOX_MOCK',
+          requestPayload: this.redact(dto) as Prisma.InputJsonValue,
+          responsePayload: this.redact(responsePayload) as Prisma.InputJsonValue,
+          createdBy: actorId,
+          updatedBy: actorId,
+        },
+      });
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'INT-BPJS',
+        action: 'SEP_CREATE_MOCK',
+        entityType: 'BpjsSepRecord',
+        entityId: created.id,
+        metadata: { bridgeMode: 'SANDBOX_MOCK', registrationNumber: registration.registrationNumber },
+        ipAddress: ip,
+      }, tx);
+      return created;
     });
 
     await this.logBridge({
@@ -218,17 +233,7 @@ export class IntBpjsService {
       requestPayload: dto,
       responsePayload,
       actorId,
-    });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'INT-BPJS',
-      action: 'SEP_CREATE_MOCK',
-      entityType: 'BpjsSepRecord',
-      entityId: created.id,
-      metadata: { bridgeMode: 'SANDBOX_MOCK', registrationNumber: registration.registrationNumber },
-      ipAddress: ip,
-    });
+    }).catch(() => this.logger.warn('Pencatatan diagnostik BPJS gagal'));
 
     return created;
   }
@@ -264,13 +269,25 @@ export class IntBpjsService {
     }
     if (sep.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
 
-    const updated = await this.prisma.bpjsSepRecord.update({
-      where: { id: sepId },
-      data: {
-        status: 'DELETED',
-        deleteReason: dto.deleteReason.trim(),
-        updatedBy: actorId,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.bpjsSepRecord.update({
+        where: { id: sepId },
+        data: {
+          status: 'DELETED',
+          deleteReason: dto.deleteReason.trim(),
+          updatedBy: actorId,
+        },
+      });
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'INT-BPJS',
+        action: 'SEP_CANCEL_MOCK',
+        entityType: 'BpjsSepRecord',
+        entityId: sepId,
+        metadata: { bridgeMode: 'SANDBOX_MOCK', reasonCode: 'SEP_CANCELLED' },
+        ipAddress: ip,
+      }, tx);
+      return updated;
     });
 
     await this.logBridge({
@@ -281,20 +298,10 @@ export class IntBpjsService {
       responseCode: 'MOCK_ONLY',
       responseMessage: 'Pembatalan lokal simulasi; bukan pembatalan di BPJS.',
       durationMs: Date.now() - started,
-      requestPayload: { sepNumber: sep.sepNumber, deleteReason: dto.deleteReason },
+      requestPayload: { sepNumber: sep.sepNumber, reasonCode: 'SEP_CANCELLED' },
       responsePayload: { metaData: { code: 'MOCK_ONLY', message: 'Tidak ada request eksternal.' } },
       actorId,
-    });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'INT-BPJS',
-      action: 'SEP_CANCEL_MOCK',
-      entityType: 'BpjsSepRecord',
-      entityId: sepId,
-      metadata: { bridgeMode: 'SANDBOX_MOCK', deleteReason: dto.deleteReason },
-      ipAddress: ip,
-    });
+    }).catch(() => this.logger.warn('Pencatatan diagnostik BPJS gagal'));
 
     return updated;
   }
@@ -352,6 +359,15 @@ export class IntBpjsService {
           lastError: 'Menunggu dispatcher Antrean FKRTL; event belum dikirim ke BPJS.',
         },
       });
+      await this.auditService.record({
+        actorId,
+        moduleCode: 'INT-BPJS',
+        action: 'ANTREAN_TASK_CREATE_MOCK',
+        entityType: 'BpjsQueueTask',
+        entityId: createdTask.id,
+        metadata: { bridgeMode: 'SANDBOX_MOCK', taskId: dto.taskId, registrationNumber: registration.registrationNumber },
+        ipAddress: ip,
+      }, tx);
       return createdTask;
     });
 
@@ -366,17 +382,7 @@ export class IntBpjsService {
       requestPayload: { kodebooking: kodeBooking, taskid: dto.taskId },
       responsePayload,
       actorId,
-    });
-
-    await this.auditService.record({
-      actorId,
-      moduleCode: 'INT-BPJS',
-      action: 'ANTREAN_TASK_CREATE_MOCK',
-      entityType: 'BpjsQueueTask',
-      entityId: taskRecord.id,
-      metadata: { bridgeMode: 'SANDBOX_MOCK', taskId: dto.taskId, registrationNumber: registration.registrationNumber },
-      ipAddress: ip,
-    });
+    }).catch(() => this.logger.warn('Pencatatan diagnostik BPJS gagal'));
 
     return {
       ...taskRecord,
