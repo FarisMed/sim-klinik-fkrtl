@@ -367,6 +367,23 @@ export class ClnService {
     });
   }
 
+  async getPharmacyTickets(encounterId: string, actorId: string) {
+    const encounter = await this.prisma.clnEncounter.findFirst({
+      where: {
+        id: encounterId, practitionerId: actorId, status: { in: ['SIGNED', 'AMENDED'] },
+        registration: { status: { not: 'CANCELLED' } },
+      },
+      select: { prescriptions: {
+        where: { status: { in: ['ORDERED', 'VERIFIED'] } },
+        select: { id: true, prescriptionNumber: true,
+          serviceTicket: { select: { displayNumber: true, status: true, lane: true } } },
+      } },
+    });
+    if (!encounter) throw new NotFoundException('Kunjungan dokter tidak ditemukan atau belum ditandatangani.');
+    return encounter.prescriptions.filter(({ serviceTicket }) =>
+      serviceTicket && !['DONE', 'CANCELLED'].includes(serviceTicket.status));
+  }
+
   async signEncounter(encounterId: string, actorId: string, roleCode: string, ip?: string, expectedVersion?: string) {
     return this.prisma.$transaction(async (tx) => {
       const locator = await tx.clnEncounter.findUnique({ where: { id: encounterId }, select: { registrationId: true, updatedAt: true } });

@@ -455,7 +455,7 @@ export class PhaService {
     });
   }
 
-  async listPrescriptions(filters: { status?: string; date?: string; q?: string } = {}, showReleaseStatus = false) {
+  async listPrescriptions(filters: { status?: string; date?: string; q?: string; visitId?: string; invoiceId?: string; prescriptionId?: string } = {}, showReleaseStatus = false) {
     if (filters.status && !ALLOWED_PRESCRIPTION_STATUS.includes(filters.status)) {
       throw new BadRequestException('Filter status resep tidak valid');
     }
@@ -466,8 +466,16 @@ export class PhaService {
       const day = this.parseExpiry(filters.date);
       createdAt = { gte: clinicDayStart(day), lt: clinicDayStart(new Date(day.getTime() + DAY_MS)) };
     }
+    if (filters.visitId) this.assertUuid(filters.visitId, 'visitId');
+    if (filters.invoiceId) this.assertUuid(filters.invoiceId, 'invoiceId');
+    if (filters.prescriptionId) this.assertUuid(filters.prescriptionId, 'prescriptionId');
     const prescriptions = await this.prisma.phaPrescription.findMany({
       where: {
+        ...(filters.prescriptionId ? { id: filters.prescriptionId } : {}),
+        ...(filters.visitId ? { encounter: { registrationId: filters.visitId } } : {}),
+        ...(filters.invoiceId ? { encounter: { registration: {
+          invoices: { some: { id: filters.invoiceId, status: { not: 'VOID' } } },
+        } } } : {}),
         ...(filters.status ? { status: filters.status } : {}),
         ...(createdAt ? { createdAt } : {}),
         ...(q ? {

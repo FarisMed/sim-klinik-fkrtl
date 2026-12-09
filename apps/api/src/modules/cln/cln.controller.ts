@@ -5,6 +5,7 @@ import {
   Headers,
   Ip,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -37,6 +38,13 @@ export class ClnController {
   getByRegistration(@Param('registrationId') registrationId: string, @Req() req: AuthenticatedRequest) {
     if (!req.user) throw new UnauthorizedException('Token tidak valid');
     return this.clnService.getByRegistrationId(registrationId, req.user.sub, req.user.role);
+  }
+
+  @Get('encounters/:id/pharmacy-tickets')
+  @Roles('DOCTOR')
+  getPharmacyTickets(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.getPharmacyTickets(id, req.user.sub);
   }
 
   @Get('patients/:patientId/history')

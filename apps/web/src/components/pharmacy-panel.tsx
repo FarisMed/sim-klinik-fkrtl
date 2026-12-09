@@ -1,12 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import type { BarcodeReference } from '../lib/clinic-barcode';
+import { drugLabel, pharmacySlip } from '../lib/clinic-print-documents';
 import { canAccess } from '../lib/dashboard-access';
 import {
   MedicineItem,
   PrescriptionItem,
   PrescriptionReleaseStatus,
   dispensePrescription,
+  fetchPrescriptions,
   verifyPrescription,
 } from '../lib/pha-api';
 
@@ -43,6 +47,12 @@ export function PharmacyPanel({
   onRefresh,
 }: PharmacyPanelProps) {
   const [search, setSearch] = useState('');
+  const [matches, setMatches] = useState<PrescriptionItem[] | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const prescriptionsAtLookup = useRef(prescriptions);
+  const visiblePrescriptions = matches && prescriptionsAtLookup.current !== prescriptions
+    ? matches.map((match) => prescriptions.find((rx) => rx.id === match.id) ?? match)
+    : matches ?? prescriptions;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -60,6 +70,23 @@ export function PharmacyPanel({
   const lowStockCount = medicines.filter((m) => m.isLowStock).length;
   const orderedCount = prescriptions.filter((p) => ['ORDERED', 'VERIFIED'].includes(p.status)).length;
 
+  async function lookupBarcode({ type, id }: BarcodeReference) {
+    setMatches([]);
+    setFeedback(null);
+    setErrorMsg(null);
+    setScanning(true);
+    try {
+      const filter = type === 'invoice' ? { invoiceId: id } :
+        type === 'visit' ? { visitId: id } : { prescriptionId: id };
+      const rows = await fetchPrescriptions(token, filter);
+      if (!rows.length) throw new Error('Tidak ada e-resep yang cocok dengan barcode ini.');
+      prescriptionsAtLookup.current = prescriptions;
+      setMatches(rows);
+    } finally {
+      setScanning(false);
+    }
+  }
+
   async function handlePrescription(rxId: string, action: 'verify' | 'dispense') {
     if (!canAccess(roleCode, 'dispense') || busyId) return;
     setBusyId(rxId);
@@ -70,6 +97,16 @@ export function PharmacyPanel({
       setFeedback(action === 'verify'
         ? `Resep ${updated.prescriptionNumber} diverifikasi. Obat dapat disiapkan.`
         : `Resep ${updated.prescriptionNumber} diserahkan dan stok diperbarui.`);
+      if (matches) {
+        try {
+          const fresh = await fetchPrescriptions(token, { prescriptionId: rxId });
+          setMatches((current) => current?.map((rx) => rx.id === rxId
+            ? fresh[0] ?? { ...updated, serviceTicket: rx.serviceTicket }
+            : rx) ?? null);
+        } catch {
+          setMatches(null);
+        }
+      }
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses resep');
@@ -124,6 +161,15 @@ export function PharmacyPanel({
           </button>
         </div>
 
+        {canAccess(roleCode, 'dispense') && (
+          <div className="mb-3">
+            <ClinicBarcodeInput label="Pindai tiket farmasi, struk poli, atau bukti bayar"
+              types={['prescription', 'visit', 'invoice']} onLookup={lookupBarcode} disabled={busyId !== null} />
+            {matches && <button type="button" disabled={busyId !== null || scanning} className="rounded border px-2 py-1 text-sm" onClick={() => setMatches(null)}>
+              Tampilkan semua resep
+            </button>}
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
@@ -136,14 +182,14 @@ export function PharmacyPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {prescriptions.length === 0 ? (
+              {visiblePrescriptions.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-slate-400">
                     Belum ada data e-Resep.
                   </td>
                 </tr>
               ) : (
-                prescriptions.map((rx) => (
+                visiblePrescriptions.map((rx) => (
                   <tr key={rx.id} className="align-top">
                     <td className="py-3 pr-3 font-mono text-xs font-semibold text-slate-800">
                       {rx.prescriptionNumber}
@@ -172,6 +218,10 @@ export function PharmacyPanel({
                           <li key={it.id} className="text-slate-700">
                             <span className="font-semibold">{it.medicine.name}</span> ({it.quantity}{' '}
                             {it.medicine.unit}) — <span className="italic">{it.dosageSigna}</span>
+                            {canAccess(roleCode, 'dispense') && ['VERIFIED', 'DISPENSED'].includes(rx.status) && (
+                              <div className="mt-1"><PrintDocumentButton label={`Cetak etiket ${it.medicine.name}`}
+                                makeDocument={() => drugLabel(rx, it)} /></div>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -195,6 +245,9 @@ export function PharmacyPanel({
                       )}
                     </td>
                     <td className="py-3 pl-3 text-right">
+                      {canAccess(roleCode, 'dispense') && rx.serviceTicket && !['DONE', 'CANCELLED'].includes(rx.serviceTicket.status) && (
+                        <div className="mb-1"><PrintDocumentButton label="Cetak tiket farmasi" makeDocument={() => pharmacySlip(rx)} /></div>
+                      )}
                       {canAccess(roleCode, 'dispense') && rx.status === 'ORDERED' && rx.releaseStatus !== 'CLOSED' && (
                         <button
                           type="button"

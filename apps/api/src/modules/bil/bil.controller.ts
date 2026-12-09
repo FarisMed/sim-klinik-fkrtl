@@ -35,6 +35,12 @@ export class BilController {
     return this.bilService.listReadyOutpatientVisits();
   }
 
+  @Get('outpatient-checkout/:id')
+  @Roles('ADMIN', 'CASHIER')
+  getOutpatientCheckout(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.bilService.getOutpatientCheckout(id);
+  }
+
   @Get('invoices/:id')
   @Roles('ADMIN', 'CASHIER', 'MANAGEMENT')
   getInvoice(@Param('id', new ParseUUIDPipe()) id: string) {

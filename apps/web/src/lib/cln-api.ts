@@ -171,6 +171,20 @@ export async function upsertEncounter(
   return res.json() as Promise<EncounterItem>;
 }
 
+export interface EncounterPharmacyTicket {
+  id: string;
+  prescriptionNumber: string;
+  serviceTicket: { displayNumber: string; status: string; lane: 'COMPOUND' | 'NON_COMPOUND' | null } | null;
+}
+
+export async function fetchEncounterPharmacyTickets(token: string, encounterId: string): Promise<EncounterPharmacyTicket[]> {
+  const response = await fetch(`${API_BASE}/cln/encounters/${encodeURIComponent(encounterId)}/pharmacy-tickets`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Tiket farmasi kunjungan tidak tersedia.');
+  return response.json() as Promise<EncounterPharmacyTicket[]>;
+}
+
 export async function signEncounter(token: string, encounterId: string, expectedVersion: string): Promise<EncounterItem> {
   const res = await fetch(`${API_BASE}/cln/encounters/${encounterId}/sign`, {
     method: 'POST',

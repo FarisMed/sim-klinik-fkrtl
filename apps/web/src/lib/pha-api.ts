@@ -26,6 +26,7 @@ export interface PrescriptionItemDetail {
     code: string;
     name: string;
     unit: string;
+    strength?: string | null;
   };
 }
 
@@ -71,8 +72,11 @@ export async function fetchMedicines(token: string): Promise<MedicineItem[]> {
   return res.json() as Promise<MedicineItem[]>;
 }
 
-export async function fetchPrescriptions(token: string): Promise<PrescriptionItem[]> {
-  const res = await fetch(`${API_BASE}/pha/prescriptions`, {
+export async function fetchPrescriptions(
+  token: string, filter?: { visitId: string } | { invoiceId: string } | { prescriptionId: string },
+): Promise<PrescriptionItem[]> {
+  const query = filter ? `?${new URLSearchParams(filter).toString()}` : '';
+  const res = await fetch(`${API_BASE}/pha/prescriptions${query}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error('Gagal memuat daftar e-Resep');

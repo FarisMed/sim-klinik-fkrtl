@@ -6,6 +6,8 @@ import {
   type Station, type StationAction, type StationTicket,
 } from '../lib/queue-flow-api';
 import { clinicDateString } from '../lib/clinic-date';
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import { stationSlip } from '../lib/clinic-print-documents';
 import { QueueCallDisplay } from './queue-call-display';
 
 const button = 'rounded border border-slate-300 px-3 py-2 text-sm disabled:opacity-50';
@@ -32,7 +34,8 @@ export function ServiceQueuePanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [issued, setIssued] = useState('');
+  const [issued, setIssued] = useState<StationTicket | null>(null);
+  const [matched, setMatched] = useState<string | null>(null);
   const loadVersion = useRef(0);
   const active = useRef(false);
   const pendingIssue = useRef<string | null>(null);
@@ -85,11 +88,13 @@ export function ServiceQueuePanel({
       pendingIssue.current ??= crypto.randomUUID();
       const ticket = await issueAdmissionTicket(token, service, pendingIssue.current);
       pendingIssue.current = null;
-      setIssued(ticket.displayNumber);
+      setIssued(ticket);
     });
   }
 
-  const visible = tickets.filter((ticket) => !laneFilter || (ticket.lane ?? 'UNASSIGNED') === laneFilter);
+  const visible = tickets.filter((ticket) =>
+    (!matched || ticket.id === matched) && (!laneFilter || (ticket.lane ?? 'UNASSIGNED') === laneFilter));
+  const scanTypes = isAdmission ? ['ticket'] as const : service === 'PHARMACY' ? ['prescription', 'visit'] as const : ['visit'] as const;
 
   return (
     <section className="my-3 space-y-3 rounded-lg border border-slate-200 bg-white p-4">
@@ -101,7 +106,24 @@ export function ServiceQueuePanel({
           {isAdmission && <button type="button" disabled={busy} className={button} onClick={issue}>Ambil nomor {stationNames[service]}</button>}
         </div>
       </div>
-      {issued && <p role="status" className="font-semibold text-green-800">Nomor loket {issued}</p>}
+      {issued && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="font-semibold text-green-800">Nomor loket {issued.displayNumber}</p>
+          <PrintDocumentButton label="Cetak tiket loket" makeDocument={() => stationSlip(issued)} />
+        </div>
+      )}
+      <ClinicBarcodeInput label={isAdmission ? 'Pindai tiket loket' : 'Pindai struk antrean'} types={[...scanTypes]} disabled={busy}
+        onLookup={async ({ type, id }) => {
+          setMatched(null);
+          const rows = await fetchStationTickets(token, service);
+          setTickets(rows);
+          const match = rows.find((ticket) => type === 'ticket' ? ticket.id === id :
+            type === 'prescription' ? ticket.prescriptionId === id : ticket.registrationId === id);
+          if (!match) throw new Error('Tidak ada tiket aktif pada layanan ini.');
+          setLaneFilter('');
+          setMatched(match.id);
+        }} />
+      {matched && <button type="button" className={button} onClick={() => setMatched(null)}>Tampilkan semua tiket</button>}
       {service === 'PHARMACY' && (
         <label className="flex flex-wrap items-center gap-2 text-sm">
           Jalur farmasi
@@ -151,6 +173,7 @@ export function ServiceQueuePanel({
                     </select>
                   </label>
                 )}
+                <PrintDocumentButton label={`Cetak tiket ${ticket.displayNumber}`} makeDocument={() => stationSlip(ticket)} />
                 {actions.map((status) => (
                   <button key={status} type="button" className={button} disabled={busy || (status === 'CALLED' && service === 'PHARMACY' && !ticket.lane)} onClick={() => {
                     void run(async () => {

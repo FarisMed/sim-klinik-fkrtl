@@ -13,6 +13,7 @@ export type MoneyValue = string | number;
 export interface InvoiceItem {
   id: string;
   invoiceNumber: string;
+  updatedAt: string;
   payerType: string;
   subtotalAmount: MoneyValue;
   discountAmount: MoneyValue;
@@ -22,7 +23,7 @@ export interface InvoiceItem {
   remainingAmount: MoneyValue;
   status: InvoiceStatus;
   items: { id: string; description: string; quantity: number; subtotal: MoneyValue }[];
-  payments: { id: string; receiptNumber: string; amount: MoneyValue }[];
+  payments: { id: string; receiptNumber: string; amount: MoneyValue; paidAt: string; paymentMethod: PaymentMethod }[];
   registration: {
     id: string;
     registrationNumber: string;
@@ -65,6 +66,25 @@ export async function fetchInvoices(token: string): Promise<InvoiceItem[]> {
   });
   if (!response.ok) return throwApiError(response, 'Gagal memuat daftar invoice');
   return response.json() as Promise<InvoiceItem[]>;
+}
+
+export async function fetchInvoice(token: string, id: string): Promise<InvoiceItem> {
+  const response = await fetch(`${API_BASE}/bil/invoices/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return throwApiError(response, 'Tagihan tidak ditemukan.');
+  return response.json() as Promise<InvoiceItem>;
+}
+
+export async function fetchOutpatientCheckout(token: string, registrationId: string): Promise<{
+  visit: ReadyOutpatientVisit;
+  invoice: InvoiceItem | null;
+}> {
+  const response = await fetch(`${API_BASE}/bil/outpatient-checkout/${encodeURIComponent(registrationId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return throwApiError(response, 'Kunjungan belum siap ditagih.');
+  return response.json();
 }
 
 export async function fetchReadyOutpatientVisits(token: string): Promise<ReadyOutpatientVisit[]> {

@@ -5,11 +5,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
 import type { MedicineItem } from '../lib/pha-api';
+import { pharmacySlip } from '../lib/clinic-print-documents';
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
 import { EncounterPrescriptionForm } from './encounter-prescription-form';
 import {
   createEncounterAddendum,
   EncounterItem,
   fetchEncounterByRegistration,
+  fetchEncounterPharmacyTickets,
+  type EncounterPharmacyTicket,
   signEncounter,
   UpsertEncounterPayload,
   upsertEncounter,
@@ -30,6 +34,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   const [queues, setQueues] = useState<QueueItem[]>([]);
   const [selectedRegId, setSelectedRegId] = useState('');
   const [encounter, setEncounter] = useState<EncounterItem | null>(null);
+  const [ticketResult, setTicketResult] = useState<{ encounterId: string; tickets: EncounterPharmacyTicket[]; error?: string } | null>(null);
   const canSign = roleCode === 'DOCTOR' && encounter?.practitioner?.id === userId;
   const [loadedRegistrationId, setLoadedRegistrationId] = useState('');
   const [unsavedClinical, setUnsavedClinical] = useState(false);
@@ -140,6 +145,19 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     });
     return () => { active = false; };
   }, [selectedRegId, token]);
+
+  const printableEncounterId = canSign && encounter?.signedAt ? encounter.id : null;
+
+  useEffect(() => {
+    if (!printableEncounterId) return;
+    let active = true;
+    void fetchEncounterPharmacyTickets(token, printableEncounterId).then((tickets) => {
+      if (active) setTicketResult({ encounterId: printableEncounterId, tickets });
+    }).catch(() => {
+      if (active) setTicketResult({ encounterId: printableEncounterId, tickets: [], error: 'Tiket farmasi tidak dapat dimuat.' });
+    });
+    return () => { active = false; };
+  }, [printableEncounterId, token]);
 
   async function handleSaveEncounter(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -262,6 +280,15 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
           Segarkan Kunjungan
         </button>
       </div>
+
+      <ClinicBarcodeInput label="Pindai struk poli" types={['visit']} disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription}
+        onLookup={({ id }) => {
+          const item = queues.find((queue) => queue.registration.id === id);
+          if (!item || item.registration.status === 'CANCELLED' || (item.stage && !item.admittedAt)) {
+            throw new Error('Kunjungan belum tersedia untuk tahap pelayanan ini. Segarkan antrean dan periksa poli atau admisi.');
+          }
+          setSelectedRegId(id);
+        }} />
 
       <div style={{ marginBottom: 16 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -604,6 +631,16 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                   Final Sign &amp; Kunci RME
                 </button>
                 {pendingPrescription && <p className="text-sm text-slate-600">Kirim e-resep atau hapus item yang belum dikirim sebelum mengunci RME.</p>}
+              </div>
+            )}
+
+            {printableEncounterId && ticketResult && ticketResult.encounterId === printableEncounterId && (
+              <div className="my-3 flex flex-wrap gap-2">
+                {ticketResult.error && <p role="alert" className="text-sm text-red-800">{ticketResult.error}</p>}
+                {ticketResult.tickets.map((ticket) => (
+                  <PrintDocumentButton key={ticket.id} label={`Cetak tiket farmasi ${ticket.serviceTicket?.displayNumber ?? ''}`}
+                    makeDocument={() => pharmacySlip(ticket)} />
+                ))}
               </div>
             )}
 

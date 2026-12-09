@@ -1,12 +1,17 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import type { BarcodeReference } from '../lib/clinic-barcode';
+import { paymentSlip } from '../lib/clinic-print-documents';
 import { canAccess } from '../lib/dashboard-access';
 import {
   InvoiceItem,
   PaymentMethod,
   ReadyOutpatientVisit,
   fetchReadyOutpatientVisits,
+  fetchInvoice,
+  fetchOutpatientCheckout,
   generateInvoice,
   recordInvoicePayment,
 } from '../lib/bil-api';
@@ -36,6 +41,7 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
   const [visitError, setVisitError] = useState('');
   const [refreshVisits, setRefreshVisits] = useState(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
+  const [scannedInvoice, setScannedInvoice] = useState<InvoiceItem | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [payAmount, setPayAmount] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
@@ -47,7 +53,11 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
   const paymentAttempt = useRef<{ details: string; key: string } | null>(null);
 
   const canBill = canAccess(roleCode, 'bill');
-  const selectedInvoice = invoices.find((inv) => inv.id === selectedInvoiceId) ?? null;
+  const listedInvoice = scannedInvoice && invoices.find((invoice) => invoice.id === scannedInvoice.id);
+  const invoiceChoices = scannedInvoice && (!listedInvoice || listedInvoice.updatedAt < scannedInvoice.updatedAt)
+    ? [scannedInvoice, ...invoices.filter((invoice) => invoice.id !== scannedInvoice.id)]
+    : invoices;
+  const selectedInvoice = invoiceChoices.find((inv) => inv.id === selectedInvoiceId) ?? null;
   const isClaim = selectedInvoice?.payerType === 'BPJS';
 
   useEffect(() => {
@@ -75,6 +85,30 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
     setReferenceNumber('');
   }
 
+  async function lookupBarcode(reference: BarcodeReference) {
+    setFeedback(null);
+    setErrorMsg(null);
+    setRegistrationId('');
+    setScannedInvoice(null);
+    selectInvoice();
+    if (reference.type === 'invoice') {
+      const invoice = await fetchInvoice(token, reference.id);
+      setScannedInvoice(invoice);
+      selectInvoice(invoice);
+      if (invoice.status === 'VOID') setFeedback('Tagihan hasil pemindaian sudah dibatalkan.');
+      return;
+    }
+    const result = await fetchOutpatientCheckout(token, reference.id);
+    if (result.invoice) {
+      setScannedInvoice(result.invoice);
+      selectInvoice(result.invoice);
+    } else {
+      setReadyVisits((current) => [result.visit, ...current.filter((visit) => visit.id !== result.visit.id)]);
+      setRegistrationId(result.visit.id);
+      setFeedback(`Kunjungan ${result.visit.registrationNumber} siap dibuatkan tagihan.`);
+    }
+  }
+
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
     if (!canAccess(roleCode, 'bill')) return;
@@ -91,6 +125,7 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
       setFeedback(`Invoice ${inv.invoiceNumber} berhasil diterbitkan (${formatRupiah(inv.totalAmount)}).`);
       setRegistrationId('');
       setConsultationFee('');
+      setScannedInvoice(inv);
       selectInvoice(inv);
       setRefreshVisits((current) => current + 1);
       await onRefresh();
@@ -130,6 +165,7 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
         idempotencyKey: paymentAttempt.current.key,
       });
       paymentAttempt.current = null;
+      setScannedInvoice(updated);
       const receipt = updated.payments.at(-1);
       setFeedback(
         `Pembayaran ${formatRupiah(numericAmount)} tercatat. Status tagihan: ${updated.status}.` +
@@ -182,6 +218,9 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
           {errorMsg}
         </div>
       )}
+
+      {canBill && <ClinicBarcodeInput label="Pindai struk poli atau bukti bayar"
+        types={['visit', 'invoice']} onLookup={lookupBarcode} disabled={submitting} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Generate Invoice */}
@@ -267,11 +306,11 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
             <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Tagihan</label>
             <select
               value={selectedInvoiceId}
-              onChange={(event) => selectInvoice(invoices.find((invoice) => invoice.id === event.target.value))}
+              onChange={(event) => selectInvoice(invoiceChoices.find((invoice) => invoice.id === event.target.value))}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
             >
               <option value="">-- Pilih Nomor Invoice --</option>
-              {invoices
+              {invoiceChoices
                 .filter((invoice) => !['PAID', 'VOID', 'DRAFT'].includes(invoice.status) || invoice.id === selectedInvoiceId)
                 .map((inv) => (
                   <option key={inv.id} value={inv.id}>
@@ -292,9 +331,15 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
                 ))}
               </ul>
               <p>Total {formatRupiah(selectedInvoice.totalAmount)} · Sisa {formatRupiah(selectedInvoice.remainingAmount)}</p>
-              {selectedInvoice.payments.map((payment) => (
-                <p key={payment.id}>Bukti bayar {payment.receiptNumber} · {formatRupiah(payment.amount)}</p>
+              {selectedInvoice.status !== 'VOID' && selectedInvoice.status !== 'DRAFT' && selectedInvoice.payments.map((payment) => (
+                <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Bukti bayar {payment.receiptNumber} · {formatRupiah(payment.amount)}</span>
+                  <PrintDocumentButton label="Cetak bukti pembayaran" makeDocument={() => paymentSlip(selectedInvoice, payment.id)} />
+                </div>
               ))}
+              {selectedInvoice.status === 'PAID' && (
+                <PrintDocumentButton label="Cetak bukti lunas" makeDocument={() => paymentSlip(selectedInvoice)} />
+              )}
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -341,7 +386,7 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
           </div>
           <button
             type="submit"
-            disabled={submitting || !selectedInvoiceId || Number(payAmount) <= 0}
+            disabled={submitting || !selectedInvoice || ['PAID', 'VOID', 'DRAFT'].includes(selectedInvoice.status) || Number(payAmount) <= 0}
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold"
           >
             {submitting ? 'Menyimpan...' : 'Simpan Pembayaran'}

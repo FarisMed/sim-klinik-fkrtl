@@ -59,6 +59,14 @@ export async function searchPatients(token: string, query?: string): Promise<Pat
   return res.json() as Promise<PatientItem[]>;
 }
 
+export async function fetchPatient(token: string, id: string): Promise<PatientItem> {
+  const response = await fetch(`${API_BASE}/pat/patients/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Pasien tidak ditemukan atau akses dibatasi.');
+  return response.json() as Promise<PatientItem>;
+}
+
 export async function createPatient(token: string, payload: CreatePatientPayload): Promise<PatientItem> {
   const res = await fetch(`${API_BASE}/pat/patients`, {
     method: 'POST',

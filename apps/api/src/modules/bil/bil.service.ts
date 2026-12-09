@@ -143,6 +143,24 @@ export class BilService {
     });
   }
 
+  async getOutpatientCheckout(registrationId: string) {
+    const visit = await this.prisma.regRegistration.findFirst({
+      where: { id: registrationId, careType: 'OUTPATIENT', payerType: 'SELF_PAY', status: { not: 'CANCELLED' } },
+      select: {
+        id: true,
+        registrationNumber: true,
+        patient: { select: { fullName: true } },
+        polyclinic: { select: { name: true } },
+        encounter: { select: { status: true } },
+        invoices: { where: { status: { not: 'VOID' } }, include: INVOICE_INCLUDE, take: 1 },
+      },
+    });
+    if (!visit) throw new NotFoundException('Kunjungan umum tidak ditemukan.');
+    this.assertOutpatientBillingReady(true, visit.encounter?.status);
+    const { encounter, invoices, ...summary } = visit;
+    return { visit: summary, invoice: invoices[0] ?? null };
+  }
+
   async getInvoice(id: string) {
     const invoice = await this.prisma.bilInvoice.findUnique({ where: { id }, include: INVOICE_INCLUDE });
     if (!invoice) throw new NotFoundException('Invoice tidak ditemukan');

@@ -1,7 +1,9 @@
 'use client';
 
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import { printPatientIdentity } from '../lib/clinic-print-documents';
 import React, { useCallback, useEffect, useState } from 'react';
-import { createPatient, PatientItem, searchPatients } from '../lib/pat-api';
+import { createPatient, fetchPatient, PatientItem, searchPatients } from '../lib/pat-api';
 
 interface PatientPanelProps {
   token: string;
@@ -98,9 +100,18 @@ export function PatientPanel({ token, roleCode }: PatientPanelProps) {
     }
   }
 
+  async function lookupPatient(id: string) {
+    setPatients([]);
+    setSearchQuery('');
+    const person = await fetchPatient(token, id);
+    setPatients([person]);
+  }
+
   return (
     <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
       <h2 style={{ marginTop: 0 }}>Modul PAT — Master Pasien &amp; Identitas (Dummy)</h2>
+      {canCreate && <ClinicBarcodeInput label="Pindai stiker identitas pasien"
+        types={['patient']} onLookup={({ id }) => lookupPatient(id)} disabled={loading || submitting} />}
 
       <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
         <input
@@ -269,6 +280,9 @@ export function PatientPanel({ token, roleCode }: PatientPanelProps) {
                 <tr key={p.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                   <td style={{ padding: 8 }}>
                     <code>{p.mrn}</code>
+                    {canCreate && p.isActive && (
+                      <div><PrintDocumentButton label="Cetak stiker pasien" makeDocument={() => printPatientIdentity(p)} /></div>
+                    )}
                   </td>
                   <td style={{ padding: 8 }}>{p.fullName}</td>
                   <td style={{ padding: 8 }}>{new Date(p.birthDate).toLocaleDateString('id-ID', { timeZone: 'UTC' })}</td>

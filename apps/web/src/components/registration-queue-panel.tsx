@@ -2,13 +2,15 @@
 
 import { clinicDateString } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import { outpatientTicket, printPatientIdentity } from '../lib/clinic-print-documents';
 import { AppointmentReminders } from './appointment-reminders';
 import { ClinicSessionManager } from './clinic-session-manager';
 import { QueueCallDisplay } from './queue-call-display';
 import { ServiceQueuePanel } from './service-queue-panel';
 import { confirmQueueAdmission, fetchClinicSessions, type ClinicSession, type StationTicket } from '../lib/queue-flow-api';
 import { ClinicUnit } from '../lib/core-api';
-import { PatientItem, searchPatients } from '../lib/pat-api';
+import { PatientItem, fetchPatient, searchPatients } from '../lib/pat-api';
 import {
   completeRegistration,
   createRegistration,
@@ -51,6 +53,7 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
   const requestVersion = useRef(0);
 
   const canRegister = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
+  const selectedPatient = patients.find((patient) => patient.id === selectedPatientId);
 
   const loadData = useCallback(async () => {
     const version = ++requestVersion.current;
@@ -86,6 +89,15 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
     void loadData();
     return () => { requestVersion.current += 1; };
   }, [loadData, reloadVersion]);
+
+  async function scanPatient(id: string) {
+    setSelectedPatientId('');
+    setIdentityVerified(false);
+    const patient = await fetchPatient(token, id);
+    if (!patient.isActive) throw new Error('Pasien tidak aktif.');
+    setPatients((current) => [patient, ...current.filter((item) => item.id !== patient.id)]);
+    setSelectedPatientId(patient.id);
+  }
 
   function reload() { setReloadVersion((version) => version + 1); }
 
@@ -176,6 +188,11 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
             token={token} units={polyclinics} admissionTicket={admissionTicket}
             onChange={(usedTicket) => { if (usedTicket) setAdmissionTicket(null); reload(); }}
           />
+          <ClinicBarcodeInput label="Pindai stiker identitas pasien" types={['patient']}
+            onLookup={({ id }) => scanPatient(id)} disabled={submitting} />
+          {selectedPatient?.isActive && (
+            <PrintDocumentButton label="Cetak stiker pasien" makeDocument={() => printPatientIdentity(selectedPatient)} />
+          )}
           <div className="grid gap-3 xl:grid-cols-2">
             <ServiceQueuePanel token={token} service="ADM_BPJS" onSelect={chooseAdmission} revision={reloadVersion} />
             <ServiceQueuePanel token={token} service="ADM_UMUM" onSelect={chooseAdmission} revision={reloadVersion} />
@@ -403,6 +420,9 @@ export function RegistrationQueuePanel({ token, roleCode, units }: RegistrationQ
                     {q.stage && <div>{q.stage === 'TRIAGE' ? 'Perawat' : 'Dokter'}</div>}
                   </td>
                   <td style={{ padding: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {canRegister && q.registration.status !== 'CANCELLED' && (
+                      <PrintDocumentButton label="Cetak struk poli" makeDocument={() => outpatientTicket(q)} />
+                    )}
                     {q.stage && !q.admittedAt && canRegister && q.registration.status !== 'CANCELLED' && (
                       <button type="button" onClick={() => void handleAdmission(q.registration.id)}>Konfirmasi admisi</button>
                     )}

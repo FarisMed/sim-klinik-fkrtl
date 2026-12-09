@@ -48,3 +48,15 @@ Untuk UAT berikutnya, gunakan pasien sintetis dan BPJS mock. Cakupan minimum mel
 | Monitor | Layar panggilan di dashboard memperlihatkan nomor antrean dan tujuan, tanpa nama, nomor rekam medis, atau nomor SEP. |
 
 Alur antrean baru diterapkan saat registrasi dikaitkan ke sesi dokter. Registrasi lama tanpa sesi mempertahankan alur lama. Integrasi Mobile JKN live, APM/fingerprint, cetak SEP otomatis, antrean lab/radiologi, dan Surat Kontrol berada di tahap berikutnya. Penanda SEP mock tetap untuk data sintetis. Berlakukan migrasi antrean bersama versi API dan web baru pada saat lingkungan siap. Pengujian paket antrean belum dijalankan.
+
+
+## Cetak dan pindai barcode rawat jalan
+
+- **Loket** dapat mencetak tiket loket, struk poli dan stiker identitas pasien. Barcode tiket loket mencari tiket pada jalur yang sesuai. Stiker pasien membuka data pasien. Petugas tetap memverifikasi identitas sebelum registrasi atau pelayanan.
+- **Poli** memindai struk kunjungan pada antrean yang tersedia bagi petugas. Dokter dapat mencetak tiket farmasi setelah Final Sign untuk resep bertiket aktif pada encounter miliknya.
+- **Kasir** memindai struk poli atau bukti pembayaran untuk membuka kunjungan umum atau tagihan. Bukti pembayaran dicetak per transaksi. Bukti pelunasan penuh hanya tersedia saat tagihan berstatus PAID.
+- **Farmasi** dapat memindai tiket, struk poli atau bukti bayar untuk mencari e-resep. Cetak etiket per item resep setelah verifikasi. Tindakan pembayaran dan penyerahan tetap menggunakan kontrol yang sudah ada.
+
+Dokumen menggunakan dialog cetak browser dan layout untuk kertas termal 80 mm. Barcode **Code 128** berisi tipe referensi dan ID internal. Pemindai USB yang berfungsi sebagai keyboard mengisi kolom pemindaian dan dapat mengirim Enter. Nomor kode juga tercetak untuk entri manual. Identitas yang perlu dibaca petugas muncul sebagai teks pada label saja. Akses data tetap mengikuti otorisasi endpoint. Cetak ulang memakai nomor dan transaksi yang sama.
+
+Cetak SEP resmi dan APM menunggu integrasi VClaim live. Label spesimen, slip pengambilan hasil, serta surat pengantar penunjang menunggu modul order, spesimen, dan hasil yang beroperasi. Surat Kontrol tetap pada paket tindak lanjut. Build, pengujian, dan verifikasi printer/pemindai belum dijalankan.

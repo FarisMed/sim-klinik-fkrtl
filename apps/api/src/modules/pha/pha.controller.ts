@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Get,
@@ -90,9 +92,19 @@ export class PhaController {
     @Query('status') status?: string,
     @Query('date') date?: string,
     @Query('q') q?: string,
+    @Query('visitId') visitId?: string,
+    @Query('invoiceId') invoiceId?: string,
+    @Query('prescriptionId') prescriptionId?: string,
   ) {
     const role = req.user?.role;
-    return this.phaService.listPrescriptions({ status, date, q }, role === 'ADMIN' || role === 'PHARMACY');
+    const pharmacyStation = role === 'ADMIN' || role === 'PHARMACY';
+    if ((visitId || invoiceId || prescriptionId) && !pharmacyStation) {
+      throw new ForbiddenException('Pencarian barcode resep hanya tersedia di farmasi.');
+    }
+    if ([visitId, invoiceId, prescriptionId].filter(Boolean).length > 1) {
+      throw new BadRequestException('Gunakan satu referensi barcode untuk pencarian resep.');
+    }
+    return this.phaService.listPrescriptions({ status, date, q, visitId, invoiceId, prescriptionId }, pharmacyStation);
   }
 
   @Get('prescriptions/:id')
