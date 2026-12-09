@@ -1,0 +1,15 @@
+{
+  "name": "SIM Klinik · Staging Privat",
+  "dockerComposeFile": "compose.yaml",
+  "service": "workspace",
+  "workspaceFolder": "/workspaces/sim-klinik-fkrtl",
+  "remoteUser": "node",
+  "shutdownAction": "stopCompose",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "SIM Klinik Staging", "onAutoForward": "notify", "requireLocalPort": true }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postCreateCommand": "bash .devcontainer/staging.sh build",
+  "postStartCommand": "bash .devcontainer/staging.sh start"
+}

@@ -1,0 +1,25 @@
+services:
+  workspace:
+    image: node:22-bookworm
+    command: sleep infinity
+    init: true
+    volumes:
+      - ..:/workspaces/sim-klinik-fkrtl:cached
+    depends_on:
+      database:
+        condition: service_healthy
+  database:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: sim_klinik_staging
+      POSTGRES_USER: sim_klinik
+      POSTGRES_PASSWORD: sim-klinik-internal-demo-db
+    volumes:
+      - staging_database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sim_klinik", "-d", "sim_klinik_staging"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  staging_database:
