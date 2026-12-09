@@ -1,5 +1,6 @@
 'use client';
 
+import { IntegrationReadiness } from './integration-readiness';
 import React, { useState } from 'react';
 import { canAccess } from '../lib/dashboard-access';
 import {
@@ -90,6 +91,7 @@ export function SatuSehatPanel({ token, roleCode, syncs, onRefresh }: SatuSehatP
 
   return (
     <div className="space-y-6">
+      {roleCode === 'ADMIN' && <IntegrationReadiness token={token} provider="SATUSEHAT" />}
       {feedback && (
         <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
           {feedback}

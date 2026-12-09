@@ -636,7 +636,7 @@ model BpjsSepRecord {
 
 model BpjsQueueTask {
   id              String          @id @default(uuid())
-  kodeBooking     String          @unique @map("kode_booking") // e.g., BKG-20261203-0001
+  kodeBooking     String          @map("kode_booking") // e.g., BKG-20261203-0001
   registrationId  String          @map("registration_id")
   registration    RegRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   taskId          Int             @map("task_id") // Task 1..7 Antrean FKRTL BPJS
@@ -650,6 +650,7 @@ model BpjsQueueTask {
   createdBy       String?         @map("created_by")
   createdAt       DateTime        @default(now()) @map("created_at")
 
+  @@unique([kodeBooking, taskId], map: "bpjs_queue_tasks_booking_task_key")
   @@index([registrationId, taskId])
   @@index([kodeBooking])
   @@map("bpjs_queue_tasks")

@@ -247,3 +247,34 @@ Asuransi swasta/perusahaan: invoice ke penjamin, berkas pendukung, status piutan
 | P-06 | IP publik statis / domain untuk endpoint yang dipanggil BPJS (Antrean) | Antrean |
 
 Kredensial akan dimasukkan melalui secret store aplikasi, **tidak** melalui chat atau commit.
+
+## Runtime konfigurasi bridging
+
+Konfigurasi berada di environment server API. Contoh nama variabel tersedia di `apps/api/.env.example`. Masukkan nilai asli di secret store atau konfigurasi privat server. Panel BPJS dan SATUSEHAT menampilkan kelengkapan parameter kepada ADMIN tanpa menyertakan nilai kredensial.
+
+| Profil | Parameter server per lingkungan | Aktivasi |
+|---|---|---|
+| BPJS | `BPJS_DEV_*` atau `BPJS_PROD_*` memuat PPK, consumer ID, secret, dan pasangan base URL serta user key untuk VClaim, Antrean, dan Aplicares. Isi hanya produk yang diberikan BPJS cabang. | Pilih `BPJS_ENVIRONMENT=DEV\|PROD` dan set `BPJS_BRIDGE_MODE=LIVE_BPJS` setelah siap. Default `SANDBOX_MOCK`. |
+| SATUSEHAT | `SATUSEHAT_STAGING_*` atau `SATUSEHAT_PROD_*` memuat Organization ID, Client ID, Client Secret, OAuth base URL, dan FHIR base URL. | Pilih `SATUSEHAT_ENVIRONMENT=STAGING\|PROD` setelah siap. Default `OFF`. |
+| Worker | Outbox PostgreSQL yang sama dengan aplikasi. | `INTEGRATION_WORKER_ENABLED=true` mengaktifkan polling. Default `false`. |
+
+### Kemampuan runtime yang disiapkan
+
+- **VClaim.** Pencarian peserta berdasarkan nomor kartu atau NIK, pencarian rujukan, dan pembacaan status fingerprint menggunakan client server dengan tanda tangan HMAC, timeout, serta penanganan respons AES/LZ-String. Endpoint fingerprint hanya membaca status verifikasi BPJS, tanpa mengambil data sidik jari.
+- **Antrean BPJS.** Petugas menjadwalkan Task ID untuk registrasi BPJS dengan kode booking resmi dan waktu kejadian asli. Worker memakai urutan per booking dan menyimpan hasil pengiriman. Satu booking dapat memiliki beberapa Task ID. Kode booking simulasi dan payload lama tanpa profil pengiriman tidak diproses worker.
+- **SATUSEHAT.** OAuth client credentials server-to-server dan pencarian IHS pasien melalui MPI. Worker membaca NIK dari pasien lokal yang dirujuk, lalu menyimpan pemetaan jika hasil tunggal dan konsisten. Pencarian tidak membuat resource Patient baru. Kecocokan IHS yang meragukan masuk penelaahan.
+- **Outbox.** Payload baru terikat ke target, profil, URL, dan akun organisasi. Event yang pasti bisa dicoba ulang memakai jeda bertahap. Respons tulis yang ambigu atau lease yang kedaluwarsa diberi status `NEEDS_REVIEW` untuk rekonsiliasi. Panel kesiapan hanya memeriksa konfigurasi lokal.
+
+### Dependensi sebelum koneksi produksi
+
+1. Gunakan database terpisah untuk pengujian dan produksi. Profil nonproduksi pada worker hanya memproses data sintetis. Profil produksi menolak event untuk data bertanda dummy.
+2. Konfirmasi hostname, whitelist IP keluar, dan ketentuan sertifikat dengan penyedia. API masuk untuk Mobile JKN memerlukan setup endpoint HTTPS, autentikasi, dan persetujuan jaringan tersendiri. Menyimpan URL provider tidak membuka endpoint masuk.
+3. Gunakan katalog resmi yang diberikan BPJS cabang untuk melengkapi penerbitan dan pembatalan SEP, pemicu Task ID otomatis, callback Mobile JKN, serta operasi Aplicares.
+4. Validasi resource, referensi ID dan terminologi sesuai playbook SATUSEHAT sebelum mengaktifkan pengiriman klinis. Bundle lokal bertanda simulasi tetap disimpan lokal dan tidak dikirim worker ini.
+5. Migrasi `20261209010000_bpjs_booking_task_key` memperbarui indeks task antrean dan diperlukan sebelum worker dipakai. Pengujian, aktivasi worker pada server, dan migrasi belum dijalankan.
+
+Rujukan penyedia:
+
+- [Pengajuan dan verifikasi akses SATUSEHAT](https://satusehat.kemkes.go.id/platform/docs/id/api-catalogue/authentication/registration/)
+- [Autentikasi SATUSEHAT](https://satusehat.kemkes.go.id/platform/docs/id/api-catalogue/authentication/)
+- [Endpoint SATUSEHAT staging dan produksi](https://satusehat.kemkes.go.id/platform/docs/id/postman-workshop/endpoint-information/)

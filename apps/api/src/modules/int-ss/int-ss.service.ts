@@ -1,8 +1,10 @@
+import { IntegrationSettings } from '../integration/integration-settings';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -11,7 +13,16 @@ import { SyncEncounterDto } from './dto/sync-resource.dto';
 
 @Injectable()
 export class IntSsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly settings?: IntegrationSettings) {}
+
+  private lookupScope(patient: { isDummy: boolean }) {
+    if (!this.settings || this.settings.satusehatEnvironment() === 'OFF') return undefined;
+    const config = this.settings.satusehat();
+    if (patient.isDummy !== (config.environment === 'STAGING')) {
+      throw new ConflictException('Data pasien tidak sesuai dengan profil SATUSEHAT.');
+    }
+    return config.dispatchScope;
+  }
 
   private async audit(tx: Prisma.TransactionClient, actorId: string, action: string, entityType: string, entityId: string, metadata: Prisma.InputJsonValue, ip?: string) {
     await tx.coreAuditLog.create({
@@ -21,7 +32,7 @@ export class IntSsService {
 
   private async enqueue(
     tx: Prisma.TransactionClient,
-    input: { eventType: string; aggregateType: string; aggregateId: string; payload: Prisma.InputJsonValue },
+    input: { eventType: string; aggregateType: string; aggregateId: string; payload: Prisma.InputJsonValue; dispatchScope?: string },
   ) {
     const lockKey = `INT-SS:${input.eventType}:${input.aggregateId}`;
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))::text AS lock_status`;
@@ -30,7 +41,13 @@ export class IntSsService {
         targetSystem: 'SATUSEHAT',
         eventType: input.eventType,
         aggregateId: input.aggregateId,
-        status: { in: ['PENDING', 'PROCESSING'] },
+        status: { in: ['PENDING', 'PROCESSING', 'FAILED_RETRYABLE', 'NEEDS_REVIEW'] },
+        ...(input.dispatchScope ? { payload: { path: ['dispatchScope'], equals: input.dispatchScope } } : {
+          OR: [
+            { payload: { path: ['dispatchScope'], equals: Prisma.AnyNull } },
+            { payload: { path: ['dispatchScope'], equals: '' } },
+          ],
+        }),
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -44,7 +61,7 @@ export class IntSsService {
         payload: input.payload,
         status: 'PENDING',
         nextRetryAt: new Date(),
-        lastError: 'Menunggu kredensial sandbox dan dispatcher SATUSEHAT; belum ada request eksternal.',
+        lastError: input.dispatchScope ? null : 'Hanya antrean lokal; belum ada request eksternal.',
       },
     });
   }
@@ -86,6 +103,7 @@ export class IntSsService {
     const nikIdentity = patient.identities.find((identity) => identity.identityType === 'NIK' && identity.identityNumber === dto.nik);
     if (!nikIdentity) throw new BadRequestException('NIK tidak cocok dengan identitas pasien yang dipilih');
 
+    const dispatchScope = this.lookupScope(patient);
     const existingIhs = patient.identities.find((identity) => identity.identityType === 'SATUSEHAT_IHS');
     const existingMapping = await this.prisma.intSsMapping.findUnique({
       where: { localResourceType_localResourceId: { localResourceType: 'PATIENT', localResourceId: patient.id } },
@@ -93,25 +111,26 @@ export class IntSsService {
     const record = existingMapping
       ? this.syncRecord({
           resourceType: 'Patient', localEntityId: patient.id, localRefCode: patient.mrn,
-          ihsNumber: existingIhs?.identityNumber ?? null, resourceId: existingMapping.satusehatResourceId,
+          ihsNumber: existingMapping.satusehatResourceId, resourceId: existingMapping.satusehatResourceId,
           syncStatus: 'MAPPED', syncedAt: existingMapping.syncedAt,
         })
       : await this.prisma.$transaction(async (tx) => {
           const event = await this.enqueue(tx, {
             eventType: 'RESOLVE_IHS', aggregateType: 'PATIENT', aggregateId: patient.id,
-            payload: { patientId: patient.id } as Prisma.InputJsonValue,
+            payload: { patientId: patient.id, ...(dispatchScope ? { dispatchScope } : {}) },
+            dispatchScope,
           });
           await this.audit(tx, actorId, 'IHS_LOOKUP_ENQUEUE', 'PatPatient', patient.id, {
-            mode: 'SANDBOX_MOCK', result: 'PENDING_NO_EXTERNAL_LOOKUP',
+            mode: dispatchScope ? 'CONFIGURED' : 'LOCAL_ONLY', result: 'PENDING_NO_EXTERNAL_LOOKUP',
           }, ip);
           return this.syncRecord({
             eventId: event.id, resourceType: 'Patient', localEntityId: patient.id, localRefCode: patient.mrn,
-            ihsNumber: existingIhs?.identityNumber ?? null, syncStatus: existingIhs ? 'LOCAL_IDENTITY_ONLY' : 'PENDING_CONFIGURATION',
+            ihsNumber: existingIhs?.identityNumber ?? null, syncStatus: dispatchScope ? event.status : existingIhs ? 'LOCAL_IDENTITY_ONLY' : 'PENDING_CONFIGURATION',
           });
         });
 
     return {
-      ihsNumber: existingIhs?.identityNumber ?? '',
+      ihsNumber: existingMapping?.satusehatResourceId ?? existingIhs?.identityNumber ?? '',
       nik: this.maskNik(dto.nik),
       fhirResource: {
         resourceType: 'Patient',
@@ -122,10 +141,10 @@ export class IntSsService {
       },
       syncRecord: record,
       metaData: {
-        code: existingIhs || existingMapping ? 'LOCAL_MAPPING_ONLY' : 'PENDING_CONFIGURATION',
-        message: existingIhs || existingMapping
-          ? 'Identitas lokal tersedia; tidak ada verifikasi terhadap SATUSEHAT pada mode saat ini.'
-          : 'Pencarian IHS belum dijalankan ke SATUSEHAT. Event dicatat lokal dan menunggu konfigurasi dispatcher sandbox.',
+        code: existingMapping ? 'MAPPED' : dispatchScope ? 'QUEUED' : 'PENDING_CONFIGURATION',
+        message: existingMapping
+          ? 'Pemetaan IHS tersimpan; permintaan ini tidak mengulang pencarian.'
+          : dispatchScope ? 'Pencarian IHS dijadwalkan di outbox.' : 'Pencarian IHS dicatat lokal; dispatcher belum aktif.',
       },
     };
   }
@@ -134,22 +153,27 @@ export class IntSsService {
     const patient = await this.prisma.patPatient.findUnique({ where: { id: patientId }, include: { identities: true } });
     if (!patient) throw new NotFoundException('Pasien tidak ditemukan');
     const ihs = patient.identities.find((identity) => identity.identityType === 'SATUSEHAT_IHS');
+    const dispatchScope = this.lookupScope(patient);
     const event = await this.prisma.$transaction(async (tx) => {
       const queued = await this.enqueue(tx, {
         eventType: 'SYNC_PATIENT', aggregateType: 'PATIENT', aggregateId: patient.id,
-        payload: { patientId: patient.id, hasIhsMapping: Boolean(ihs) } as Prisma.InputJsonValue,
+        payload: { patientId: patient.id, hasIhsMapping: Boolean(ihs), ...(dispatchScope ? { dispatchScope } : {}) },
+        dispatchScope,
       });
       await this.audit(tx, actorId, 'PATIENT_SYNC_ENQUEUE', 'PatPatient', patient.id, {
-        mode: 'SANDBOX_MOCK', hasLocalIhsIdentity: Boolean(ihs), status: 'PENDING',
+        mode: dispatchScope ? 'CONFIGURED' : 'LOCAL_ONLY', hasLocalIhsIdentity: Boolean(ihs), status: 'PENDING',
       }, ip);
       return queued;
     });
     return {
       syncRecord: this.syncRecord({
         eventId: event.id, resourceType: 'Patient', localEntityId: patient.id, localRefCode: patient.mrn,
-        ihsNumber: ihs?.identityNumber ?? null, syncStatus: 'PENDING_CONFIGURATION',
+        ihsNumber: ihs?.identityNumber ?? null, syncStatus: dispatchScope ? event.status : 'PENDING_CONFIGURATION',
       }),
-      metaData: { code: 'PENDING_CONFIGURATION', message: 'Patient masuk antrean lokal; belum dikirim ke SATUSEHAT.' },
+      metaData: {
+        code: dispatchScope ? 'QUEUED' : 'PENDING_CONFIGURATION',
+        message: 'Pencarian IHS pasien dijadwalkan; tidak membuat data Patient baru di SATUSEHAT.',
+      },
     };
   }
 
@@ -166,7 +190,10 @@ export class IntSsService {
     if (!encounter) throw new NotFoundException('Encounter tidak ditemukan');
     const patient = encounter.registration.patient;
     const identity = patient.identities.find((entry) => entry.identityType === 'SATUSEHAT_IHS');
-    const ihsId = dto.ihsPatientId?.trim() || identity?.identityNumber;
+    const linked = await this.prisma.intSsMapping.findUnique({
+      where: { localResourceType_localResourceId: { localResourceType: 'PATIENT', localResourceId: patient.id } },
+    });
+    const ihsId = linked?.satusehatResourceId || dto.ihsPatientId?.trim() || identity?.identityNumber;
     if (!ihsId) throw new ConflictException('IHS pasien belum tersedia. Resolve IHS atau masukkan IHS yang sudah terverifikasi sebelum antrekan encounter.');
 
     const entries: Array<{ resource: Record<string, unknown>; request: { method: 'POST'; url: string } }> = [];
@@ -253,7 +280,10 @@ export class IntSsService {
     if (!prescription) throw new NotFoundException('Resep tidak ditemukan');
     if (prescription.status !== 'DISPENSED') throw new ConflictException('Sinkronisasi MedicationRequest/Dispense hanya tersedia setelah resep diserahkan');
     const patient = prescription.encounter.registration.patient;
-    const ihs = patient.identities.find((entry) => entry.identityType === 'SATUSEHAT_IHS')?.identityNumber;
+    const linked = await this.prisma.intSsMapping.findUnique({
+      where: { localResourceType_localResourceId: { localResourceType: 'PATIENT', localResourceId: patient.id } },
+    });
+    const ihs = linked?.satusehatResourceId ?? patient.identities.find((entry) => entry.identityType === 'SATUSEHAT_IHS')?.identityNumber;
     if (!ihs) throw new ConflictException('IHS pasien belum tersedia; medication tidak dimasukkan ke outbox');
 
     const entries: Array<{ resource: Record<string, unknown>; request: { method: 'POST'; url: string } }> = [];
@@ -314,7 +344,7 @@ export class IntSsService {
   }
 
   async listOutbox(status?: string) {
-    const allowed = ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'DEAD_LETTER'];
+    const allowed = ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'DEAD_LETTER', 'NEEDS_REVIEW'];
     if (status && !allowed.includes(status)) throw new BadRequestException('Filter status outbox tidak valid');
     const events = await this.prisma.intOutboxEvent.findMany({
       where: { targetSystem: 'SATUSEHAT', ...(status ? { status } : {}) },
@@ -357,10 +387,13 @@ export class IntSsService {
       if (!['PENDING', 'FAILED_RETRYABLE', 'DEAD_LETTER'].includes(event.status)) {
         throw new ConflictException('Hanya event yang menunggu atau gagal yang dapat dicoba ulang');
       }
-      const updated = await tx.intOutboxEvent.update({
-        where: { id },
-        data: { status: 'PENDING', retryCount: { increment: 1 }, nextRetryAt: new Date(), lastError: 'Retry manual dicatat; dispatcher SATUSEHAT belum aktif.' },
+      const changed = await tx.intOutboxEvent.updateMany({
+        where: { id, status: event.status, retryCount: event.retryCount, nextRetryAt: event.nextRetryAt },
+        data: { status: 'PENDING', nextRetryAt: new Date(), lastError: null },
       });
+      if (!changed.count) throw new ConflictException('Status event berubah. Segarkan daftar terlebih dahulu.');
+      const updated = await tx.intOutboxEvent.findUniqueOrThrow({ where: { id } });
+
       await this.audit(tx, actorId, 'OUTBOX_RETRY_ENQUEUE', 'IntOutboxEvent', id, {
         targetSystem: 'SATUSEHAT', result: 'REQUEUED_ONLY', noExternalRequest: true,
       }, ip);
@@ -369,8 +402,8 @@ export class IntSsService {
         status: updated.status,
         retryCount: updated.retryCount,
         nextRetryAt: updated.nextRetryAt,
-        dispatchMode: 'SANDBOX_MOCK',
-        message: 'Event dijadwalkan ulang secara lokal; tidak ada request eksternal yang dikirim.',
+        dispatchMode: 'OUTBOX',
+        message: 'Event dijadwalkan ulang di outbox. Status akhir dapat diperiksa di antrean.',
       };
     });
   }

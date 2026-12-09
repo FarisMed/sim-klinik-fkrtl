@@ -97,7 +97,7 @@ export async function fetchBpjsTasks(token: string): Promise<BpjsTaskItem[]> {
 
 export async function syncBpjsAntreanTask(
   token: string,
-  payload: { registrationId: string; taskId: number; kodeBooking?: string },
+  payload: { registrationId: string; taskId: number; kodeBooking?: string; timestampMs?: number },
 ): Promise<BpjsTaskItem> {
   const res = await fetch(`${API_BASE}/int-bpjs/antrean/task`, {
     method: 'POST',

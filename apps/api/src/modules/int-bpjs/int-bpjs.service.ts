@@ -1,7 +1,13 @@
+import { BpjsClient } from '../integration/bpjs-client';
+import { IntegrationSettings } from '../integration/integration-settings';
+import { ProviderError } from '../integration/provider-http';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
+  BadGatewayException,
+  ConflictException,
+  Optional,
   Injectable,
   Logger,
   NotFoundException,
@@ -17,12 +23,12 @@ import { UpdateAntreanTaskDto, IcareValidateDto } from './dto/antrean-icare.dto'
 
 const TASK_LABELS: Record<number, string> = {
   1: 'Mulai Waktu Tunggu Admisi',
-  2: 'Akhir Waktu Tunggu Admisi',
-  3: 'Mulai Waktu Layan Admisi',
-  4: 'Akhir Waktu Layan Admisi / Mulai Tunggu Poli',
-  5: 'Mulai Waktu Layan Poli',
-  6: 'Akhir Waktu Layan Poli / Mulai Farmasi',
-  7: 'Akhir Waktu Pelayanan Farmasi',
+  2: 'Mulai Pelayanan Admisi',
+  3: 'Akhir Admisi / Mulai Tunggu Poli',
+  4: 'Mulai Pelayanan Poli',
+  5: 'Akhir Pelayanan Poli',
+  6: 'Mulai Pelayanan Farmasi',
+  7: 'Akhir Pelayanan Farmasi',
 };
 
 type BridgeMode = 'SANDBOX_MOCK' | 'LIVE_BPJS';
@@ -33,6 +39,8 @@ export class IntBpjsService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
+    @Optional() private readonly settings?: IntegrationSettings,
+    @Optional() private readonly bpjs?: BpjsClient,
   ) {}
 
   private getBridgeMode(): BridgeMode {
@@ -44,7 +52,7 @@ export class IntBpjsService {
   private assertMockMode(): void {
     if (this.getBridgeMode() === 'LIVE_BPJS') {
       throw new NotImplementedException(
-        'LIVE_BPJS_UNSUPPORTED: bridge BPJS live belum diimplementasikan; tidak ada request eksternal yang dikirim.',
+        'Operasi BPJS ini belum mendukung koneksi live.',
       );
     }
   }
@@ -110,10 +118,40 @@ export class IntBpjsService {
     });
   }
 
-  async lookupPesertaByKartu(noKartu: string, tglPelayanan?: string, actorId?: string, ip?: string) {
-    this.assertMockMode();
-    const started = Date.now();
+  private async liveVclaimRead(path: string, action: string, actorId?: string, ip?: string) {
+    if (!this.bpjs) throw new ServiceUnavailableException('Adapter VClaim belum tersedia.');
+    let result: Awaited<ReturnType<BpjsClient['request']>>;
+    try {
+      result = await this.bpjs.request('VCLAIM', path);
+    } catch (error) {
+      if (!(error instanceof ProviderError)) throw error;
+      throw new BadGatewayException(`Permintaan VClaim gagal (${error.code}).`);
+    }
+    if (actorId) await this.auditService.record({
+      actorId, moduleCode: 'INT-BPJS', action, entityType: 'BPJS_BRIDGE',
+      metadata: { bridgeMode: 'LIVE_BPJS', resultType: 'CONFIRMED_RESPONSE' }, ipAddress: ip,
+    });
+    return { bridgeMode: 'LIVE_BPJS', ...result };
+  }
+
+  async lookupFingerprint(noKartu: string, tglPelayanan?: string, actorId?: string, ip?: string) {
     const serviceDate = tglPelayanan || clinicDate().toISOString().slice(0, 10);
+    if (this.getBridgeMode() !== 'LIVE_BPJS') {
+      return { bridgeMode: 'SANDBOX_MOCK', metaData: { code: 'MOCK_ONLY' }, response: null };
+    }
+    return this.liveVclaimRead(
+      `SEP/FingerPrint/Peserta/${encodeURIComponent(noKartu)}/TglPelayanan/${encodeURIComponent(serviceDate)}`,
+      'FINGERPRINT_STATUS_LOOKUP', actorId, ip,
+    );
+  }
+
+  async lookupPesertaByKartu(noKartu: string, tglPelayanan?: string, actorId?: string, ip?: string) {
+    const serviceDate = tglPelayanan || clinicDate().toISOString().slice(0, 10);
+    if (this.getBridgeMode() === 'LIVE_BPJS') {
+      return this.liveVclaimRead(`Peserta/nokartu/${encodeURIComponent(noKartu)}/tglSEP/${encodeURIComponent(serviceDate)}`,
+        'PARTICIPANT_LOOKUP', actorId, ip);
+    }
+    const started = Date.now();
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
       metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
@@ -129,9 +167,12 @@ export class IntBpjsService {
   }
 
   async lookupPesertaByNik(nik: string, tglPelayanan?: string, actorId?: string, ip?: string) {
-    this.assertMockMode();
-    const started = Date.now();
     const serviceDate = tglPelayanan || clinicDate().toISOString().slice(0, 10);
+    if (this.getBridgeMode() === 'LIVE_BPJS') {
+      return this.liveVclaimRead(`Peserta/nik/${encodeURIComponent(nik)}/tglSEP/${encodeURIComponent(serviceDate)}`,
+        'PARTICIPANT_LOOKUP', actorId, ip);
+    }
+    const started = Date.now();
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
       metaData: { code: 'MOCK_ONLY', message: 'Data simulasi lokal; status peserta tidak diverifikasi ke BPJS.' },
@@ -147,7 +188,9 @@ export class IntBpjsService {
   }
 
   async lookupRujukan(noRujukan: string, actorId?: string, ip?: string) {
-    this.assertMockMode();
+    if (this.getBridgeMode() === 'LIVE_BPJS') {
+      return this.liveVclaimRead(`Rujukan/${encodeURIComponent(noRujukan)}`, 'REFERRAL_LOOKUP', actorId, ip);
+    }
     const started = Date.now();
     const responsePayload = {
       bridgeMode: 'SANDBOX_MOCK',
@@ -337,87 +380,89 @@ export class IntBpjsService {
   }
 
   async updateAntreanTask(dto: UpdateAntreanTaskDto, actorId: string, ip?: string) {
-    this.assertMockMode();
-    const started = Date.now();
-    const registration = await this.prisma.regRegistration.findUnique({
-      where: { id: dto.registrationId },
-    });
-    if (!registration) {
-      throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
+    const live = this.getBridgeMode() === 'LIVE_BPJS';
+    const configured = live ? this.settings?.bpjs('ANTREAN') : undefined;
+    if (live && !configured) throw new ServiceUnavailableException('Adapter Antrean BPJS belum tersedia.');
+    if (live && (dto.timestampMs === undefined || !Number.isSafeInteger(dto.timestampMs) || dto.timestampMs <= 0)) {
+      throw new BadRequestException('Waktu kejadian asli dalam milidetik wajib diisi.');
     }
-
-    const yyyymmdd = registration.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
-    const kodeBooking = dto.kodeBooking?.trim() || `MOCK-BKG-${yyyymmdd}-${registration.registrationNumber.slice(-4)}`;
-    const timestampMs = BigInt(dto.timestampMs ?? Date.now());
-    const taskName = TASK_LABELS[dto.taskId] ?? `Task ${dto.taskId}`;
-
-    const responsePayload = { bridgeMode: 'SANDBOX_MOCK', metadata: { code: 'MOCK_ONLY', message: 'Task dicatat lokal; tidak dikirim ke Antrean BPJS.' } };
-
-    const taskRecord = await this.prisma.$transaction(async (tx) => {
-      const createdTask = await tx.bpjsQueueTask.create({
+    const record = await this.prisma.$transaction(async (tx) => {
+      await lockClinicVisit(tx, dto.registrationId);
+      const visit = await tx.regRegistration.findUnique({
+        where: { id: dto.registrationId },
+        include: { appointment: { select: { externalBookingCode: true } } },
+      });
+      if (!visit) throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
+      if (configured && (visit.payerType !== 'BPJS' || visit.isDummy !== (configured.environment === 'DEV'))) {
+        throw new ConflictException('Kunjungan tidak sesuai dengan profil Antrean BPJS.');
+      }
+      const recordedCode = visit.appointment?.externalBookingCode;
+      const enteredCode = dto.kodeBooking?.trim();
+      if (configured && recordedCode && enteredCode && recordedCode !== enteredCode) {
+        throw new ConflictException('Kode booking tidak sesuai dengan registrasi.');
+      }
+      const yyyymmdd = visit.registrationDate.toISOString().slice(0, 10).replace(/-/g, '');
+      const kodeBooking = (recordedCode || enteredCode) ||
+        (live ? '' : `MOCK-BKG-${yyyymmdd}-${visit.registrationNumber.slice(-4)}`);
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(kodeBooking) || (live && /^MOCK-/i.test(kodeBooking))) {
+        throw new BadRequestException('Kode booking BPJS yang valid wajib diisi.');
+      }
+      const timestampMs = BigInt(dto.timestampMs ?? Date.now());
+      const key = { kodeBooking, taskId: dto.taskId };
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`BPJS:BOOKING:${kodeBooking}`}))::text`;
+      const existing = await tx.bpjsQueueTask.findUnique({ where: { kodeBooking_taskId: key } });
+      if (existing) {
+        if (existing.registrationId !== visit.id || (dto.timestampMs !== undefined && existing.timestampMs !== timestampMs) ||
+            (live && existing.syncStatus === 'MOCK_ONLY')) {
+          throw new ConflictException('Task sudah tercatat untuk kode booking atau waktu yang berbeda.');
+        }
+        if (configured && !(await tx.intOutboxEvent.findFirst({
+          where: {
+            targetSystem: 'BPJS_ANTREAN', aggregateId: visit.id, eventType: `UPDATE_TASK_ID_${dto.taskId}`,
+            AND: [
+              { payload: { path: ['dispatchScope'], equals: configured.dispatchScope } },
+              { payload: { path: ['taskRecordId'], equals: existing.id } },
+            ],
+          }, select: { id: true },
+        }))) {
+          throw new ConflictException('Task tercatat pada profil BPJS yang berbeda.');
+        }
+        return existing;
+      }
+      if (configured) {
+        const previous = await tx.bpjsQueueTask.findFirst({
+          where: { kodeBooking, syncStatus: { not: 'MOCK_ONLY' } }, orderBy: { taskId: 'desc' },
+        });
+        if ((previous && (previous.registrationId !== visit.id || dto.taskId !== previous.taskId + 1 || timestampMs < previous.timestampMs)) ||
+            (!previous && ![1, 3].includes(dto.taskId))) {
+          throw new ConflictException('Urutan atau waktu Task ID tidak sesuai dengan riwayat booking.');
+        }
+      }
+      const task = await tx.bpjsQueueTask.create({
         data: {
-          kodeBooking,
-          registrationId: registration.id,
-          taskId: dto.taskId,
-          taskName,
-          timestampMs,
-          syncStatus: 'MOCK_ONLY',
-          responseCode: 'MOCK_ONLY',
-          responseMessage: 'Tidak ada request eksternal.',
-          requestPayload: {
-            kodebooking: kodeBooking,
-            taskid: dto.taskId,
-            waktu: Number(timestampMs),
-          } as Prisma.InputJsonValue,
-          responsePayload: responsePayload as unknown as Prisma.InputJsonValue,
-          createdBy: actorId,
+          ...key, registrationId: visit.id, timestampMs, taskName: TASK_LABELS[dto.taskId],
+          syncStatus: configured ? 'PENDING' : 'MOCK_ONLY', createdBy: actorId,
+          responseCode: configured ? null : 'MOCK_ONLY',
+          responseMessage: configured ? null : 'Tidak ada request eksternal.',
         },
       });
       await tx.intOutboxEvent.create({
         data: {
-          targetSystem: 'BPJS_ANTREAN',
-          eventType: `UPDATE_TASK_ID_${dto.taskId}`,
-          aggregateType: 'REGISTRATION',
-          aggregateId: registration.id,
-          payload: {
-            kodebooking: kodeBooking,
-            taskid: dto.taskId,
-            waktu: timestampMs.toString(),
-          } as Prisma.InputJsonValue,
+          targetSystem: 'BPJS_ANTREAN', eventType: `UPDATE_TASK_ID_${dto.taskId}`,
+          aggregateType: 'REGISTRATION', aggregateId: visit.id,
+          payload: configured
+            ? { dispatchScope: configured.dispatchScope, taskRecordId: task.id, taskid: dto.taskId }
+            : { kodebooking: kodeBooking, taskid: dto.taskId, waktu: timestampMs.toString() },
           status: 'PENDING',
-          nextRetryAt: new Date(),
-          lastError: 'Menunggu dispatcher Antrean FKRTL; event belum dikirim ke BPJS.',
         },
       });
       await this.auditService.record({
-        actorId,
-        moduleCode: 'INT-BPJS',
-        action: 'ANTREAN_TASK_CREATE_MOCK',
-        entityType: 'BpjsQueueTask',
-        entityId: createdTask.id,
-        metadata: { bridgeMode: 'SANDBOX_MOCK', taskId: dto.taskId, registrationNumber: registration.registrationNumber },
-        ipAddress: ip,
+        actorId, moduleCode: 'INT-BPJS', action: configured ? 'ANTREAN_TASK_ENQUEUE' : 'ANTREAN_TASK_CREATE_MOCK',
+        entityType: 'BpjsQueueTask', entityId: task.id, metadata: { bridgeMode: live ? 'LIVE_BPJS' : 'SANDBOX_MOCK', taskId: dto.taskId }, ipAddress: ip,
       }, tx);
-      return createdTask;
+      return task;
     });
-
-    await this.logBridge({
-      serviceType: 'ANTREAN_FKRTL',
-      endpointPath: '/antrean/updatewaktu',
-      httpMethod: 'POST',
-      isSuccess: true,
-      responseCode: 'MOCK_ONLY',
-      responseMessage: 'Task dicatat lokal; bukan respons BPJS.',
-      durationMs: Date.now() - started,
-      requestPayload: { kodebooking: kodeBooking, taskid: dto.taskId },
-      responsePayload,
-      actorId,
-    }).catch(() => this.logger.warn('Pencatatan diagnostik BPJS gagal'));
-
-    return {
-      ...taskRecord,
-      timestampMs: taskRecord.timestampMs.toString(),
-    };
+    return { ...record, timestampMs: record.timestampMs.toString() };
   }
 
   async listAntreanTasks(registrationId?: string) {
@@ -502,15 +547,13 @@ export class IntBpjsService {
       if (!['PENDING', 'FAILED_RETRYABLE', 'DEAD_LETTER'].includes(event.status)) {
         throw new BadRequestException('Hanya event tertunda atau gagal yang dapat dicoba ulang');
       }
-      const updated = await tx.intOutboxEvent.update({
-        where: { id },
-        data: {
-          status: 'PENDING',
-          retryCount: { increment: 1 },
-          nextRetryAt: new Date(),
-          lastError: 'Retry manual dicatat; dispatcher BPJS belum aktif dan tidak ada request eksternal.',
-        },
+      const changed = await tx.intOutboxEvent.updateMany({
+        where: { id, status: event.status, retryCount: event.retryCount, nextRetryAt: event.nextRetryAt },
+        data: { status: 'PENDING', nextRetryAt: new Date(), lastError: null },
       });
+      if (!changed.count) throw new BadRequestException('Status event berubah. Segarkan daftar terlebih dahulu.');
+      const updated = await tx.intOutboxEvent.findUniqueOrThrow({ where: { id } });
+
       await tx.coreAuditLog.create({
         data: {
           actorId,
@@ -527,8 +570,8 @@ export class IntBpjsService {
         status: updated.status,
         retryCount: updated.retryCount,
         nextRetryAt: updated.nextRetryAt,
-        dispatchMode: 'SANDBOX_MOCK',
-        message: 'Event dijadwalkan ulang secara lokal; tidak ada request eksternal yang dikirim.',
+        dispatchMode: 'OUTBOX',
+        message: 'Event dijadwalkan ulang di outbox. Status akhir dapat diperiksa di antrean.',
       };
     });
   }

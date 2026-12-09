@@ -1,5 +1,6 @@
 'use client';
 
+import { IntegrationReadiness } from './integration-readiness';
 import React, { useState } from 'react';
 import { canAccess } from '../lib/dashboard-access';
 import {
@@ -32,6 +33,8 @@ export function BpjsPanel({ token, roleCode, seps, tasks, logs, onRefresh }: Bpj
 
   const [regIdTask, setRegIdTask] = useState('');
   const [taskId, setTaskId] = useState(1);
+  const [taskBooking, setTaskBooking] = useState('');
+  const [taskTime, setTaskTime] = useState('');
 
   const [icareKartu, setIcareKartu] = useState('');
   const [icareResult, setIcareResult] = useState<string | null>(null);
@@ -88,8 +91,11 @@ export function BpjsPanel({ token, roleCode, seps, tasks, logs, onRefresh }: Bpj
       const synced = await syncBpjsAntreanTask(token, {
         registrationId: regIdTask.trim(),
         taskId: Number(taskId),
+        kodeBooking: taskBooking.trim() || undefined,
+        timestampMs: taskTime ? Date.parse(`${taskTime}+07:00`) : undefined,
       });
-      setFeedback(`Task ${synced.taskId} (${synced.taskName}) tersinkron untuk ${synced.kodeBooking}.`);
+      setFeedback(synced.syncStatus === 'MOCK_ONLY' ? `Task ${synced.taskId} tercatat sebagai simulasi.` :
+        `Task ${synced.taskId} tercatat dengan status ${synced.syncStatus}.`);
       setRegIdTask('');
       await onRefresh();
     } catch (err) {
@@ -115,6 +121,7 @@ export function BpjsPanel({ token, roleCode, seps, tasks, logs, onRefresh }: Bpj
 
   return (
     <div className="space-y-6">
+      {roleCode === 'ADMIN' && <IntegrationReadiness token={token} provider="BPJS" />}
       {feedback && (
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
           {feedback}
@@ -230,6 +237,16 @@ export function BpjsPanel({ token, roleCode, seps, tasks, logs, onRefresh }: Bpj
         {/* Antrean FKRTL Task Update */}
         {canAccess(roleCode, 'bpjsTask') && (<form onSubmit={handleSyncTask} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">Antrean FKRTL — Update Waktu Task</h2>
+          <label className="grid gap-1 text-sm">
+            Kode booking resmi BPJS (jika belum tercatat di registrasi)
+            <input maxLength={40} value={taskBooking} onChange={(event) => setTaskBooking(event.target.value)}
+              className="rounded border border-slate-300 p-2" />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Waktu kejadian asli (WIB, wajib untuk koneksi BPJS)
+            <input type="datetime-local" step={1} value={taskTime} onChange={(event) => setTaskTime(event.target.value)}
+              className="rounded border border-slate-300 p-2" />
+          </label>
           <input
             type="text"
             required

@@ -60,6 +60,13 @@ export class IntBpjsController {
     return this.bpjsService.lookupRujukan(query.noRujukan, req.user?.sub, ip);
   }
 
+  @Get('vclaim/fingerprint-status')
+  @Roles('ADMIN', 'REGISTRATION')
+  fingerprintStatus(@Query() dto: PesertaByKartuQueryDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.bpjsService.lookupFingerprint(dto.noKartu, dto.tglPelayanan, req.user.sub, ip);
+  }
+
   @Get('vclaim/sep')
   @Roles('ADMIN', 'REGISTRATION')
   listSeps() {

@@ -60,3 +60,7 @@ Alur antrean baru diterapkan saat registrasi dikaitkan ke sesi dokter. Registras
 Dokumen menggunakan dialog cetak browser dan layout untuk kertas termal 80 mm. Barcode **Code 128** berisi tipe referensi dan ID internal. Pemindai USB yang berfungsi sebagai keyboard mengisi kolom pemindaian dan dapat mengirim Enter. Nomor kode juga tercetak untuk entri manual. Identitas yang perlu dibaca petugas muncul sebagai teks pada label saja. Akses data tetap mengikuti otorisasi endpoint. Cetak ulang memakai nomor dan transaksi yang sama.
 
 Cetak SEP resmi dan APM menunggu integrasi VClaim live. Label spesimen, slip pengambilan hasil, serta surat pengantar penunjang menunggu modul order, spesimen, dan hasil yang beroperasi. Surat Kontrol tetap pada paket tindak lanjut. Build, pengujian, dan verifikasi printer/pemindai belum dijalankan.
+
+## Persiapan koneksi bridging
+
+Konfigurasi per lingkungan disimpan di server. VClaim menyiapkan operasi baca. Outbox memproses Task ID Antrean yang dijadwalkan petugas dan pencarian IHS pasien SATUSEHAT ketika diaktifkan. Penerbitan SEP resmi, callback Mobile JKN, pemicu Task ID otomatis, Aplicares, dan pengiriman FHIR klinis masih memerlukan implementasi dan verifikasi kontrak penyedia. Lihat [spesifikasi integrasi](../integration-specification.md#runtime-konfigurasi-bridging).
