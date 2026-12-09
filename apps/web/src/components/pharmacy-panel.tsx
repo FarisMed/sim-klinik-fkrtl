@@ -5,8 +5,18 @@ import { canAccess } from '../lib/dashboard-access';
 import {
   MedicineItem,
   PrescriptionItem,
+  PrescriptionReleaseStatus,
   dispensePrescription,
+  verifyPrescription,
 } from '../lib/pha-api';
+
+const releaseLabels: Record<PrescriptionReleaseStatus, string> = {
+  READY: 'Siap diserahkan',
+  RME_PENDING: 'Menunggu RME ditandatangani',
+  SEP_PENDING: 'Menunggu SEP aktif',
+  PAYMENT_PENDING: 'Menunggu pelunasan kasir',
+  CLOSED: 'Kunjungan ditutup atau resep selesai',
+};
 
 interface PharmacyPanelProps {
   token: string;
@@ -48,19 +58,21 @@ export function PharmacyPanel({
   });
 
   const lowStockCount = medicines.filter((m) => m.isLowStock).length;
-  const orderedCount = prescriptions.filter((p) => p.status === 'ORDERED').length;
+  const orderedCount = prescriptions.filter((p) => ['ORDERED', 'VERIFIED'].includes(p.status)).length;
 
-  async function handleDispense(rxId: string) {
-    if (!canAccess(roleCode, 'dispense')) return;
+  async function handlePrescription(rxId: string, action: 'verify' | 'dispense') {
+    if (!canAccess(roleCode, 'dispense') || busyId) return;
     setBusyId(rxId);
     setFeedback(null);
     setErrorMsg(null);
     try {
-      const updated = await dispensePrescription(token, rxId);
-      setFeedback(`Resep ${updated.prescriptionNumber} berhasil diserahkan (FEFO) & stok diperbarui.`);
+      const updated = action === 'verify' ? await verifyPrescription(token, rxId) : await dispensePrescription(token, rxId);
+      setFeedback(action === 'verify'
+        ? `Resep ${updated.prescriptionNumber} diverifikasi. Obat dapat disiapkan.`
+        : `Resep ${updated.prescriptionNumber} diserahkan dan stok diperbarui.`);
       await onRefresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyerahkan resep');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses resep');
     } finally {
       setBusyId(null);
     }
@@ -145,7 +157,7 @@ export function PharmacyPanel({
                       </div>
                       <div className="text-xs text-slate-500">
                         MRN: {rx.encounter?.registration?.patient?.mrn ?? '-'} •{' '}
-                        {rx.encounter?.registration?.polyclinic?.name ?? '-'}
+                        {rx.encounter?.registration?.polyclinic?.name ?? '-'} · {rx.encounter.registration.payerType}
                       </div>
                       {rx.encounter?.registration?.patient?.allergiesNote && (
                         <div className="text-[11px] text-rose-600 font-medium mt-0.5">
@@ -175,13 +187,28 @@ export function PharmacyPanel({
                       >
                         {rx.status}
                       </span>
+                      {rx.releaseStatus && ['ORDERED', 'VERIFIED'].includes(rx.status) && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          {rx.status === 'ORDERED' && rx.releaseStatus === 'READY' ? 'Menunggu verifikasi' : releaseLabels[rx.releaseStatus]}
+                        </p>
+                      )}
                     </td>
                     <td className="py-3 pl-3 text-right">
-                      {canAccess(roleCode, 'dispense') && (rx.status === 'ORDERED' || rx.status === 'VERIFIED') && (
+                      {canAccess(roleCode, 'dispense') && rx.status === 'ORDERED' && rx.releaseStatus !== 'CLOSED' && (
                         <button
                           type="button"
-                          disabled={busyId === rx.id}
-                          onClick={() => handleDispense(rx.id)}
+                          disabled={busyId !== null}
+                          onClick={() => void handlePrescription(rx.id, 'verify')}
+                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {busyId === rx.id ? 'Memproses...' : 'Verifikasi resep'}
+                        </button>
+                      )}
+                      {canAccess(roleCode, 'dispense') && rx.status === 'VERIFIED' && (
+                        <button
+                          type="button"
+                          disabled={busyId !== null || rx.releaseStatus !== 'READY'}
+                          onClick={() => void handlePrescription(rx.id, 'dispense')}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                         >
                           {busyId === rx.id ? 'Memproses...' : 'Serahkan (FEFO)'}

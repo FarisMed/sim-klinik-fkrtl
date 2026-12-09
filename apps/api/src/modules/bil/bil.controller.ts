@@ -29,6 +29,12 @@ export class BilController {
     return this.bilService.listInvoices(query);
   }
 
+  @Get('outpatient-ready')
+  @Roles('ADMIN', 'CASHIER')
+  listReadyOutpatientVisits() {
+    return this.bilService.listReadyOutpatientVisits();
+  }
+
   @Get('invoices/:id')
   @Roles('ADMIN', 'CASHIER', 'MANAGEMENT')
   getInvoice(@Param('id', new ParseUUIDPipe()) id: string) {

@@ -1,3 +1,4 @@
+import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
@@ -167,14 +168,6 @@ export class IntBpjsService {
   async createSep(dto: CreateSepDto, actorId: string, ip?: string) {
     this.assertMockMode();
     const started = Date.now();
-    const registration = await this.prisma.regRegistration.findUnique({
-      where: { id: dto.registrationId },
-      include: { patient: { select: { fullName: true } } },
-    });
-    if (!registration) {
-      throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
-    }
-
     const now = new Date();
     const sepNumber = `MOCK-SEP-${now.getTime()}-${Math.floor(Math.random() * 100000)}`;
     const sepDateOnly = clinicDate(now);
@@ -186,6 +179,19 @@ export class IntBpjsService {
     };
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await lockClinicVisit(tx, dto.registrationId);
+      const registration = await tx.regRegistration.findUnique({
+        where: { id: dto.registrationId }, include: { patient: { select: { fullName: true } } },
+      });
+      if (!registration) throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
+      if (registration.status === 'CANCELLED') throw new BadRequestException('Registrasi kunjungan sudah dibatalkan.');
+      const outpatient = registration.payerType === 'BPJS' && (dto.jenisPelayanan ?? 'RJTL') === 'RJTL';
+      if (outpatient && await tx.bpjsSepRecord.findFirst({
+        where: { registrationId: registration.id, jenisPelayanan: 'RJTL', status: 'ACTIVE' },
+        select: { id: true },
+      })) {
+        throw new BadRequestException('Kunjungan ini sudah memiliki SEP rawat jalan aktif.');
+      }
       const created = await tx.bpjsSepRecord.create({
         data: {
           sepNumber,
@@ -267,9 +273,10 @@ export class IntBpjsService {
     if (!sep) {
       throw new NotFoundException('Data SEP tidak ditemukan');
     }
-    if (sep.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
-
     const updated = await this.prisma.$transaction(async (tx) => {
+      await lockClinicVisit(tx, sep.registrationId);
+      const active = await tx.bpjsSepRecord.findUniqueOrThrow({ where: { id: sepId }, select: { status: true } });
+      if (active.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
       const updated = await tx.bpjsSepRecord.update({
         where: { id: sepId },
         data: {

@@ -29,12 +29,15 @@ export interface PrescriptionItemDetail {
   };
 }
 
+export type PrescriptionReleaseStatus = 'READY' | 'RME_PENDING' | 'SEP_PENDING' | 'PAYMENT_PENDING' | 'CLOSED';
+
 export interface PrescriptionItem {
   id: string;
   prescriptionNumber: string;
   status: 'ORDERED' | 'VERIFIED' | 'DISPENSED' | 'CANCELLED';
   notes: string | null;
   dispensedAt: string | null;
+  releaseStatus?: PrescriptionReleaseStatus;
   encounter: {
     id: string;
     encounterNumber: string;
@@ -79,6 +82,7 @@ export async function createPrescription(
   token: string,
   payload: {
     encounterId: string;
+    requestId?: string;
     notes?: string;
     items: Array<{ medicineId: string; quantity: number; dosageSigna: string }>;
   },
@@ -98,14 +102,24 @@ export async function createPrescription(
   return res.json() as Promise<PrescriptionItem>;
 }
 
-export async function dispensePrescription(token: string, prescriptionId: string): Promise<PrescriptionItem> {
-  const res = await fetch(`${API_BASE}/pha/prescriptions/${prescriptionId}/dispense`, {
+async function updatePrescription(
+  token: string, prescriptionId: string, action: 'verify' | 'dispense', fallback: string,
+): Promise<PrescriptionItem> {
+  const res = await fetch(`${API_BASE}/pha/prescriptions/${encodeURIComponent(prescriptionId)}/${action}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.message || 'Gagal menyerahkan obat (dispense)');
+    throw new Error(errBody.message || fallback);
   }
   return res.json() as Promise<PrescriptionItem>;
+}
+
+export function verifyPrescription(token: string, prescriptionId: string): Promise<PrescriptionItem> {
+  return updatePrescription(token, prescriptionId, 'verify', 'Gagal memverifikasi e-resep');
+}
+
+export function dispensePrescription(token: string, prescriptionId: string): Promise<PrescriptionItem> {
+  return updatePrescription(token, prescriptionId, 'dispense', 'Gagal menyerahkan obat');
 }

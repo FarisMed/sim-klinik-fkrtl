@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { canAccess } from '../lib/dashboard-access';
 import {
   InvoiceItem,
   PaymentMethod,
+  ReadyOutpatientVisit,
+  fetchReadyOutpatientVisits,
   generateInvoice,
   recordInvoicePayment,
 } from '../lib/bil-api';
@@ -28,6 +30,11 @@ function formatRupiah(val: string | number) {
 export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPanelProps) {
   const [registrationId, setRegistrationId] = useState('');
   const [registrationFee, setRegistrationFee] = useState('25000');
+  const [consultationFee, setConsultationFee] = useState('');
+  const [readyVisits, setReadyVisits] = useState<ReadyOutpatientVisit[]>([]);
+  const [loadingVisits, setLoadingVisits] = useState(false);
+  const [visitError, setVisitError] = useState('');
+  const [refreshVisits, setRefreshVisits] = useState(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [payAmount, setPayAmount] = useState('');
@@ -39,7 +46,34 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
   const paymentInFlight = useRef(false);
   const paymentAttempt = useRef<{ details: string; key: string } | null>(null);
 
+  const canBill = canAccess(roleCode, 'bill');
   const selectedInvoice = invoices.find((inv) => inv.id === selectedInvoiceId) ?? null;
+  const isClaim = selectedInvoice?.payerType === 'BPJS';
+
+  useEffect(() => {
+    if (!canBill) return;
+    let active = true;
+    setLoadingVisits(true);
+    setVisitError('');
+    void fetchReadyOutpatientVisits(token).then((visits) => {
+      if (active) setReadyVisits(visits);
+    }).catch((err: unknown) => {
+      if (active) {
+        setReadyVisits([]);
+        setVisitError(err instanceof Error ? err.message : 'Gagal memuat kunjungan siap ditagih.');
+      }
+    }).finally(() => {
+      if (active) setLoadingVisits(false);
+    });
+    return () => { active = false; };
+  }, [canBill, token, refreshVisits]);
+
+  function selectInvoice(invoice?: InvoiceItem) {
+    setSelectedInvoiceId(invoice?.id ?? '');
+    setPayAmount(invoice ? String(invoice.remainingAmount) : '');
+    setPaymentMethod(invoice?.payerType === 'BPJS' ? 'BPJS_CLAIM' : 'CASH');
+    setReferenceNumber('');
+  }
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
@@ -52,11 +86,13 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
       const inv = await generateInvoice(token, {
         registrationId: registrationId.trim(),
         registrationFee: Number(registrationFee) || 0,
+        consultationFee: Number(consultationFee) || 0,
       });
       setFeedback(`Invoice ${inv.invoiceNumber} berhasil diterbitkan (${formatRupiah(inv.totalAmount)}).`);
       setRegistrationId('');
-      setSelectedInvoiceId(inv.id);
-      setPayAmount(String(inv.remainingAmount));
+      setConsultationFee('');
+      selectInvoice(inv);
+      setRefreshVisits((current) => current + 1);
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat invoice');
@@ -68,7 +104,7 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
     if (!canAccess(roleCode, 'bill')) return;
-    if (!selectedInvoice || paymentInFlight.current) return;
+    if (!selectedInvoice || paymentInFlight.current || ['PAID', 'VOID', 'DRAFT'].includes(selectedInvoice.status)) return;
     const numericAmount = Number(payAmount);
     if (!numericAmount || numericAmount <= 0) {
       setErrorMsg('Nominal pembayaran harus lebih dari 0');
@@ -94,8 +130,10 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
         idempotencyKey: paymentAttempt.current.key,
       });
       paymentAttempt.current = null;
+      const receipt = updated.payments.at(-1);
       setFeedback(
-        `Pembayaran ${formatRupiah(numericAmount)} tercatat. Status tagihan: ${updated.status}.`,
+        `Pembayaran ${formatRupiah(numericAmount)} tercatat. Status tagihan: ${updated.status}.` +
+        (receipt ? ` No. bukti bayar: ${receipt.receiptNumber}.` : ''),
       );
       setReferenceNumber('');
       setPayAmount('');
@@ -150,13 +188,34 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
         {canAccess(roleCode, 'bill') && (<form onSubmit={handleGenerate} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
           <h2 className="text-base font-bold text-slate-900">Terbitkan Invoice Kunjungan</h2>
           <p className="text-xs text-slate-500">
-            Menarik biaya pendaftaran, tindakan klinis, dan resep yang sudah diserahkan (DISPENSED).
+            Tagihan pasien umum mencakup jasa dokter, tindakan klinis, dan e-resep sebelum obat diserahkan.
           </p>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Registration ID (UUID)
+            <label htmlFor="ready-visit" className="block text-xs font-medium text-slate-700 mb-1">Kunjungan umum siap ditagih</label>
+            <select
+              id="ready-visit"
+              value={readyVisits.some((visit) => visit.id === registrationId) ? registrationId : ''}
+              onChange={(event) => setRegistrationId(event.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">{loadingVisits ? 'Memuat kunjungan…' : 'Pilih kunjungan'}</option>
+              {readyVisits.map((visit) => (
+                <option value={visit.id} key={visit.id}>
+                  {visit.registrationNumber} · {visit.patient.fullName} · {visit.polyclinic.name}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={() => setRefreshVisits((current) => current + 1)} className="mt-2 text-sm text-blue-700 underline">
+              Segarkan kunjungan
+            </button>
+            {visitError && <p role="alert" className="text-sm text-red-800">{visitError}</p>}
+          </div>
+          <div>
+            <label htmlFor="invoice-registration-id" className="block text-xs font-medium text-slate-700 mb-1">
+              ID registrasi (UUID)
             </label>
             <input
+              id="invoice-registration-id"
               type="text"
               required
               value={registrationId}
@@ -175,6 +234,18 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
               value={registrationFee}
               onChange={(e) => setRegistrationFee(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+            />
+          </div>
+          <div>
+            <label htmlFor="consultation-fee" className="block text-xs font-medium text-slate-700 mb-1">Jasa konsultasi dokter (Rp)</label>
+            <input
+              id="consultation-fee"
+              type="number"
+              min={0}
+              step="0.01"
+              value={consultationFee}
+              onChange={(event) => setConsultationFee(event.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <button
@@ -196,17 +267,12 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
             <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Tagihan</label>
             <select
               value={selectedInvoiceId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setSelectedInvoiceId(id);
-                const found = invoices.find((x) => x.id === id);
-                if (found) setPayAmount(String(found.remainingAmount));
-              }}
+              onChange={(event) => selectInvoice(invoices.find((invoice) => invoice.id === event.target.value))}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
             >
               <option value="">-- Pilih Nomor Invoice --</option>
               {invoices
-                .filter((i) => i.status !== 'PAID' && i.status !== 'VOID')
+                .filter((invoice) => !['PAID', 'VOID', 'DRAFT'].includes(invoice.status) || invoice.id === selectedInvoiceId)
                 .map((inv) => (
                   <option key={inv.id} value={inv.id}>
                     {inv.invoiceNumber} — {inv.registration?.patient?.fullName} (Sisa:{' '}
@@ -215,6 +281,22 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
                 ))}
             </select>
           </div>
+          {selectedInvoice && (
+            <div className="space-y-2 rounded border border-slate-200 p-3 text-sm">
+              <div className="font-semibold">Rincian tagihan {selectedInvoice.invoiceNumber}</div>
+              <ul className="space-y-1">
+                {selectedInvoice.items.map((item) => (
+                  <li key={item.id} className="flex justify-between gap-3">
+                    <span>{item.description} × {item.quantity}</span><span>{formatRupiah(item.subtotal)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p>Total {formatRupiah(selectedInvoice.totalAmount)} · Sisa {formatRupiah(selectedInvoice.remainingAmount)}</p>
+              {selectedInvoice.payments.map((payment) => (
+                <p key={payment.id}>Bukti bayar {payment.receiptNumber} · {formatRupiah(payment.amount)}</p>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Metode Bayar</label>
@@ -223,12 +305,15 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
                 onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
               >
-                <option value="CASH">CASH (Tunai)</option>
-                <option value="QRIS">QRIS</option>
-                <option value="DEBIT_CARD">DEBIT CARD</option>
-                <option value="TRANSFER">TRANSFER</option>
-                <option value="BPJS_CLAIM">BPJS CLAIM</option>
-                <option value="INSURANCE_CLAIM">INSURANCE CLAIM</option>
+                {isClaim ? <option value="BPJS_CLAIM">Klaim BPJS</option> : (
+                  <>
+                    <option value="CASH">Tunai</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="DEBIT_CARD">Kartu debit</option>
+                    <option value="TRANSFER">Transfer</option>
+                    <option value="INSURANCE_CLAIM">Klaim asuransi</option>
+                  </>
+                )}
               </select>
             </div>
             <div>
@@ -289,7 +374,9 @@ export function BillingPanel({ token, roleCode, invoices, onRefresh }: BillingPa
               ) : (
                 invoices.map((inv) => (
                   <tr key={inv.id}>
-                    <td className="py-2.5 pr-3 font-mono text-xs font-semibold">{inv.invoiceNumber}</td>
+                    <td className="py-2.5 pr-3 font-mono text-xs font-semibold">
+                      {canBill ? <button type="button" className="text-blue-700 underline" onClick={() => selectInvoice(inv)}>{inv.invoiceNumber}</button> : inv.invoiceNumber}
+                    </td>
                     <td className="py-2.5 px-3">
                       <div className="font-medium text-slate-900">
                         {inv.registration?.patient?.fullName ?? '-'}

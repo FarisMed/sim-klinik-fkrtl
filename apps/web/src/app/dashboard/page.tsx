@@ -343,7 +343,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             <RegistrationQueuePanel token={token} roleCode={roleCode} units={units} />
           )}
 
-          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} />}
+          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} medicines={medicines} />}
 
           {activeTab === 'pharmacy' && (
             <PharmacyPanel

@@ -4,6 +4,8 @@ import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem } from '../lib/reg-api';
+import type { MedicineItem } from '../lib/pha-api';
+import { EncounterPrescriptionForm } from './encounter-prescription-form';
 import {
   createEncounterAddendum,
   EncounterItem,
@@ -17,9 +19,10 @@ interface ClinicalEmrPanelProps {
   token: string;
   roleCode: string;
   userId: string;
+  medicines: MedicineItem[];
 }
 
-export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelProps) {
+export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: ClinicalEmrPanelProps) {
   const todayStr = clinicDateString();
   const canEditClinical = roleCode === 'DOCTOR' || roleCode === 'NURSE';
   const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
@@ -29,6 +32,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
   const [encounter, setEncounter] = useState<EncounterItem | null>(null);
   const canSign = roleCode === 'DOCTOR' && encounter?.practitioner?.id === userId;
   const [loadedRegistrationId, setLoadedRegistrationId] = useState('');
+  const [unsavedClinical, setUnsavedClinical] = useState(false);
+  const [pendingPrescription, setPendingPrescription] = useState(false);
+  const [sendingPrescription, setSendingPrescription] = useState(false);
 
   // TTV / Vital Signs (Asesmen Perawat)
   const [systolicBp, setSystolicBp] = useState('');
@@ -84,6 +90,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
     if (!selectedRegId) return;
     let active = true;
     setLoadedRegistrationId('');
+    setUnsavedClinical(false);
+    setPendingPrescription(false);
     setEncounter(null);
     setError(null);
     setSystolicBp('');
@@ -168,6 +176,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
       const saved = await upsertEncounter(token, payload, encounter?.updatedAt);
 
       setEncounter(saved);
+      setUnsavedClinical(false);
       setSuccessMsg(`Catatan RME ${saved.encounterNumber} tersimpan (${saved.status})`);
       await loadQueues();
     } catch (err) {
@@ -178,7 +187,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
   }
 
   async function handleFinalSign() {
-    if (!encounter) return;
+    if (!encounter || !canSign || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -239,6 +248,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
           <span>Pilih Kunjungan / Antrean Hari Ini ({todayStr})</span>
           <select
             value={selectedRegId}
+            disabled={saving || sendingPrescription}
             onChange={(e) => setSelectedRegId(e.target.value)}
             style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
           >
@@ -286,6 +296,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
           <>
             <form
               onSubmit={handleSaveEncounter}
+              onChange={() => setUnsavedClinical(true)}
               style={{
                 background: '#f8fafc',
                 padding: 16,
@@ -310,7 +321,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Sistolik (mmHg)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={systolicBp}
                       onChange={(e) => setSystolicBp(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -320,7 +331,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Diastolik (mmHg)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={diastolicBp}
                       onChange={(e) => setDiastolicBp(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -330,7 +341,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Nadi (x/mnt)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={heartRate}
                       onChange={(e) => setHeartRate(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -340,7 +351,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Napas (x/mnt)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={respiratory}
                       onChange={(e) => setRespiratory(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -351,7 +362,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <input
                       type="number"
                       step="0.1"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={temperatureC}
                       onChange={(e) => setTemperatureC(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -361,7 +372,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>SpO2 (%)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={spo2}
                       onChange={(e) => setSpo2(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -372,7 +383,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <input
                       type="number"
                       step="0.1"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={weightKg}
                       onChange={(e) => setWeightKg(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -383,7 +394,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <input
                       type="number"
                       step="0.1"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={heightCm}
                       onChange={(e) => setHeightCm(e.target.value)}
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -416,7 +427,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Subjective (Anamnesis)</span>
                     <textarea
                       rows={2}
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={subjective}
                       onChange={(e) => setSubjective(e.target.value)}
                       placeholder="Keluhan utama, riwayat penyakit sekarang (dummy)..."
@@ -427,7 +438,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Objective (Pemeriksaan Fisik)</span>
                     <textarea
                       rows={2}
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={objective}
                       onChange={(e) => setObjective(e.target.value)}
                       placeholder="Status generalis, lokalis, temuan fisik..."
@@ -438,7 +449,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Assessment (Analisis Klinis)</span>
                     <textarea
                       rows={2}
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={assessment}
                       onChange={(e) => setAssessment(e.target.value)}
                       placeholder="Diagnosis kerja / banding..."
@@ -449,7 +460,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Plan (Terapi &amp; Edukasi)</span>
                     <textarea
                       rows={2}
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={plan}
                       onChange={(e) => setPlan(e.target.value)}
                       placeholder="Rencana terapi, resep obat, kontrol ulang..."
@@ -473,7 +484,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Kode ICD-10 Utama*</span>
                     <input
                       type="text"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={icd10Code}
                       onChange={(e) => setIcd10Code(e.target.value)}
                       placeholder="J06.9"
@@ -484,7 +495,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Deskripsi Diagnosis ICD-10*</span>
                     <input
                       type="text"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={icd10Name}
                       onChange={(e) => setIcd10Name(e.target.value)}
                       placeholder="Acute upper respiratory infection"
@@ -495,7 +506,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Tindakan / Jasa Poli</span>
                     <input
                       type="text"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={procedureName}
                       onChange={(e) => setProcedureName(e.target.value)}
                       style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -505,7 +516,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                     <span>Tarif Tindakan (Rp)</span>
                     <input
                       type="number"
-                      disabled={isLocked || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical}
                       value={procedurePrice}
                       onChange={(e) => setProcedurePrice(e.target.value)}
                       style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -520,7 +531,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
-                    disabled={saving || loadedRegistrationId !== selectedRegId}
+                    disabled={saving || sendingPrescription || loadedRegistrationId !== selectedRegId}
                     style={{
                       padding: '9px 16px',
                       borderRadius: 6,
@@ -537,27 +548,33 @@ export function ClinicalEmrPanel({ token, roleCode, userId }: ClinicalEmrPanelPr
                         : 'Simpan TTV Perawat'}
                   </button>
                 )}
-                {encounter && encounter.status === 'IN_PROGRESS' && canSign && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleFinalSign()}
-                    style={{
-                      padding: '9px 16px',
-                      borderRadius: 6,
-                      border: 'none',
-                      background: '#15803d',
-                      color: '#fff',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Final Sign &amp; Kunci RME
-                  </button>
-                )}
                 {successMsg && <span style={{ color: '#15803d', fontSize: 14 }}>{successMsg}</span>}
                 {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
               </div>
             </form>
+
+            {encounter?.status === 'IN_PROGRESS' && canSign && (
+              <div className="mt-4 space-y-3">
+                <EncounterPrescriptionForm
+                  key={encounter.id}
+                  token={token}
+                  encounterId={encounter.id}
+                  medicines={medicines}
+                  disabled={saving || unsavedClinical}
+                  onPendingChange={setPendingPrescription}
+                  onBusyChange={setSendingPrescription}
+                />
+                <button
+                  type="button"
+                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical}
+                  onClick={() => void handleFinalSign()}
+                  className="rounded-md bg-green-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  Final Sign &amp; Kunci RME
+                </button>
+                {pendingPrescription && <p className="text-sm text-slate-600">Kirim e-resep atau hapus item yang belum dikirim sebelum mengunci RME.</p>}
+              </div>
+            )}
 
             {isLocked && encounter && canSign && (
               <form

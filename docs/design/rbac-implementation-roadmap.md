@@ -20,4 +20,17 @@
 | IV | Object scope BPJS/FHIR, receipt minimal, requeue, BI suppression dan export. |
 | V | Ekstensi inpatient, care team multi-role dan break-glass setelah eligibility/expiry disahkan. |
 
-Sebelum implementasi, selesaikan gate parsial dan review independen. Tahap ini tidak mengerjakan Phase 2B.1.
+Sebelum implementasi, selesaikan gate parsial dan review independen. Dokumen awal ini mendahului implementasi Phase 2B.1.
+
+
+## Lanjutan Phase 2B.2 untuk rawat jalan
+
+| Prioritas | Paket | Kriteria penerimaan |
+|---|---|---|
+| 1 | E-resep terintegrasi | Dokter pemilik encounter menyimpan SOAP, mengirim e-resep, lalu menandatangani RME. Farmasi dapat memverifikasi resep dan menyiapkan obat. |
+| 1 | Rawat jalan umum | Kasir menerbitkan satu tagihan setelah RME ditandatangani, dengan jasa konsultasi, tindakan, dan item resep. Farmasi hanya dapat menyerahkan obat setelah tagihan yang mencakup resep lunas. Penyerahan tidak menambah tagihan kedua. |
+| 1 | Rawat jalan BPJS reguler | Pendaftaran mengaitkan SEP aktif dengan registrasi. Farmasi dapat menyerahkan obat setelah RME ditandatangani dan SEP rawat jalan aktif, tanpa pembayaran pasien di kasir. Bridge BPJS untuk tahap ini tetap menggunakan mock. |
+| 2 | Penunjang dan tindak lanjut | Permintaan lab atau radiologi dan Surat Kontrol, jika diperlukan, terhubung ke kunjungan yang sama. |
+| 3 | Pengecualian biaya BPJS | Aktifkan alur penagihan mandiri setelah dasar pembebanan dan kebijakan klinik ditetapkan. Item di luar Fornas memerlukan telaah sebelum keputusan penagihan. |
+
+Untuk UAT berikutnya, gunakan pasien sintetis dan BPJS mock. Cakupan minimum meliputi alur pasien umum sampai bukti pelunasan, penolakan penyerahan sebelum tagihan lunas, alur BPJS tanpa kasir, dan penolakan penyerahan tanpa SEP aktif. Status pengujian paket ini menunggu kesiapan sistem.

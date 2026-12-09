@@ -85,8 +85,14 @@ export class PhaController {
 
   @Get('prescriptions')
   @Roles('ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
-  listPrescriptions(@Query('status') status?: string, @Query('date') date?: string, @Query('q') q?: string) {
-    return this.phaService.listPrescriptions({ status, date, q });
+  listPrescriptions(
+    @Req() req: AuthenticatedRequest,
+    @Query('status') status?: string,
+    @Query('date') date?: string,
+    @Query('q') q?: string,
+  ) {
+    const role = req.user?.role;
+    return this.phaService.listPrescriptions({ status, date, q }, role === 'ADMIN' || role === 'PHARMACY');
   }
 
   @Get('prescriptions/:id')
@@ -133,7 +139,7 @@ export class PhaController {
     @Ip() ip: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.phaService.cancelPrescription(id, dto.reason, req.user.sub, ip);
+    return this.phaService.cancelPrescription(id, dto.reason, req.user.sub, req.user.role, ip);
   }
 
   @Get('stock-movements')

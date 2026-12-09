@@ -706,11 +706,13 @@ async function run() {
         await api('/bil/invoices/generate', {
           method: 'POST', token: cashierToken, body: { registrationId: registration.id, registrationFee: 100 },
         }),
-        201,
-        'invoice dapat dibuat tanpa menyertakan nomor SEP simulasi',
+        payerType === 'SELF_PAY' ? 409 : 201,
+        'tagihan pasien umum menunggu final sign dan tagihan BPJS tidak memakai nomor SEP simulasi',
       );
-      assert.equal(invoice.payerType, payerType);
-      assert.equal(invoice.registration.bpjsSepNumber, null);
+      if (payerType === 'BPJS') {
+        assert.equal(invoice.payerType, payerType);
+        assert.equal(invoice.registration.bpjsSepNumber, null);
+      }
 
       const cancelled = expectStatus(
         await api(`/int-bpjs/vclaim/sep/${mockSep.id}`, {

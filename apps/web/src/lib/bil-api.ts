@@ -7,7 +7,7 @@ export type PaymentMethod =
   | 'BPJS_CLAIM'
   | 'INSURANCE_CLAIM';
 
-export type InvoiceStatus = 'ISSUED' | 'PARTIAL' | 'PAID' | 'VOID';
+export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PARTIAL' | 'PAID' | 'VOID';
 export type MoneyValue = string | number;
 
 export interface InvoiceItem {
@@ -21,6 +21,8 @@ export interface InvoiceItem {
   paidAmount: MoneyValue;
   remainingAmount: MoneyValue;
   status: InvoiceStatus;
+  items: { id: string; description: string; quantity: number; subtotal: MoneyValue }[];
+  payments: { id: string; receiptNumber: string; amount: MoneyValue }[];
   registration: {
     id: string;
     registrationNumber: string;
@@ -42,6 +44,13 @@ export interface InvoiceItem {
   };
 }
 
+export interface ReadyOutpatientVisit {
+  id: string;
+  registrationNumber: string;
+  patient: { fullName: string };
+  polyclinic: { name: string };
+}
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 async function throwApiError(response: Response, fallback: string): Promise<never> {
@@ -58,9 +67,17 @@ export async function fetchInvoices(token: string): Promise<InvoiceItem[]> {
   return response.json() as Promise<InvoiceItem[]>;
 }
 
+export async function fetchReadyOutpatientVisits(token: string): Promise<ReadyOutpatientVisit[]> {
+  const response = await fetch(`${API_BASE}/bil/outpatient-ready`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return throwApiError(response, 'Gagal memuat kunjungan rawat jalan siap ditagih');
+  return response.json() as Promise<ReadyOutpatientVisit[]>;
+}
+
 export async function generateInvoice(
   token: string,
-  payload: { registrationId: string; registrationFee?: number; discountAmount?: number; notes?: string },
+  payload: { registrationId: string; registrationFee?: number; consultationFee?: number; discountAmount?: number; notes?: string },
 ): Promise<InvoiceItem> {
   const response = await fetch(`${API_BASE}/bil/invoices/generate`, {
     method: 'POST',

@@ -41,6 +41,10 @@ export class PrescriptionItemInputDto {
 }
 
 export class CreatePrescriptionDto {
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+
   @IsUUID()
   encounterId!: string;
 

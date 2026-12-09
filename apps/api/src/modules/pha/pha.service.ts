@@ -59,6 +59,17 @@ const PRESCRIPTION_INCLUDE = {
   },
 };
 
+const ACTIVE_OUTPATIENT_SEP = {
+  status: 'ACTIVE',
+  jenisPelayanan: 'RJTL',
+  OR: [
+    { bridgeMode: 'LIVE_BPJS' },
+    { bridgeMode: 'SANDBOX_MOCK', registration: { isDummy: true } },
+  ],
+} satisfies Prisma.BpjsSepRecordWhereInput;
+
+type PrescriptionReleaseStatus = 'READY' | 'RME_PENDING' | 'SEP_PENDING' | 'PAYMENT_PENDING' | 'CLOSED';
+
 const ALLOWED_PRESCRIPTION_STATUS = ['ORDERED', 'VERIFIED', 'DISPENSED', 'CANCELLED'];
 @Injectable()
 export class PhaService {
@@ -382,6 +393,25 @@ export class PhaService {
       })) {
         throw new ForbiddenException('Dokter hanya dapat membuat resep pada encounter miliknya');
       }
+      if (dto.requestId) {
+        const existing = await tx.phaPrescription.findUnique({
+          where: { id: dto.requestId }, include: PRESCRIPTION_INCLUDE,
+        });
+        if (existing) {
+          const savedItems = existing.items.map((item) => JSON.stringify([
+            item.medicineId, item.quantity, item.dosageSigna, item.route, item.notes,
+          ])).sort();
+          const submittedItems = dto.items.map((item) => JSON.stringify([
+            item.medicineId, item.quantity, item.dosageSigna.trim(), item.route ?? 'ORAL', item.notes?.trim() || null,
+          ])).sort();
+          if (existing.encounterId !== encounter.id || existing.prescriberId !== actorId ||
+              existing.notes !== (dto.notes?.trim() || null) ||
+              JSON.stringify(savedItems) !== JSON.stringify(submittedItems)) {
+            throw new ConflictException('Permintaan e-resep sudah digunakan untuk rincian yang berbeda.');
+          }
+          return existing;
+        }
+      }
       if (encounter.status !== 'IN_PROGRESS' || encounter.registration.status === 'CANCELLED') {
         throw new ConflictException('Resep hanya dapat dibuat pada encounter yang masih aktif');
       }
@@ -394,6 +424,7 @@ export class PhaService {
       const prescriptionNumber = await this.generatePrescriptionNumber(tx, yyyymmdd);
       const created = await tx.phaPrescription.create({
         data: {
+          ...(dto.requestId ? { id: dto.requestId } : {}),
           prescriptionNumber, encounterId: encounter.id, createdAt,
           prescriberId: actorId,
           status: 'ORDERED', notes: dto.notes?.trim() || null,
@@ -425,7 +456,7 @@ export class PhaService {
     });
   }
 
-  async listPrescriptions(filters: { status?: string; date?: string; q?: string } = {}) {
+  async listPrescriptions(filters: { status?: string; date?: string; q?: string } = {}, showReleaseStatus = false) {
     if (filters.status && !ALLOWED_PRESCRIPTION_STATUS.includes(filters.status)) {
       throw new BadRequestException('Filter status resep tidak valid');
     }
@@ -436,7 +467,7 @@ export class PhaService {
       const day = this.parseExpiry(filters.date);
       createdAt = { gte: clinicDayStart(day), lt: clinicDayStart(new Date(day.getTime() + DAY_MS)) };
     }
-    return this.prisma.phaPrescription.findMany({
+    const prescriptions = await this.prisma.phaPrescription.findMany({
       where: {
         ...(filters.status ? { status: filters.status } : {}),
         ...(createdAt ? { createdAt } : {}),
@@ -454,6 +485,50 @@ export class PhaService {
       orderBy: { createdAt: 'desc' },
       include: PRESCRIPTION_INCLUDE,
     });
+    if (!showReleaseStatus || !prescriptions.length) return prescriptions;
+    const registrationIds = [...new Set(prescriptions.map((rx) => rx.encounter.registration.id))];
+    const registrations = await this.prisma.regRegistration.findMany({
+      where: { id: { in: registrationIds } },
+      select: {
+        id: true, status: true, payerType: true, careType: true,
+        bpjsSepRecords: { where: ACTIVE_OUTPATIENT_SEP, select: { id: true }, take: 1 },
+        invoices: {
+          where: { status: 'PAID', remainingAmount: 0 },
+          select: { items: { where: { referenceType: 'PHA_PRESCRIPTION_ITEM' }, select: { referenceId: true } } },
+        },
+      },
+    });
+    const byRegistration = new Map(registrations.map((registration) => [registration.id, {
+      ...registration,
+      paidItemIds: new Set(registration.invoices.flatMap((invoice) => invoice.items.map((item) => item.referenceId))),
+    }]));
+    return prescriptions.map((rx) => {
+      const registration = byRegistration.get(rx.encounter.registration.id);
+      const releaseStatus = registration
+        ? this.prescriptionReleaseStatus(
+          rx.status, rx.encounter.status, registration,
+          registration.bpjsSepRecords.length > 0,
+          rx.items.length > 0 && rx.items.every((item) => registration.paidItemIds.has(item.id)),
+        )
+        : 'CLOSED';
+      return { ...rx, releaseStatus };
+    });
+  }
+
+  private prescriptionReleaseStatus(
+    prescriptionStatus: string,
+    encounterStatus: string,
+    registration: { status: string; careType: string; payerType: string },
+    hasActiveSep: boolean,
+    paid: boolean,
+  ): PrescriptionReleaseStatus {
+    if (registration.status === 'CANCELLED' || !['ORDERED', 'VERIFIED'].includes(prescriptionStatus)) return 'CLOSED';
+    if (registration.careType === 'OUTPATIENT' && ['SELF_PAY', 'BPJS'].includes(registration.payerType)) {
+      if (!['SIGNED', 'AMENDED'].includes(encounterStatus)) return 'RME_PENDING';
+      if (registration.payerType === 'BPJS' && !hasActiveSep) return 'SEP_PENDING';
+      if (registration.payerType === 'SELF_PAY' && !paid) return 'PAYMENT_PENDING';
+    }
+    return 'READY';
   }
 
   async getPrescription(id: string) {
@@ -479,16 +554,27 @@ export class PhaService {
     });
   }
 
-  async cancelPrescription(id: string, reason: string, actorId: string, ip?: string) {
+  async cancelPrescription(id: string, reason: string, actorId: string, roleCode: string, ip?: string) {
     const cleanReason = reason?.trim();
     if (!cleanReason || cleanReason.length < 3 || cleanReason.length > 300) {
       throw new BadRequestException('Alasan pembatalan wajib diisi (3–300 karakter)');
     }
     return this.prisma.$transaction(async (tx) => {
+      const locator = await tx.phaPrescription.findUnique({ where: { id }, select: { encounter: { select: { registrationId: true } } } });
+      if (!locator) throw new NotFoundException('e-Resep tidak ditemukan');
+      await lockClinicVisit(tx, locator.encounter.registrationId);
       await this.lockPrescription(tx, id);
-      const existing = await tx.phaPrescription.findUnique({ where: { id }, select: { status: true, prescriptionNumber: true } });
-      if (!existing) throw new NotFoundException('e-Resep tidak ditemukan');
+      const existing = await tx.phaPrescription.findUniqueOrThrow({
+        where: { id },
+        select: { status: true, prescriberId: true, prescriptionNumber: true, items: { select: { id: true } } },
+      });
+      if (roleCode === 'DOCTOR' && existing.prescriberId !== actorId) {
+        throw new ForbiddenException('Dokter hanya dapat membatalkan resep yang diterbitkannya.');
+      }
       if (!['ORDERED', 'VERIFIED'].includes(existing.status)) throw new ConflictException('Resep yang sudah diserahkan atau dibatalkan tidak dapat dibatalkan');
+      await this.billing.removeUnpaidPrescriptionItems(
+        tx, locator.encounter.registrationId, existing.items.map((item) => item.id), actorId, ip,
+      );
       const result = await tx.phaPrescription.update({
         where: { id }, data: { status: 'CANCELLED', cancelReason: cleanReason, updatedBy: actorId }, include: PRESCRIPTION_INCLUDE,
       });
@@ -503,6 +589,11 @@ export class PhaService {
   async dispensePrescription(prescriptionId: string, actorId: string, ip?: string) {
     const now = new Date();
     const result = await this.prisma.$transaction(async (tx) => {
+      const locator = await tx.phaPrescription.findUnique({
+        where: { id: prescriptionId }, select: { encounter: { select: { registrationId: true } } },
+      });
+      if (!locator) throw new NotFoundException('e-Resep tidak ditemukan');
+      await lockClinicVisit(tx, locator.encounter.registrationId);
       await this.lockPrescription(tx, prescriptionId);
       const rx = await tx.phaPrescription.findUnique({
         where: { id: prescriptionId },
@@ -514,9 +605,32 @@ export class PhaService {
         throw new ConflictException('Resep harus diverifikasi sebelum diserahkan');
       }
       if (!rx.items.length) throw new ConflictException('Resep tidak memiliki item obat');
-      await this.billing.lockRegistration(tx, rx.encounter.registrationId);
-      const registration = await tx.regRegistration.findUniqueOrThrow({ where: { id: rx.encounter.registrationId } });
-      if (registration.status === 'CANCELLED') throw new ConflictException('Obat tidak dapat diserahkan untuk registrasi yang dibatalkan');
+      const registration = rx.encounter.registration;
+      const isOutpatient = registration.careType === 'OUTPATIENT';
+      const sep = isOutpatient && registration.payerType === 'BPJS'
+        ? await tx.bpjsSepRecord.findFirst({
+          where: { ...ACTIVE_OUTPATIENT_SEP, registrationId: registration.id }, select: { id: true },
+        })
+        : null;
+      const paidInvoice = isOutpatient && registration.payerType === 'SELF_PAY'
+        ? await tx.bilInvoice.findFirst({
+          where: { registrationId: registration.id, status: 'PAID', remainingAmount: 0 },
+          select: { items: { where: { referenceType: 'PHA_PRESCRIPTION_ITEM' }, select: { referenceId: true } } },
+        })
+        : null;
+      const paidItems = new Set(paidInvoice?.items.map((item) => item.referenceId));
+      const releaseStatus = this.prescriptionReleaseStatus(
+        rx.status, rx.encounter.status, registration, Boolean(sep), rx.items.every((item) => paidItems.has(item.id)),
+      );
+      if (releaseStatus !== 'READY') {
+        const reasons = {
+          CLOSED: 'Obat tidak dapat diserahkan untuk registrasi yang dibatalkan.',
+          RME_PENDING: 'RME harus ditandatangani sebelum obat diserahkan.',
+          SEP_PENDING: 'SEP rawat jalan aktif diperlukan sebelum obat diserahkan.',
+          PAYMENT_PENDING: 'Tagihan yang mencakup resep ini harus lunas sebelum obat diserahkan.',
+        };
+        throw new ConflictException(reasons[releaseStatus]);
+      }
 
       // Lock medicine rows in a stable order. Stock receipt and adjustment also lock these rows.
       const medicineIds = [...new Set(rx.items.map((item) => item.medicineId))].sort();
@@ -565,7 +679,9 @@ export class PhaService {
           items: rx.items.map((item) => ({ medicineId: item.medicineId, quantity: item.quantity, subtotal: item.subtotal.toString() })),
         }, ipAddress: ip,
       });
-      await this.billing.reconcileDispensing(tx, registration, actorId, ip);
+      if (!isOutpatient || registration.payerType !== 'SELF_PAY') {
+        await this.billing.reconcileDispensing(tx, registration, actorId, ip);
+      }
       return dispensed;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     return result;
