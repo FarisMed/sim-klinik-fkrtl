@@ -48,6 +48,25 @@ model CoreClinicUnit {
 
   userPermissions CoreUserPermission[]
 
+  // Keep legacy unitType String until runtime values and callers are reconciled.
+  parentUnitId String? @map("parent_unit_id")
+  parentUnit CoreClinicUnit? @relation("UnitHierarchy", fields: [parentUnitId], references: [id], onDelete: Restrict)
+  childUnits CoreClinicUnit[] @relation("UnitHierarchy")
+  description String? @db.Text
+  pcareCode String? @map("pcare_code") @db.VarChar(20)
+  queuePrefix String? @map("queue_prefix") @db.VarChar(5)
+  // Nullable during transition: backfill from existing operational configuration.
+  queueEnabled Boolean? @map("queue_enabled")
+  acceptsRegistration Boolean? @map("accepts_registration")
+  displayOrder Int @default(0) @map("display_order")
+  staffAssignments CoreStaffUnitAssignment[]
+
+  @@index([unitType, isActive])
+  @@index([parentUnitId])
+  @@index([bpjsCode])
+  @@index([pcareCode])
+  @@index([locationIhsId])
+
   @@map("core_clinic_units")
 }
 
@@ -89,6 +108,10 @@ model CoreUser {
   assignedRoles CoreUserRole[] @relation("UserRoleAssigner")
   userPermissions CoreUserPermission[] @relation("UserPermissionSubject")
   assignedPermissions CoreUserPermission[] @relation("UserPermissionAssigner")
+
+  staffAssignmentsGranted CoreStaffUnitAssignment[] @relation("StaffAssignmentAssigner")
+  staffAssignmentsCreated CoreStaffUnitAssignment[] @relation("StaffAssignmentCreator")
+  staffAssignmentsUpdated CoreStaffUnitAssignment[] @relation("StaffAssignmentUpdater")
 
   @@map("core_users")
 }
@@ -140,6 +163,8 @@ model CorePosition {
   createdAt     DateTime           @default(now()) @map("created_at")
   updatedAt     DateTime           @updatedAt @map("updated_at")
   staffProfiles CoreStaffProfile[]
+
+  unitWorkAssignments CoreStaffUnitAssignment[]
 
   @@map("core_positions")
 }
@@ -308,6 +333,8 @@ model CoreStaffProfile {
 
   @@index([professionId])
   @@index([positionId])
+  unitWorkAssignments CoreStaffUnitAssignment[]
+
   @@map("core_staff_profiles")
 }
 
@@ -1082,4 +1109,67 @@ model CoreUserPermission {
   @@index([unitId])
   @@index([assignedById])
   @@map("core_user_permissions")
+}
+
+
+// Target categories; convert CoreClinicUnit.unitType only after legacy reconciliation.
+enum ClinicUnitType {
+  OUTPATIENT
+  INPATIENT
+  EMERGENCY
+  ANCILLARY
+  PHARMACY
+  PROCEDURE
+  ADMINISTRATION
+  FINANCE
+  SUPPORT
+  MANAGEMENT
+}
+
+enum StaffAssignmentType {
+  PERMANENT
+  TEMPORARY
+  ROTATION
+  SUPPORT
+  ACTING
+}
+
+// HR placement only; never an authorization grant or clinical practice privilege.
+// Date checks and temporal exclusion constraints are deferred to SQL migration.
+model CoreStaffUnitAssignment {
+  id String @id @default(uuid())
+  staffProfileId String @map("staff_profile_id")
+  staffProfile CoreStaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  unitId String @map("unit_id")
+  unit CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  positionId String? @map("position_id")
+  position CorePosition? @relation(fields: [positionId], references: [id], onDelete: Restrict)
+  unitRoleDescription String? @map("unit_role_description") @db.VarChar(100)
+  assignmentType StaffAssignmentType @default(PERMANENT) @map("assignment_type")
+  isPrimaryUnit Boolean @default(false) @map("is_primary_unit")
+  startDate DateTime @map("start_date") @db.Date
+  endDate DateTime? @map("end_date") @db.Date
+  assignmentLetterNumber String? @map("assignment_letter_number") @db.VarChar(100)
+  assignmentDocumentKey String? @map("assignment_document_key") @db.VarChar(255)
+  assignedById String @map("assigned_by_id")
+  assignedBy CoreUser @relation("StaffAssignmentAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  terminationReason String? @map("termination_reason") @db.Text
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("StaffAssignmentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("StaffAssignmentUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([staffProfileId, isActive])
+  @@index([unitId, isActive])
+  @@index([positionId])
+  @@index([staffProfileId, startDate, endDate])
+  @@index([staffProfileId, isPrimaryUnit, startDate, endDate])
+  @@index([assignedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_staff_unit_assignments")
 }
