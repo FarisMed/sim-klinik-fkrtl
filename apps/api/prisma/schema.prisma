@@ -21,6 +21,11 @@ model CoreRole {
   createdAt   DateTime   @default(now()) @map("created_at")
   updatedAt   DateTime   @updatedAt @map("updated_at")
 
+  isSystem Boolean @default(false) @map("is_system")
+  isActive Boolean @default(true) @map("is_active")
+  userRoles CoreUserRole[]
+  rolePermissions CoreRolePermission[]
+
   @@map("core_roles")
 }
 
@@ -40,6 +45,8 @@ model CoreClinicUnit {
   queues        RegQueue[]
   clinicSessions RegClinicSession[]
   unitAssignments CoreUnitAssignment[]
+
+  userPermissions CoreUserPermission[]
 
   @@map("core_clinic_units")
 }
@@ -71,6 +78,17 @@ model CoreUser {
   staffProfile        CoreStaffProfile?
 
   verifiedLicenses CoreProfessionalLicense[] @relation("LicenseVerifier")
+
+  // Null during migration; classify existing accounts before enforcing account policy.
+  accountType UserAccountType? @map("account_type")
+  passwordChangedAt DateTime? @map("password_changed_at")
+  mustChangePassword Boolean @default(false) @map("must_change_password")
+  failedLoginAttempts Int @default(0) @map("failed_login_attempts")
+  lockedUntil DateTime? @map("locked_until")
+  userRoles CoreUserRole[] @relation("UserRoleSubject")
+  assignedRoles CoreUserRole[] @relation("UserRoleAssigner")
+  userPermissions CoreUserPermission[] @relation("UserPermissionSubject")
+  assignedPermissions CoreUserPermission[] @relation("UserPermissionAssigner")
 
   @@map("core_users")
 }
@@ -970,4 +988,98 @@ model FinExportEvent {
   @@index([isDummy, baseline, dataset, occurredAt], map: "fin_export_events_period_idx")
   @@index([dataset, sourceId, recordedAt], map: "fin_export_events_source_idx")
   @@map("fin_export_events")
+}
+
+ 
+// Normalized RBAC target. Legacy roleId and permissions JSON remain authoritative
+// until a controlled migration and authorization cutover. Do not union grants.
+enum UserAccountType {
+  EMPLOYEE
+  EXTERNAL
+  SYSTEM
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+model CorePermission {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(100)
+  name String @db.VarChar(150)
+  module String @db.VarChar(50)
+  resource String @db.VarChar(100)
+  action String @db.VarChar(50)
+  description String? @db.Text
+  isSystem Boolean @default(false) @map("is_system")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  rolePermissions CoreRolePermission[]
+  userPermissions CoreUserPermission[]
+
+  @@unique([module, resource, action])
+  @@map("core_permissions")
+}
+
+model CoreRolePermission {
+  id String @id @default(uuid())
+  roleId String @map("role_id")
+  role CoreRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permissionId String @map("permission_id")
+  permission CorePermission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+  @@map("core_role_permissions")
+}
+
+model CoreUserRole {
+  id String @id @default(uuid())
+  userId String @map("user_id")
+  user CoreUser @relation("UserRoleSubject", fields: [userId], references: [id], onDelete: Restrict)
+  roleId String @map("role_id")
+  role CoreRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  assignedById String @map("assigned_by_id")
+  assignedBy CoreUser @relation("UserRoleAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  startsAt DateTime @map("starts_at")
+  endsAt DateTime? @map("ends_at")
+  revokedAt DateTime? @map("revoked_at")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, roleId, startsAt, endsAt])
+  @@index([roleId])
+  @@index([assignedById])
+  @@map("core_user_roles")
+}
+
+// Reserved for later controlled exception grants; not an active authorization source.
+model CoreUserPermission {
+  id String @id @default(uuid())
+  userId String @map("user_id")
+  user CoreUser @relation("UserPermissionSubject", fields: [userId], references: [id], onDelete: Restrict)
+  permissionId String @map("permission_id")
+  permission CorePermission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+  effect PermissionEffect
+  unitId String? @map("unit_id")
+  unit CoreClinicUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  reason String @db.Text
+  assignedById String @map("assigned_by_id")
+  assignedBy CoreUser @relation("UserPermissionAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  startsAt DateTime @map("starts_at")
+  endsAt DateTime? @map("ends_at")
+  revokedAt DateTime? @map("revoked_at")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, permissionId, unitId, startsAt, endsAt])
+  @@index([permissionId])
+  @@index([unitId])
+  @@index([assignedById])
+  @@map("core_user_permissions")
 }
