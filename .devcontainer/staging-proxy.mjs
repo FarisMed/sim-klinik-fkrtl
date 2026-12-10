@@ -14,7 +14,7 @@ createServer((incoming, outgoing) => {
   const port = route === '/api/v1' || route.startsWith('/api/v1/') ? apiPort : webPort;
   const headers = { ...incoming.headers };
   // Codespaces rewrites the browser origin to its loopback target on same-origin requests.
-  if (headers.origin === 'https://localhost:3000' &&
+  if ((headers.origin === 'https://localhost:3000' || headers.origin === 'http://localhost:3000') &&
       headers.host === 'localhost:3000' &&
       headers['x-forwarded-host'] === stagingOrigin.host &&
       headers['x-forwarded-proto'] === 'https' &&
