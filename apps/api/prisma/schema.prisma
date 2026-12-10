@@ -77,6 +77,9 @@ model CoreClinicUnit {
 
   doctorUnits CoreDoctorUnit[]
 
+  serviceMappings CoreServiceUnit[]
+  serviceTariffs CoreServiceTariff[]
+
   @@map("core_clinic_units")
 }
 
@@ -144,6 +147,27 @@ model CoreUser {
   scheduleExceptionsApproved CoreDoctorScheduleException[] @relation("ScheduleExceptionApprover")
   clinicSessionsOpened RegClinicSession[] @relation("ClinicSessionOpener")
   clinicSessionsClosed RegClinicSession[] @relation("ClinicSessionCloser")
+
+  coreServiceCategoryCreated CoreServiceCategory[] @relation("CoreServiceCategoryCreator")
+  coreServiceCategoryUpdated CoreServiceCategory[] @relation("CoreServiceCategoryUpdater")
+  coreServiceCreated CoreService[] @relation("CoreServiceCreator")
+  coreServiceUpdated CoreService[] @relation("CoreServiceUpdater")
+  coreServiceUnitCreated CoreServiceUnit[] @relation("CoreServiceUnitCreator")
+  coreServiceUnitUpdated CoreServiceUnit[] @relation("CoreServiceUnitUpdater")
+  corePayerCreated CorePayer[] @relation("CorePayerCreator")
+  corePayerUpdated CorePayer[] @relation("CorePayerUpdater")
+  coreServiceClassCreated CoreServiceClass[] @relation("CoreServiceClassCreator")
+  coreServiceClassUpdated CoreServiceClass[] @relation("CoreServiceClassUpdater")
+  serviceTariffsApproved CoreServiceTariff[] @relation("TariffApprover")
+  coreServiceTariffCreated CoreServiceTariff[] @relation("CoreServiceTariffCreator")
+  coreServiceTariffUpdated CoreServiceTariff[] @relation("CoreServiceTariffUpdater")
+  coreTariffComponentCreated CoreTariffComponent[] @relation("CoreTariffComponentCreator")
+  coreTariffComponentUpdated CoreTariffComponent[] @relation("CoreTariffComponentUpdater")
+  coreServiceTariffComponentCreated CoreServiceTariffComponent[] @relation("CoreServiceTariffComponentCreator")
+  coreServiceTariffComponentUpdated CoreServiceTariffComponent[] @relation("CoreServiceTariffComponentUpdater")
+  serviceMappingsVerified CoreServiceExternalMapping[] @relation("ServiceMappingVerifier")
+  coreServiceExternalMappingCreated CoreServiceExternalMapping[] @relation("CoreServiceExternalMappingCreator")
+  coreServiceExternalMappingUpdated CoreServiceExternalMapping[] @relation("CoreServiceExternalMappingUpdater")
 
   @@map("core_users")
 }
@@ -265,6 +289,8 @@ model CoreDoctor {
   practiceUnits CoreDoctorUnit[]
   scheduleExceptions CoreDoctorScheduleException[]
   actualSessions RegClinicSession[]
+
+  serviceTariffs CoreServiceTariff[]
 
   @@map("core_doctors")
 }
@@ -1309,6 +1335,8 @@ model CoreOrganization {
   @@index([updatedById])
   locations CoreLocation[]
 
+  serviceTariffs CoreServiceTariff[]
+
   @@map("core_organizations")
 }
 
@@ -1614,4 +1642,318 @@ model RegClinicSessionAssistant {
   @@index([createdById])
   @@index([updatedById])
   @@map("reg_clinic_session_assistants")
+}
+
+// WP07 target masters. Legacy CoreMasterRecord, payerType and billing prices remain
+// authoritative until controlled migration. Approval, period overlap, component sums,
+// snapshot immutability and fee allocation require transactional enforcement.
+enum ServiceType {
+  CONSULTATION
+  MEDICAL_PROCEDURE
+  DENTAL_PROCEDURE
+  NURSING_PROCEDURE
+  MIDWIFERY_PROCEDURE
+  LABORATORY
+  RADIOLOGY
+  DIAGNOSTIC
+  ADMINISTRATION
+  ACCOMMODATION
+  EQUIPMENT_USAGE
+  PACKAGE
+  OTHER
+}
+enum PayerType {
+  SELF_PAY
+  JKN
+  INSURANCE
+  CORPORATE
+  GOVERNMENT
+  OTHER
+}
+enum ServiceBillingMode {
+  FEE_FOR_SERVICE
+  PACKAGE_INCLUDED
+  CLAIM_BASED
+  INTERNAL_ONLY
+  NO_CHARGE
+}
+enum TariffApprovalStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+enum TariffComponentType {
+  FACILITY
+  CONSUMABLE
+  PROFESSIONAL
+  MANAGEMENT
+  EQUIPMENT
+  OTHER
+}
+enum ServiceMappingTarget {
+  SATUSEHAT
+  BPJS_FKRTL
+  BPJS_PCARE
+  E_KLAIM
+  INSURANCE
+  OTHER
+}
+enum ServiceMappingVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model CoreServiceCategory {
+  id String @id @default(uuid())
+  parentId String? @map("parent_id")
+  parent CoreServiceCategory? @relation("ServiceCategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(100)
+  description String? @db.Text
+  displayOrder Int @default(0) @map("display_order")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceCategoryCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceCategoryUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  children CoreServiceCategory[] @relation("ServiceCategoryHierarchy")
+  services CoreService[]
+  @@index([parentId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_categories")
+}
+
+model CoreService {
+  id String @id @default(uuid())
+  categoryId String @map("category_id")
+  category CoreServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(150)
+  description String? @db.Text
+  serviceType ServiceType @map("service_type")
+  billingUnit String @db.VarChar(30) @map("billing_unit")
+  requiresDoctor Boolean @default(true) @map("requires_doctor")
+  requiresAssistant Boolean @default(false) @map("requires_assistant")
+  requiresClinicalRecord Boolean @default(true) @map("requires_clinical_record")
+  requiresOrder Boolean @default(false) @map("requires_order")
+  requiresResult Boolean @default(false) @map("requires_result")
+  estimatedDurationMinutes Int? @map("estimated_duration_minutes")
+  isBillable Boolean @default(true) @map("is_billable")
+  isPackage Boolean @default(false) @map("is_package")
+  displayOrder Int @default(0) @map("display_order")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  units CoreServiceUnit[]
+  tariffs CoreServiceTariff[]
+  externalMappings CoreServiceExternalMapping[]
+  @@index([categoryId, isActive])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_services")
+}
+
+model CoreServiceUnit {
+  id String @id @default(uuid())
+  serviceId String @map("service_id")
+  service CoreService @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  unitId String @map("unit_id")
+  unit CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  isActive Boolean @default(true) @map("is_active")
+  notes String? @db.Text
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceUnitCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceUnitUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([serviceId, unitId])
+  @@index([unitId, isActive])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_units")
+}
+
+model CorePayer {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(150)
+  payerType PayerType @map("payer_type")
+  legalName String? @db.VarChar(200) @map("legal_name")
+  address String? @db.Text
+  phone String? @db.VarChar(30)
+  email String? @db.VarChar(254)
+  contactPerson String? @db.VarChar(100) @map("contact_person")
+  contractNumber String? @db.VarChar(100) @map("contract_number")
+  contractStartDate DateTime? @db.Date @map("contract_start_date")
+  contractEndDate DateTime? @db.Date @map("contract_end_date")
+  paymentTermDays Int @default(0) @map("payment_term_days")
+  requiresAuthorization Boolean @default(false) @map("requires_authorization")
+  requiresMembership Boolean @default(false) @map("requires_membership")
+  isCashless Boolean @default(false) @map("is_cashless")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CorePayerCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CorePayerUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  tariffs CoreServiceTariff[]
+  @@index([payerType, isActive])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_payers")
+}
+
+model CoreServiceClass {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(100)
+  description String? @db.Text
+  displayOrder Int @default(0) @map("display_order")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceClassCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceClassUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  tariffs CoreServiceTariff[]
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_classes")
+}
+
+model CoreServiceTariff {
+  id String @id @default(uuid())
+  serviceId String @map("service_id")
+  service CoreService @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  organizationId String @map("organization_id")
+  organization CoreOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  payerId String @map("payer_id")
+  payer CorePayer @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  unitId String? @map("unit_id")
+  unit CoreClinicUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  doctorId String? @map("doctor_id")
+  doctor CoreDoctor? @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  serviceClassId String? @map("service_class_id")
+  serviceClass CoreServiceClass? @relation(fields: [serviceClassId], references: [id], onDelete: Restrict)
+  tariffCode String @unique @db.VarChar(50) @map("tariff_code")
+  tariffName String @db.VarChar(150) @map("tariff_name")
+  billingMode ServiceBillingMode @map("billing_mode")
+  totalAmount Decimal @db.Decimal(14, 2) @map("total_amount")
+  currency String @default("IDR") @db.VarChar(3)
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  previousTariffId String? @map("previous_tariff_id")
+  previousTariff CoreServiceTariff? @relation("TariffVersion", fields: [previousTariffId], references: [id], onDelete: Restrict)
+  approvalStatus TariffApprovalStatus @default(DRAFT) @map("approval_status")
+  approvedById String? @map("approved_by_id")
+  approvedBy CoreUser? @relation("TariffApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  approvedAt DateTime? @map("approved_at")
+  changeReason String? @db.Text @map("change_reason")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceTariffCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceTariffUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  nextTariffs CoreServiceTariff[] @relation("TariffVersion")
+  components CoreServiceTariffComponent[]
+  @@index([organizationId, serviceId, payerId, effectiveFrom])
+  @@index([unitId, doctorId, serviceClassId])
+  @@index([previousTariffId])
+  @@index([approvalStatus, isActive])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_tariffs")
+}
+
+model CoreTariffComponent {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(100)
+  componentType TariffComponentType @map("component_type")
+  description String? @db.Text
+  isDistributable Boolean @default(false) @map("is_distributable")
+  displayOrder Int @default(0) @map("display_order")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreTariffComponentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreTariffComponentUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  tariffDetails CoreServiceTariffComponent[]
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_tariff_components")
+}
+
+model CoreServiceTariffComponent {
+  id String @id @default(uuid())
+  tariffId String @map("tariff_id")
+  tariff CoreServiceTariff @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  componentId String @map("component_id")
+  component CoreTariffComponent @relation(fields: [componentId], references: [id], onDelete: Restrict)
+  amount Decimal @db.Decimal(14, 2)
+  notes String? @db.Text
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceTariffComponentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceTariffComponentUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([tariffId, componentId])
+  @@index([componentId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_tariff_components")
+}
+
+model CoreServiceExternalMapping {
+  id String @id @default(uuid())
+  serviceId String @map("service_id")
+  service CoreService @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  targetSystem ServiceMappingTarget @map("target_system")
+  codeSystem String @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(100) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  codeVersion String? @db.VarChar(30) @map("code_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ServiceMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("ServiceMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreServiceExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreServiceExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([serviceId, targetSystem, isActive])
+  @@index([targetSystem, codeSystem, externalCode])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_service_external_mappings")
 }
