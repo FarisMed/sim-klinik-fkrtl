@@ -73,6 +73,8 @@ model CoreClinicUnit {
 
   @@index([organizationId, isActive])
 
+  unitLocations CoreUnitLocation[]
+
   @@map("core_clinic_units")
 }
 
@@ -121,6 +123,11 @@ model CoreUser {
 
   organizationsCreated CoreOrganization[] @relation("OrganizationCreator")
   organizationsUpdated CoreOrganization[] @relation("OrganizationUpdater")
+
+  locationsCreated CoreLocation[] @relation("LocationCreator")
+  locationsUpdated CoreLocation[] @relation("LocationUpdater")
+  unitLocationsCreated CoreUnitLocation[] @relation("UnitLocationCreator")
+  unitLocationsUpdated CoreUnitLocation[] @relation("UnitLocationUpdater")
 
   @@map("core_users")
 }
@@ -1246,5 +1253,104 @@ model CoreOrganization {
   @@index([bpjsFacilityCode])
   @@index([createdById])
   @@index([updatedById])
+  locations CoreLocation[]
+
   @@map("core_organizations")
+}
+
+
+// Internal physical classifications; external FHIR mapping is handled separately.
+enum LocationType {
+  SITE
+  BUILDING
+  FLOOR
+  AREA
+  ROOM
+  BED
+  CHAIR
+  STORAGE
+}
+
+enum LocationOperationalStatus {
+  OPERATIONAL
+  MAINTENANCE
+  CLEANING
+  TEMPORARILY_CLOSED
+  OUT_OF_SERVICE
+}
+
+enum LocationIhsSyncStatus {
+  NOT_SYNCED
+  PENDING
+  SYNCED
+  FAILED
+}
+
+// Physical location master; occupancy is derived from operational transactions.
+// Legacy unit location fields remain until controlled reconciliation.
+model CoreLocation {
+  id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization CoreOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  parentId String? @map("parent_id")
+  parent CoreLocation? @relation("LocationHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children CoreLocation[] @relation("LocationHierarchy")
+  code String @db.VarChar(30)
+  name String @db.VarChar(100)
+  description String? @db.Text
+  locationType LocationType @map("location_type")
+  ihsLocationId String? @unique @map("ihs_location_id") @db.VarChar(64)
+  operationalStatus LocationOperationalStatus @default(OPERATIONAL) @map("operational_status")
+  capacity Int?
+  longitude Decimal? @db.Decimal(11, 8)
+  latitude Decimal? @db.Decimal(10, 8)
+  displayOrder Int @default(0) @map("display_order")
+  ihsSyncStatus LocationIhsSyncStatus @default(NOT_SYNCED) @map("ihs_sync_status")
+  ihsSyncedAt DateTime? @map("ihs_synced_at")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("LocationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("LocationUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  unitLocations CoreUnitLocation[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@index([parentId])
+  @@index([locationType, operationalStatus])
+  @@index([ihsSyncStatus])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_locations")
+}
+
+// Eligible unit-location mapping, not a reservation or authorization grant.
+// Same-organization, date and overlap rules require migration/backend enforcement.
+model CoreUnitLocation {
+  id String @id @default(uuid())
+  unitId String @map("unit_id")
+  unit CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  locationId String @map("location_id")
+  location CoreLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  isPrimaryLocation Boolean @default(false) @map("is_primary_location")
+  startDate DateTime @map("start_date") @db.Date
+  endDate DateTime? @map("end_date") @db.Date
+  isActive Boolean @default(true) @map("is_active")
+  notes String? @db.Text
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("UnitLocationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("UnitLocationUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([unitId, isActive])
+  @@index([locationId, isActive])
+  @@index([unitId, locationId, startDate, endDate])
+  @@index([unitId, isPrimaryLocation, startDate, endDate])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_unit_locations")
 }
