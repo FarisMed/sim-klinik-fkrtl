@@ -67,6 +67,12 @@ model CoreClinicUnit {
   @@index([pcareCode])
   @@index([locationIhsId])
 
+  // Nullable until existing units are mapped to the facility organization.
+  organizationId String? @map("organization_id")
+  organization CoreOrganization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, isActive])
+
   @@map("core_clinic_units")
 }
 
@@ -112,6 +118,9 @@ model CoreUser {
   staffAssignmentsGranted CoreStaffUnitAssignment[] @relation("StaffAssignmentAssigner")
   staffAssignmentsCreated CoreStaffUnitAssignment[] @relation("StaffAssignmentCreator")
   staffAssignmentsUpdated CoreStaffUnitAssignment[] @relation("StaffAssignmentUpdater")
+
+  organizationsCreated CoreOrganization[] @relation("OrganizationCreator")
+  organizationsUpdated CoreOrganization[] @relation("OrganizationUpdater")
 
   @@map("core_users")
 }
@@ -1172,4 +1181,70 @@ model CoreStaffUnitAssignment {
   @@index([createdById])
   @@index([updatedById])
   @@map("core_staff_unit_assignments")
+}
+
+
+// Internal classifications, not external FHIR or BPJS reference codes.
+enum OrganizationType {
+  LEGAL_ENTITY
+  HEADQUARTERS
+  FACILITY
+  BRANCH
+  DEPARTMENT
+}
+
+enum FacilityType {
+  PRIMARY_CLINIC
+  SPECIALIST_CLINIC
+  HOSPITAL
+  HEALTH_CENTER
+  LABORATORY
+  PHARMACY
+  OTHER
+}
+
+model CoreOrganization {
+  id String @id @default(uuid())
+  parentId String? @map("parent_id")
+  parent CoreOrganization? @relation("OrganizationHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children CoreOrganization[] @relation("OrganizationHierarchy")
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(150)
+  displayName String? @map("display_name") @db.VarChar(100)
+  organizationType OrganizationType @map("organization_type")
+  facilityType FacilityType? @map("facility_type")
+  kemenkesFacilityCode String? @map("kemenkes_facility_code") @db.VarChar(30)
+  bpjsFacilityCode String? @map("bpjs_facility_code") @db.VarChar(30)
+  ihsOrganizationId String? @unique @map("ihs_organization_id") @db.VarChar(64)
+  npwp String? @db.VarChar(30)
+  operationalLicenseNumber String? @map("operational_license_number") @db.VarChar(100)
+  licenseIssuedDate DateTime? @map("license_issued_date") @db.Date
+  licenseExpiryDate DateTime? @map("license_expiry_date") @db.Date
+  address String? @db.Text
+  provinceCode String? @map("province_code") @db.VarChar(20)
+  regencyCode String? @map("regency_code") @db.VarChar(20)
+  districtCode String? @map("district_code") @db.VarChar(20)
+  villageCode String? @map("village_code") @db.VarChar(20)
+  postalCode String? @map("postal_code") @db.VarChar(10)
+  phone String? @db.VarChar(30)
+  email String? @db.VarChar(254)
+  logoKey String? @map("logo_key") @db.VarChar(255)
+  timezone String @default("Asia/Jakarta") @db.VarChar(50)
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("OrganizationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("OrganizationUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  units CoreClinicUnit[]
+
+  @@index([parentId])
+  @@index([organizationType, isActive])
+  @@index([facilityType])
+  @@index([kemenkesFacilityCode])
+  @@index([bpjsFacilityCode])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_organizations")
 }
