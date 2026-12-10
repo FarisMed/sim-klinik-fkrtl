@@ -80,6 +80,8 @@ model CoreClinicUnit {
   serviceMappings CoreServiceUnit[]
   serviceTariffs CoreServiceTariff[]
 
+  coreUnitExternalMappingRecords CoreUnitExternalMapping[]
+
   @@map("core_clinic_units")
 }
 
@@ -169,6 +171,46 @@ model CoreUser {
   coreServiceExternalMappingCreated CoreServiceExternalMapping[] @relation("CoreServiceExternalMappingCreator")
   coreServiceExternalMappingUpdated CoreServiceExternalMapping[] @relation("CoreServiceExternalMappingUpdater")
 
+  CoreIntegrationSystemCreated CoreIntegrationSystem[] @relation("CoreIntegrationSystemCreator")
+  CoreIntegrationSystemUpdated CoreIntegrationSystem[] @relation("CoreIntegrationSystemUpdater")
+  CoreIntegrationConnectionCreated CoreIntegrationConnection[] @relation("CoreIntegrationConnectionCreator")
+  CoreIntegrationConnectionUpdated CoreIntegrationConnection[] @relation("CoreIntegrationConnectionUpdater")
+  CoreOrganizationExternalMappingVerified CoreOrganizationExternalMapping[] @relation("CoreOrganizationExternalMappingVerifier")
+  CoreOrganizationExternalMappingCreated CoreOrganizationExternalMapping[] @relation("CoreOrganizationExternalMappingCreator")
+  CoreOrganizationExternalMappingUpdated CoreOrganizationExternalMapping[] @relation("CoreOrganizationExternalMappingUpdater")
+  CoreProfessionExternalMappingVerified CoreProfessionExternalMapping[] @relation("CoreProfessionExternalMappingVerifier")
+  CoreProfessionExternalMappingCreated CoreProfessionExternalMapping[] @relation("CoreProfessionExternalMappingCreator")
+  CoreProfessionExternalMappingUpdated CoreProfessionExternalMapping[] @relation("CoreProfessionExternalMappingUpdater")
+  CoreSpecialtyExternalMappingVerified CoreSpecialtyExternalMapping[] @relation("CoreSpecialtyExternalMappingVerifier")
+  CoreSpecialtyExternalMappingCreated CoreSpecialtyExternalMapping[] @relation("CoreSpecialtyExternalMappingCreator")
+  CoreSpecialtyExternalMappingUpdated CoreSpecialtyExternalMapping[] @relation("CoreSpecialtyExternalMappingUpdater")
+  CoreStaffExternalMappingVerified CoreStaffExternalMapping[] @relation("CoreStaffExternalMappingVerifier")
+  CoreStaffExternalMappingCreated CoreStaffExternalMapping[] @relation("CoreStaffExternalMappingCreator")
+  CoreStaffExternalMappingUpdated CoreStaffExternalMapping[] @relation("CoreStaffExternalMappingUpdater")
+  CoreDoctorExternalMappingVerified CoreDoctorExternalMapping[] @relation("CoreDoctorExternalMappingVerifier")
+  CoreDoctorExternalMappingCreated CoreDoctorExternalMapping[] @relation("CoreDoctorExternalMappingCreator")
+  CoreDoctorExternalMappingUpdated CoreDoctorExternalMapping[] @relation("CoreDoctorExternalMappingUpdater")
+  CoreUnitExternalMappingVerified CoreUnitExternalMapping[] @relation("CoreUnitExternalMappingVerifier")
+  CoreUnitExternalMappingCreated CoreUnitExternalMapping[] @relation("CoreUnitExternalMappingCreator")
+  CoreUnitExternalMappingUpdated CoreUnitExternalMapping[] @relation("CoreUnitExternalMappingUpdater")
+  CoreLocationExternalMappingVerified CoreLocationExternalMapping[] @relation("CoreLocationExternalMappingVerifier")
+  CoreLocationExternalMappingCreated CoreLocationExternalMapping[] @relation("CoreLocationExternalMappingCreator")
+  CoreLocationExternalMappingUpdated CoreLocationExternalMapping[] @relation("CoreLocationExternalMappingUpdater")
+  CorePayerExternalMappingVerified CorePayerExternalMapping[] @relation("CorePayerExternalMappingVerifier")
+  CorePayerExternalMappingCreated CorePayerExternalMapping[] @relation("CorePayerExternalMappingCreator")
+  CorePayerExternalMappingUpdated CorePayerExternalMapping[] @relation("CorePayerExternalMappingUpdater")
+  CoreScheduleExternalMappingVerified CoreScheduleExternalMapping[] @relation("CoreScheduleExternalMappingVerifier")
+  CoreScheduleExternalMappingCreated CoreScheduleExternalMapping[] @relation("CoreScheduleExternalMappingCreator")
+  CoreScheduleExternalMappingUpdated CoreScheduleExternalMapping[] @relation("CoreScheduleExternalMappingUpdater")
+  CoreTerminologySystemCreated CoreTerminologySystem[] @relation("CoreTerminologySystemCreator")
+  CoreTerminologySystemUpdated CoreTerminologySystem[] @relation("CoreTerminologySystemUpdater")
+  CoreTerminologyCodeCreated CoreTerminologyCode[] @relation("CoreTerminologyCodeCreator")
+  CoreTerminologyCodeUpdated CoreTerminologyCode[] @relation("CoreTerminologyCodeUpdater")
+  CoreMedicineExternalMappingVerified CoreMedicineExternalMapping[] @relation("CoreMedicineExternalMappingVerifier")
+  CoreMedicineExternalMappingCreated CoreMedicineExternalMapping[] @relation("CoreMedicineExternalMappingCreator")
+  CoreMedicineExternalMappingUpdated CoreMedicineExternalMapping[] @relation("CoreMedicineExternalMappingUpdater")
+  masterSyncLogsTriggered IntMasterSyncLog[] @relation("MasterSyncTrigger")
+
   @@map("core_users")
 }
 
@@ -207,6 +249,8 @@ model CoreProfession {
   specialties   CoreSpecialty[]
 
   @@index([category, isActive])
+  coreProfessionExternalMappingRecords CoreProfessionExternalMapping[]
+
   @@map("core_professions")
 }
 
@@ -243,6 +287,8 @@ model CoreSpecialty {
   doctors CoreDoctor[]
 
   @@index([professionId, isActive])
+  coreSpecialtyExternalMappingRecords CoreSpecialtyExternalMapping[]
+
   @@map("core_specialties")
 }
 
@@ -291,6 +337,8 @@ model CoreDoctor {
   actualSessions RegClinicSession[]
 
   serviceTariffs CoreServiceTariff[]
+
+  coreDoctorExternalMappingRecords CoreDoctorExternalMapping[]
 
   @@map("core_doctors")
 }
@@ -401,6 +449,8 @@ model CoreStaffProfile {
 
   scheduleAssistances CoreDoctorScheduleAssistant[]
   sessionAssistances RegClinicSessionAssistant[]
+
+  coreStaffExternalMappingRecords CoreStaffExternalMapping[]
 
   @@map("core_staff_profiles")
 }
@@ -830,6 +880,8 @@ model PhaMedicine {
   prescriptionItems PhaPrescriptionItem[]
 
   @@index([name])
+  coreMedicineExternalMappingRecords CoreMedicineExternalMapping[]
+
   @@map("pha_medicines")
 }
 
@@ -1019,6 +1071,9 @@ model BpjsSepRecord {
 
   @@index([registrationId])
   @@index([noKartu])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+
   @@map("bpjs_sep_records")
 }
 
@@ -1041,6 +1096,10 @@ model BpjsQueueTask {
   @@unique([kodeBooking, taskId], map: "bpjs_queue_tasks_booking_task_key")
   @@index([registrationId, taskId])
   @@index([kodeBooking])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  correlationId String? @db.VarChar(100) @map("correlation_id")
+
   @@map("bpjs_queue_tasks")
 }
 
@@ -1061,6 +1120,11 @@ model IntOutboxEvent {
   @@index([status, nextRetryAt], map: "idx_outbox_poll")
   @@index([targetSystem, createdAt])
   @@index([aggregateType, aggregateId])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  correlationId String? @db.VarChar(100) @map("correlation_id")
+  idempotencyKey String? @db.VarChar(150) @map("idempotency_key")
+
   @@map("int_outbox_events")
 }
 
@@ -1074,6 +1138,12 @@ model IntSsMapping {
 
   @@unique([localResourceType, localResourceId], map: "idx_ss_mapping_local")
   @@index([syncedAt])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  resourceVersion String? @db.VarChar(100) @map("resource_version")
+  lastVerifiedAt DateTime? @map("last_verified_at")
+  syncStatus ExternalMappingSyncStatus? @map("sync_status")
+
   @@map("int_ss_mappings")
 }
 
@@ -1093,6 +1163,11 @@ model BpjsBridgeLog {
   createdAt       DateTime @default(now()) @map("created_at")
 
   @@index([serviceType, createdAt])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  correlationId String? @db.VarChar(100) @map("correlation_id")
+  httpStatusCode Int? @map("http_status_code")
+
   @@map("bpjs_bridge_logs")
 }
 
@@ -1337,6 +1412,9 @@ model CoreOrganization {
 
   serviceTariffs CoreServiceTariff[]
 
+  coreIntegrationConnectionRecords CoreIntegrationConnection[]
+  coreOrganizationExternalMappingRecords CoreOrganizationExternalMapping[]
+
   @@map("core_organizations")
 }
 
@@ -1408,6 +1486,8 @@ model CoreLocation {
   doctorSchedules CoreDoctorSchedule[]
   replacementScheduleExceptions CoreDoctorScheduleException[]
   actualSessions RegClinicSession[]
+
+  coreLocationExternalMappingRecords CoreLocationExternalMapping[]
 
   @@map("core_locations")
 }
@@ -1548,6 +1628,8 @@ model CoreDoctorSchedule {
   @@index([bpjsScheduleCode])
   @@index([createdById])
   @@index([updatedById])
+  coreScheduleExternalMappingRecords CoreScheduleExternalMapping[]
+
   @@map("core_doctor_schedules")
 }
 
@@ -1815,6 +1897,8 @@ model CorePayer {
   @@index([payerType, isActive])
   @@index([createdById])
   @@index([updatedById])
+  corePayerExternalMappingRecords CorePayerExternalMapping[]
+
   @@map("core_payers")
 }
 
@@ -1955,5 +2039,619 @@ model CoreServiceExternalMapping {
   @@index([targetSystem, codeSystem, externalCode])
   @@index([createdById])
   @@index([updatedById])
+  connectionId String? @map("connection_id")
+  connection CoreIntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  terminologyCodeId String? @map("terminology_code_id")
+  terminologyCode CoreTerminologyCode? @relation(fields: [terminologyCodeId], references: [id], onDelete: Restrict)
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+
   @@map("core_service_external_mappings")
+}
+
+// WP08: target mappings are not runtime-authoritative until verified backfill and cutover.
+// Connection configuration is non-secret only: provider/org identifiers, endpoint metadata,
+// SEP logo and QR signing configuration references. All credentials (consumer/client IDs,
+// secrets, user keys, referral keys, signing keys) resolve through credentialSecretRef.
+// Separate connections per service and environment; no live calls from schema alone.
+// Existing FHIR uniqueness and BPJS defaults retained pending caller reconciliation.
+enum IntegrationType {
+  REST_API
+  FHIR_API
+  SOAP_API
+  FILE_EXCHANGE
+  MANUAL
+  OTHER
+}
+enum IntegrationEnvironment {
+  SANDBOX
+  STAGING
+  PRODUCTION
+}
+enum IntegrationAuthenticationType {
+  NONE
+  API_KEY
+  BASIC_AUTH
+  OAUTH2
+  HMAC
+  CUSTOM
+}
+enum IntegrationConnectionStatus {
+  NOT_CONFIGURED
+  NOT_VERIFIED
+  CONNECTED
+  DEGRADED
+  DISCONNECTED
+  DISABLED
+}
+enum ExternalMappingVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+enum ExternalMappingSyncStatus {
+  NOT_SYNCED
+  PENDING
+  SYNCED
+  FAILED
+  OUTDATED
+}
+enum ScheduleReconciliationStatus {
+  NOT_CHECKED
+  MATCHED
+  MISMATCHED
+  EXTERNAL_NOT_FOUND
+  LOCAL_NOT_FOUND
+}
+enum MedicineExternalProductLevel {
+  INGREDIENT
+  GENERIC_PRODUCT
+  BRANDED_PRODUCT
+  PACKAGED_PRODUCT
+  OTHER
+}
+enum MasterSyncOperation {
+  FETCH
+  CREATE
+  UPDATE
+  VERIFY
+  RECONCILE
+  DELETE
+  OTHER
+}
+enum MasterSyncDirection {
+  INBOUND
+  OUTBOUND
+}
+enum MasterSyncStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+model CoreIntegrationSystem {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(150)
+  provider String @db.VarChar(100)
+  integrationType IntegrationType @map("integration_type")
+  description String? @db.Text
+  apiVersion String? @db.VarChar(30) @map("api_version")
+  documentationUrl String? @db.VarChar(500) @map("documentation_url")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreIntegrationSystemCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreIntegrationSystemUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  coreIntegrationConnectionRecords CoreIntegrationConnection[]
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_integration_systems")
+}
+
+model CoreIntegrationConnection {
+  id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization CoreOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  integrationSystemId String @map("integration_system_id")
+  integrationSystem CoreIntegrationSystem @relation(fields: [integrationSystemId], references: [id], onDelete: Restrict)
+  connectionCode String @unique @db.VarChar(50) @map("connection_code")
+  connectionName String @db.VarChar(150) @map("connection_name")
+  environment IntegrationEnvironment
+  baseUrl String @db.VarChar(500) @map("base_url")
+  authenticationType IntegrationAuthenticationType @map("authentication_type")
+  credentialSecretRef String? @db.VarChar(255) @map("credential_secret_ref")
+  configuration Json?
+  timeoutSeconds Int @default(30) @map("timeout_seconds")
+  maxRetryAttempts Int @default(3) @map("max_retry_attempts")
+  connectionStatus IntegrationConnectionStatus @default(NOT_CONFIGURED) @map("connection_status")
+  lastHealthCheckAt DateTime? @map("last_health_check_at")
+  lastSuccessAt DateTime? @map("last_success_at")
+  lastFailureAt DateTime? @map("last_failure_at")
+  isActive Boolean @default(false) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreIntegrationConnectionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreIntegrationConnectionUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  coreOrganizationExternalMappingRecords CoreOrganizationExternalMapping[]
+  coreProfessionExternalMappingRecords CoreProfessionExternalMapping[]
+  coreSpecialtyExternalMappingRecords CoreSpecialtyExternalMapping[]
+  coreStaffExternalMappingRecords CoreStaffExternalMapping[]
+  coreDoctorExternalMappingRecords CoreDoctorExternalMapping[]
+  coreUnitExternalMappingRecords CoreUnitExternalMapping[]
+  coreLocationExternalMappingRecords CoreLocationExternalMapping[]
+  corePayerExternalMappingRecords CorePayerExternalMapping[]
+  coreScheduleExternalMappingRecords CoreScheduleExternalMapping[]
+  coreMedicineExternalMappingRecords CoreMedicineExternalMapping[]
+  intMasterSyncLogRecords IntMasterSyncLog[]
+  coreServiceExternalMappingRecords CoreServiceExternalMapping[]
+  intSsMappingRecords IntSsMapping[]
+  intOutboxEventRecords IntOutboxEvent[]
+  bpjsBridgeLogRecords BpjsBridgeLog[]
+  bpjsSepRecordRecords BpjsSepRecord[]
+  bpjsQueueTaskRecords BpjsQueueTask[]
+  @@index([organizationId, integrationSystemId, environment])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_integration_connections")
+}
+
+model CoreOrganizationExternalMapping {
+  id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization CoreOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreOrganizationExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreOrganizationExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreOrganizationExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_organization_external_mappings")
+}
+
+model CoreProfessionExternalMapping {
+  id String @id @default(uuid())
+  professionId String @map("profession_id")
+  profession CoreProfession @relation(fields: [professionId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreProfessionExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreProfessionExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreProfessionExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([professionId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_profession_external_mappings")
+}
+
+model CoreSpecialtyExternalMapping {
+  id String @id @default(uuid())
+  specialtyId String @map("specialty_id")
+  specialty CoreSpecialty @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreSpecialtyExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreSpecialtyExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreSpecialtyExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([specialtyId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_specialty_external_mappings")
+}
+
+model CoreStaffExternalMapping {
+  id String @id @default(uuid())
+  staffProfileId String @map("staff_profile_id")
+  staffProfile CoreStaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreStaffExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreStaffExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreStaffExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([staffProfileId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_staff_external_mappings")
+}
+
+model CoreDoctorExternalMapping {
+  id String @id @default(uuid())
+  doctorId String @map("doctor_id")
+  doctor CoreDoctor @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreDoctorExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreDoctorExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreDoctorExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([doctorId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_doctor_external_mappings")
+}
+
+model CoreUnitExternalMapping {
+  id String @id @default(uuid())
+  unitId String @map("unit_id")
+  unit CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreUnitExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreUnitExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreUnitExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([unitId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_unit_external_mappings")
+}
+
+model CoreLocationExternalMapping {
+  id String @id @default(uuid())
+  locationId String @map("location_id")
+  location CoreLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreLocationExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreLocationExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreLocationExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([locationId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_location_external_mappings")
+}
+
+model CorePayerExternalMapping {
+  id String @id @default(uuid())
+  payerId String @map("payer_id")
+  payer CorePayer @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CorePayerExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CorePayerExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CorePayerExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([payerId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_payer_external_mappings")
+}
+
+model CoreScheduleExternalMapping {
+  id String @id @default(uuid())
+  scheduleId String @map("schedule_id")
+  schedule CoreDoctorSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreScheduleExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  externalSchedulePayload Json? @map("external_schedule_payload")
+  lastReconciledAt DateTime? @map("last_reconciled_at")
+  reconciliationStatus ScheduleReconciliationStatus @default(NOT_CHECKED) @map("reconciliation_status")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreScheduleExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreScheduleExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([scheduleId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_schedule_external_mappings")
+}
+
+model CoreTerminologySystem {
+  id String @id @default(uuid())
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(150)
+  canonicalUri String @db.VarChar(255) @map("canonical_uri")
+  version String? @db.VarChar(50)
+  publisher String? @db.VarChar(150)
+  description String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreTerminologySystemCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreTerminologySystemUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  coreTerminologyCodeRecords CoreTerminologyCode[]
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_terminology_systems")
+}
+
+model CoreTerminologyCode {
+  id String @id @default(uuid())
+  terminologySystemId String @map("terminology_system_id")
+  terminologySystem CoreTerminologySystem @relation(fields: [terminologySystemId], references: [id], onDelete: Restrict)
+  parentId String? @map("parent_id")
+  parent CoreTerminologyCode? @relation("TerminologyHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  code String @db.VarChar(100)
+  display String @db.VarChar(500)
+  displayId String? @db.VarChar(500) @map("display_id")
+  description String? @db.Text
+  searchKeywords String? @db.Text @map("search_keywords")
+  version String @default("") @db.VarChar(50)
+  effectiveFrom DateTime? @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  isSelectable Boolean @default(true) @map("is_selectable")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreTerminologyCodeCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreTerminologyCodeUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  children CoreTerminologyCode[] @relation("TerminologyHierarchy")
+  coreMedicineExternalMappingRecords CoreMedicineExternalMapping[]
+  coreServiceExternalMappingRecords CoreServiceExternalMapping[]
+  @@unique([terminologySystemId, code, version])
+  @@index([parentId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_terminology_codes")
+}
+
+model CoreMedicineExternalMapping {
+  id String @id @default(uuid())
+  medicineId String @map("medicine_id")
+  medicine PhaMedicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  mappingType String @db.VarChar(50) @map("mapping_type")
+  codeSystem String? @db.VarChar(255) @map("code_system")
+  externalCode String @db.VarChar(150) @map("external_code")
+  externalDisplay String? @db.VarChar(255) @map("external_display")
+  externalVersion String? @db.VarChar(50) @map("external_version")
+  effectiveFrom DateTime @db.Date @map("effective_from")
+  effectiveUntil DateTime? @db.Date @map("effective_until")
+  verificationStatus ExternalMappingVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedById String? @map("verified_by_id")
+  verifiedBy CoreUser? @relation("CoreMedicineExternalMappingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  verifiedAt DateTime? @map("verified_at")
+  syncStatus ExternalMappingSyncStatus @default(NOT_SYNCED) @map("sync_status")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  terminologyCodeId String? @map("terminology_code_id")
+  terminologyCode CoreTerminologyCode? @relation(fields: [terminologyCodeId], references: [id], onDelete: Restrict)
+  productLevel MedicineExternalProductLevel @map("product_level")
+  manufacturerName String? @db.VarChar(150) @map("manufacturer_name")
+  strengthDisplay String? @db.VarChar(100) @map("strength_display")
+  dosageFormDisplay String? @db.VarChar(100) @map("dosage_form_display")
+  packageDisplay String? @db.VarChar(100) @map("package_display")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("CoreMedicineExternalMappingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("CoreMedicineExternalMappingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([medicineId, connectionId, mappingType, isActive])
+  @@index([connectionId, mappingType, externalCode])
+  @@index([verifiedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_medicine_external_mappings")
+}
+
+model IntMasterSyncLog {
+  id String @id @default(uuid())
+  connectionId String @map("connection_id")
+  connection CoreIntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  entityType String @db.VarChar(50) @map("entity_type")
+  entityId String? @map("entity_id")
+  operation MasterSyncOperation
+  direction MasterSyncDirection
+  correlationId String @db.VarChar(100) @map("correlation_id")
+  idempotencyKey String? @db.VarChar(150) @map("idempotency_key")
+  status MasterSyncStatus @default(PENDING)
+  httpStatusCode Int? @map("http_status_code")
+  externalResponseCode String? @db.VarChar(50) @map("external_response_code")
+  errorCode String? @db.VarChar(100) @map("error_code")
+  errorMessage String? @db.Text @map("error_message")
+  attemptNumber Int @default(1) @map("attempt_number")
+  durationMs Int? @map("duration_ms")
+  startedAt DateTime @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  nextRetryAt DateTime? @map("next_retry_at")
+  triggeredById String? @map("triggered_by_id")
+  triggeredBy CoreUser? @relation("MasterSyncTrigger", fields: [triggeredById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([connectionId, createdAt])
+  @@index([correlationId])
+  @@index([entityType, entityId])
+  @@map("int_master_sync_logs")
 }
