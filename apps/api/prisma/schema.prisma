@@ -139,8 +139,53 @@ model CoreSpecialty {
   createdAt           DateTime       @default(now()) @map("created_at")
   updatedAt           DateTime       @updatedAt @map("updated_at")
 
+  doctors CoreDoctor[]
+
   @@index([professionId, isActive])
   @@map("core_specialties")
+}
+
+enum DoctorType {
+  GENERAL
+  DENTIST
+  SPECIALIST
+  SUBSPECIALIST
+  DENTAL_SPECIALIST
+  DENTAL_SUBSPECIALIST
+}
+
+enum DoctorPracticeStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  INACTIVE
+}
+
+/// Canonical doctor profile. Identity and IHS belong to CoreStaffProfile.
+/// Legacy doctor fields on staff/user remain only for transition.
+model CoreDoctor {
+  id                String               @id @default(uuid())
+  staffProfileId    String               @unique @map("staff_profile_id")
+  staffProfile      CoreStaffProfile     @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  specialtyId       String               @map("specialty_id")
+  specialty         CoreSpecialty        @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  code              String               @unique @db.VarChar(20)
+  doctorType        DoctorType           @map("doctor_type")
+  bpjsDoctorCode    String?              @map("bpjs_doctor_code") @db.VarChar(30)
+  pcareDoctorCode   String?              @map("pcare_doctor_code") @db.VarChar(30)
+  bpjsVerifiedAt    DateTime?            @map("bpjs_verified_at")
+  signatureKey      String?              @map("signature_key") @db.VarChar(255)
+  stampKey          String?              @map("stamp_key") @db.VarChar(255)
+  practiceStatus    DoctorPracticeStatus @default(INACTIVE) @map("practice_status")
+  isActive          Boolean              @default(true) @map("is_active")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+
+  @@index([specialtyId])
+  @@index([bpjsDoctorCode])
+  @@index([pcareDoctorCode])
+  @@index([practiceStatus, isActive])
+  @@map("core_doctors")
 }
 
 model CoreStaffProfile {
@@ -178,6 +223,8 @@ model CoreStaffProfile {
   isActive          Boolean  @default(true) @map("is_active")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
+
+  doctor CoreDoctor?
 
   @@index([professionId])
   @@index([positionId])
