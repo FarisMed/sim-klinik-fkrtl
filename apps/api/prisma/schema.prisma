@@ -87,6 +87,62 @@ model CoreMasterRecord {
   @@map("core_master_records")
 }
 
+enum ProfessionCategory {
+  MEDICAL
+  HEALTHCARE
+  NON_MEDICAL
+}
+
+model CoreProfession {
+  id            String             @id @default(uuid())
+  code          String             @unique @db.VarChar(20)
+  name          String             @db.VarChar(100)
+  category      ProfessionCategory
+  requiresStr   Boolean            @default(false) @map("requires_str")
+  requiresSip   Boolean            @default(false) @map("requires_sip")
+  requiresIhs   Boolean            @default(false) @map("requires_ihs")
+  isActive      Boolean            @default(true) @map("is_active")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  staffProfiles CoreStaffProfile[]
+  specialties   CoreSpecialty[]
+
+  @@index([category, isActive])
+  @@map("core_professions")
+}
+
+model CorePosition {
+  id            String             @id @default(uuid())
+  code          String             @unique @db.VarChar(20)
+  name          String             @db.VarChar(100)
+  description   String?            @db.Text
+  isActive      Boolean            @default(true) @map("is_active")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  staffProfiles CoreStaffProfile[]
+
+  @@map("core_positions")
+}
+
+model CoreSpecialty {
+  id                  String         @id @default(uuid())
+  code                String         @unique @db.VarChar(20)
+  name                String         @db.VarChar(100)
+  title               String?        @db.VarChar(30)
+  professionId        String         @map("profession_id")
+  profession          CoreProfession @relation(fields: [professionId], references: [id], onDelete: Restrict)
+  bpjsCode            String?        @map("bpjs_code") @db.VarChar(20)
+  pcareCode           String?        @map("pcare_code") @db.VarChar(20)
+  satusehatCode       String?        @map("satusehat_code") @db.VarChar(50)
+  satusehatCodeSystem String?        @map("satusehat_code_system") @db.VarChar(255)
+  isActive            Boolean        @default(true) @map("is_active")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+
+  @@index([professionId, isActive])
+  @@map("core_specialties")
+}
+
 model CoreStaffProfile {
   id                String   @id @default(uuid())
   userId            String?  @unique @map("user_id")
@@ -107,6 +163,10 @@ model CoreStaffProfile {
   employmentType    String?  @map("employment_type")
   joinedAt          DateTime? @db.Date @map("joined_at")
   profession        String
+  professionId      String? @map("profession_id")
+  professionRef     CoreProfession? @relation(fields: [professionId], references: [id], onDelete: Restrict)
+  positionId        String? @map("position_id")
+  position          CorePosition? @relation(fields: [positionId], references: [id], onDelete: Restrict)
   specialty         String?
   nik               String?  @unique
   strNumber         String?  @map("str_number")
@@ -119,6 +179,8 @@ model CoreStaffProfile {
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
 
+  @@index([professionId])
+  @@index([positionId])
   @@map("core_staff_profiles")
 }
 
