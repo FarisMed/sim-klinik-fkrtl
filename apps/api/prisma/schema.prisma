@@ -75,6 +75,8 @@ model CoreClinicUnit {
 
   unitLocations CoreUnitLocation[]
 
+  doctorUnits CoreDoctorUnit[]
+
   @@map("core_clinic_units")
 }
 
@@ -128,6 +130,20 @@ model CoreUser {
   locationsUpdated CoreLocation[] @relation("LocationUpdater")
   unitLocationsCreated CoreUnitLocation[] @relation("UnitLocationCreator")
   unitLocationsUpdated CoreUnitLocation[] @relation("UnitLocationUpdater")
+
+  doctorUnitCreated CoreDoctorUnit[] @relation("DoctorUnitCreator")
+  doctorUnitUpdated CoreDoctorUnit[] @relation("DoctorUnitUpdater")
+  doctorScheduleCreated CoreDoctorSchedule[] @relation("DoctorScheduleCreator")
+  doctorScheduleUpdated CoreDoctorSchedule[] @relation("DoctorScheduleUpdater")
+  doctorScheduleAssistantCreated CoreDoctorScheduleAssistant[] @relation("DoctorScheduleAssistantCreator")
+  doctorScheduleAssistantUpdated CoreDoctorScheduleAssistant[] @relation("DoctorScheduleAssistantUpdater")
+  doctorScheduleExceptionCreated CoreDoctorScheduleException[] @relation("DoctorScheduleExceptionCreator")
+  doctorScheduleExceptionUpdated CoreDoctorScheduleException[] @relation("DoctorScheduleExceptionUpdater")
+  clinicSessionAssistantCreated RegClinicSessionAssistant[] @relation("ClinicSessionAssistantCreator")
+  clinicSessionAssistantUpdated RegClinicSessionAssistant[] @relation("ClinicSessionAssistantUpdater")
+  scheduleExceptionsApproved CoreDoctorScheduleException[] @relation("ScheduleExceptionApprover")
+  clinicSessionsOpened RegClinicSession[] @relation("ClinicSessionOpener")
+  clinicSessionsClosed RegClinicSession[] @relation("ClinicSessionCloser")
 
   @@map("core_users")
 }
@@ -246,6 +262,10 @@ model CoreDoctor {
   @@index([bpjsDoctorCode])
   @@index([pcareDoctorCode])
   @@index([practiceStatus, isActive])
+  practiceUnits CoreDoctorUnit[]
+  scheduleExceptions CoreDoctorScheduleException[]
+  actualSessions RegClinicSession[]
+
   @@map("core_doctors")
 }
 
@@ -304,6 +324,8 @@ model CoreProfessionalLicense {
   @@index([verificationStatus])
   @@index([verifiedById])
   @@index([previousLicenseId])
+  doctorUnits CoreDoctorUnit[]
+
   @@map("core_professional_licenses")
 }
 
@@ -350,6 +372,9 @@ model CoreStaffProfile {
   @@index([professionId])
   @@index([positionId])
   unitWorkAssignments CoreStaffUnitAssignment[]
+
+  scheduleAssistances CoreDoctorScheduleAssistant[]
+  sessionAssistances RegClinicSessionAssistant[]
 
   @@map("core_staff_profiles")
 }
@@ -578,6 +603,35 @@ model RegClinicSession {
 
   @@unique([practitionerId, sessionDate, startsAt])
   @@index([polyclinicId, sessionDate])
+  // Transitional nullable fields; legacy practitioner, date, time and capacity remain authoritative until cutover.
+  scheduleId String? @map("schedule_id")
+  schedule CoreDoctorSchedule? @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  exceptionId String? @map("exception_id")
+  exception CoreDoctorScheduleException? @relation(fields: [exceptionId], references: [id], onDelete: Restrict)
+  doctorUnitId String? @map("doctor_unit_id")
+  doctorUnit CoreDoctorUnit? @relation(fields: [doctorUnitId], references: [id], onDelete: Restrict)
+  doctorId String? @map("doctor_id")
+  doctor CoreDoctor? @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  locationId String? @map("location_id")
+  location CoreLocation? @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  quotaJkn Int? @map("quota_jkn")
+  quotaNonJkn Int? @map("quota_non_jkn")
+  quotaTotal Int? @map("quota_total")
+  estimatedMinutesPerPatient Int? @map("estimated_minutes_per_patient")
+  sessionStatus ClinicSessionStatus? @map("session_status")
+  openedAt DateTime? @map("opened_at")
+  closedAt DateTime? @map("closed_at")
+  openedById String? @map("opened_by_id")
+  openedBy CoreUser? @relation("ClinicSessionOpener", fields: [openedById], references: [id], onDelete: Restrict)
+  closedById String? @map("closed_by_id")
+  closedBy CoreUser? @relation("ClinicSessionCloser", fields: [closedById], references: [id], onDelete: Restrict)
+  assistants RegClinicSessionAssistant[]
+  @@index([scheduleId, sessionDate])
+  @@index([exceptionId])
+  @@index([doctorUnitId, sessionDate])
+  @@index([doctorId, sessionDate])
+  @@index([locationId, sessionDate])
+
   @@map("reg_clinic_sessions")
 }
 
@@ -1323,6 +1377,10 @@ model CoreLocation {
   @@index([ihsSyncStatus])
   @@index([createdById])
   @@index([updatedById])
+  doctorSchedules CoreDoctorSchedule[]
+  replacementScheduleExceptions CoreDoctorScheduleException[]
+  actualSessions RegClinicSession[]
+
   @@map("core_locations")
 }
 
@@ -1353,4 +1411,207 @@ model CoreUnitLocation {
   @@index([createdById])
   @@index([updatedById])
   @@map("core_unit_locations")
+}
+
+
+enum ScheduleBpjsSyncStatus {
+  NOT_SYNCED
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum DoctorScheduleExceptionType {
+  CANCELLED
+  TIME_CHANGE
+  LOCATION_CHANGE
+  SUBSTITUTE_DOCTOR
+  QUOTA_CHANGE
+  ADDITIONAL_SESSION
+}
+
+enum ScheduleExceptionApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ClinicSessionStatus {
+  PLANNED
+  OPEN
+  CLOSED
+  CANCELLED
+}
+
+// Clinical assignment is not an application permission grant.
+model CoreDoctorUnit {
+  id String @id @default(uuid())
+  doctorId String @map("doctor_id")
+  doctor CoreDoctor @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  unitId String @map("unit_id")
+  unit CoreClinicUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  practiceLicenseId String? @map("practice_license_id")
+  practiceLicense CoreProfessionalLicense? @relation(fields: [practiceLicenseId], references: [id], onDelete: Restrict)
+  isPrimaryUnit Boolean @default(false) @map("is_primary_unit")
+  acceptsJkn Boolean @default(false) @map("accepts_jkn")
+  acceptsNonJkn Boolean @default(true) @map("accepts_non_jkn")
+  startDate DateTime @map("start_date") @db.Date
+  endDate DateTime? @map("end_date") @db.Date
+  assignmentLetterNumber String? @map("assignment_letter_number") @db.VarChar(100)
+  assignmentDocumentKey String? @map("assignment_document_key") @db.VarChar(255)
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("DoctorUnitCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("DoctorUnitUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  schedules CoreDoctorSchedule[]
+  replacementExceptions CoreDoctorScheduleException[]
+  actualSessions RegClinicSession[]
+  @@index([doctorId, isActive])
+  @@index([unitId, isActive])
+  @@index([doctorId, unitId, startDate, endDate])
+  @@index([practiceLicenseId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_doctor_units")
+}
+
+// ISO weekday 1-7, local facility time, same-day intervals.
+// Null quota = no administrative limit; zero = no admission for that category.
+model CoreDoctorSchedule {
+  id String @id @default(uuid())
+  doctorUnitId String @map("doctor_unit_id")
+  doctorUnit CoreDoctorUnit @relation(fields: [doctorUnitId], references: [id], onDelete: Restrict)
+  locationId String? @map("location_id")
+  location CoreLocation? @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  dayOfWeek Int @map("day_of_week") @db.SmallInt
+  sessionLabel String? @map("session_label") @db.VarChar(30)
+  startTime DateTime @map("start_time") @db.Time(0)
+  endTime DateTime @map("end_time") @db.Time(0)
+  quotaNonJkn Int? @map("quota_non_jkn")
+  quotaJkn Int @default(0) @map("quota_jkn")
+  quotaTotal Int? @map("quota_total")
+  estimatedMinutesPerPatient Int @default(15) @map("estimated_minutes_per_patient")
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  effectiveUntil DateTime? @map("effective_until") @db.Date
+  bpjsScheduleCode String? @map("bpjs_schedule_code") @db.VarChar(50)
+  bpjsSyncStatus ScheduleBpjsSyncStatus @default(NOT_SYNCED) @map("bpjs_sync_status")
+  bpjsSyncedAt DateTime? @map("bpjs_synced_at")
+  onlineBookingEnabled Boolean @default(false) @map("online_booking_enabled")
+  notes String? @db.Text
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("DoctorScheduleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("DoctorScheduleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  assistants CoreDoctorScheduleAssistant[]
+  exceptions CoreDoctorScheduleException[]
+  actualSessions RegClinicSession[]
+  @@index([doctorUnitId, dayOfWeek, isActive])
+  @@index([locationId, dayOfWeek])
+  @@index([effectiveFrom, effectiveUntil])
+  @@index([bpjsSyncStatus])
+  @@index([bpjsScheduleCode])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_doctor_schedules")
+}
+
+model CoreDoctorScheduleAssistant {
+  id String @id @default(uuid())
+  scheduleId String @map("schedule_id")
+  schedule CoreDoctorSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  staffProfileId String @map("staff_profile_id")
+  staffProfile CoreStaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  assistantRole String @map("assistant_role") @db.VarChar(50)
+  isPrimaryAssistant Boolean @default(false) @map("is_primary_assistant")
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  effectiveUntil DateTime? @map("effective_until") @db.Date
+  isActive Boolean @default(true) @map("is_active")
+  notes String? @db.Text
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("DoctorScheduleAssistantCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("DoctorScheduleAssistantUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@index([scheduleId, isActive])
+  @@index([staffProfileId, effectiveFrom, effectiveUntil])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_doctor_schedule_assistants")
+}
+
+// Only approved exceptions affect sessions. Null schedule for all-day cancellation
+// or additional session; type-specific requirements and precedence enforced later.
+model CoreDoctorScheduleException {
+  id String @id @default(uuid())
+  doctorId String @map("doctor_id")
+  doctor CoreDoctor @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  scheduleId String? @map("schedule_id")
+  schedule CoreDoctorSchedule? @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  exceptionType DoctorScheduleExceptionType @map("exception_type")
+  exceptionDate DateTime @map("exception_date") @db.Date
+  replacementDoctorUnitId String? @map("replacement_doctor_unit_id")
+  replacementDoctorUnit CoreDoctorUnit? @relation(fields: [replacementDoctorUnitId], references: [id], onDelete: Restrict)
+  replacementLocationId String? @map("replacement_location_id")
+  replacementLocation CoreLocation? @relation(fields: [replacementLocationId], references: [id], onDelete: Restrict)
+  replacementStartTime DateTime? @map("replacement_start_time") @db.Time(0)
+  replacementEndTime DateTime? @map("replacement_end_time") @db.Time(0)
+  replacementQuotaJkn Int? @map("replacement_quota_jkn")
+  replacementQuotaNonJkn Int? @map("replacement_quota_non_jkn")
+  replacementQuotaTotal Int? @map("replacement_quota_total")
+  reason String @db.Text
+  approvalStatus ScheduleExceptionApprovalStatus @default(PENDING) @map("approval_status")
+  approvedById String? @map("approved_by_id")
+  approvedBy CoreUser? @relation("ScheduleExceptionApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  approvedAt DateTime? @map("approved_at")
+  bpjsSyncStatus ScheduleBpjsSyncStatus @default(NOT_SYNCED) @map("bpjs_sync_status")
+  bpjsSyncedAt DateTime? @map("bpjs_synced_at")
+  isActive Boolean @default(true) @map("is_active")
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("DoctorScheduleExceptionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("DoctorScheduleExceptionUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  actualSessions RegClinicSession[]
+  @@index([doctorId, exceptionDate, approvalStatus])
+  @@index([scheduleId, exceptionDate])
+  @@index([replacementDoctorUnitId])
+  @@index([replacementLocationId])
+  @@index([approvedById])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("core_doctor_schedule_exceptions")
+}
+
+// Actual assistant roster; independent of recurring schedule changes.
+model RegClinicSessionAssistant {
+  id String @id @default(uuid())
+  sessionId String @map("session_id")
+  session RegClinicSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  staffProfileId String @map("staff_profile_id")
+  staffProfile CoreStaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  assistantRole String @map("assistant_role") @db.VarChar(50)
+  isPrimaryAssistant Boolean @default(false) @map("is_primary_assistant")
+  isActive Boolean @default(true) @map("is_active")
+  notes String? @db.Text
+  createdById String @map("created_by_id")
+  createdBy CoreUser @relation("ClinicSessionAssistantCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String? @map("updated_by_id")
+  updatedBy CoreUser? @relation("ClinicSessionAssistantUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@unique([sessionId, staffProfileId])
+  @@index([staffProfileId, isActive])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("reg_clinic_session_assistants")
 }
