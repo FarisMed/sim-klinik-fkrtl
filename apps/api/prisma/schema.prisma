@@ -92,6 +92,20 @@ model CoreStaffProfile {
   userId            String?  @unique @map("user_id")
   user              CoreUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
   fullName          String   @map("full_name")
+  employeeNumber    String?  @unique @map("employee_number")
+  firstName         String?  @map("first_name")
+  lastName          String?  @map("last_name")
+  titlePrefix       String?  @map("title_prefix")
+  titleSuffix       String?  @map("title_suffix")
+  birthPlace        String?  @map("birth_place")
+  birthDate         DateTime? @db.Date @map("birth_date")
+  gender            String?
+  phone             String?
+  email             String?
+  photoKey          String?  @map("photo_key")
+  address           String?
+  employmentType    String?  @map("employment_type")
+  joinedAt          DateTime? @db.Date @map("joined_at")
   profession        String
   specialty         String?
   nik               String?  @unique
@@ -99,6 +113,8 @@ model CoreStaffProfile {
   sipNumber         String?  @map("sip_number")
   bpjsDoctorCode    String?  @map("bpjs_doctor_code")
   ihsPractitionerId String?  @map("ihs_practitioner_id")
+  ihsSyncStatus     String   @default("NOT_SYNCED") @map("ihs_sync_status")
+  ihsSyncedAt       DateTime? @map("ihs_synced_at")
   isActive          Boolean  @default(true) @map("is_active")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
