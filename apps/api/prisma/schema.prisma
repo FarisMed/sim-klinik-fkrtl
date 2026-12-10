@@ -70,6 +70,8 @@ model CoreUser {
   unitAssignments CoreUnitAssignment[]
   staffProfile        CoreStaffProfile?
 
+  verifiedLicenses CoreProfessionalLicense[] @relation("LicenseVerifier")
+
   @@map("core_users")
 }
 
@@ -188,6 +190,64 @@ model CoreDoctor {
   @@map("core_doctors")
 }
 
+enum ProfessionalLicenseType {
+  STR
+  SIP
+  SIK
+  SIPA
+  OTHER
+}
+
+enum LicenseVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum LicenseRenewalStatus {
+  NONE
+  IN_PROGRESS
+  COMPLETED
+}
+
+/// Canonical professional license history for all staff.
+/// Validity is derived from dates; verification and renewal are separate.
+model CoreProfessionalLicense {
+  id                 String                    @id @default(uuid())
+  staffProfileId     String                    @map("staff_profile_id")
+  staffProfile       CoreStaffProfile          @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
+  documentType       ProfessionalLicenseType   @map("document_type")
+  documentNumber     String                    @map("document_number") @db.VarChar(100)
+  issuingAuthority   String?                   @map("issuing_authority") @db.VarChar(150)
+  issuedDate         DateTime?                 @map("issued_date") @db.Date
+  validFrom          DateTime                  @map("valid_from") @db.Date
+  validUntil         DateTime?                 @map("valid_until") @db.Date
+  isLifetime         Boolean                   @default(false) @map("is_lifetime")
+  practiceLocation   String?                   @map("practice_location") @db.VarChar(255)
+  documentKey        String?                   @map("document_key") @db.VarChar(255)
+  verificationStatus LicenseVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedAt         DateTime?                 @map("verified_at")
+  verifiedById       String?                   @map("verified_by_id")
+  verifiedBy         CoreUser?                 @relation("LicenseVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  renewalStatus      LicenseRenewalStatus      @default(NONE) @map("renewal_status")
+  previousLicenseId  String?                   @map("previous_license_id")
+  previousLicense    CoreProfessionalLicense?  @relation("LicenseRenewal", fields: [previousLicenseId], references: [id], onDelete: Restrict)
+  renewedLicenses    CoreProfessionalLicense[] @relation("LicenseRenewal")
+  notes              String?                   @db.Text
+  isActive           Boolean                   @default(true) @map("is_active")
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+
+  @@index([staffProfileId, documentType])
+  @@index([documentNumber])
+  @@index([validUntil, isActive])
+  @@index([verificationStatus])
+  @@index([verifiedById])
+  @@index([previousLicenseId])
+  @@map("core_professional_licenses")
+}
+
 model CoreStaffProfile {
   id                String   @id @default(uuid())
   userId            String?  @unique @map("user_id")
@@ -225,6 +285,8 @@ model CoreStaffProfile {
   updatedAt         DateTime @updatedAt @map("updated_at")
 
   doctor CoreDoctor?
+
+  professionalLicenses CoreProfessionalLicense[]
 
   @@index([professionId])
   @@index([positionId])
