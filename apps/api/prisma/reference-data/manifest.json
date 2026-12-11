@@ -1,0 +1,128 @@
+{
+  "datasets": [
+    {
+      "table": "ref_provinces",
+      "dataset": "PROVINSI",
+      "version": "Kepmendagri 300.2.2-2138 Tahun 2025, rilis kemendagri-2025",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/sandeeffendi/indonesia-administrative-area-data/main/data/wilayah-2025.csv",
+          "sha256": "fb33c08f8e3270c38a7a12fb2775a125713395d31d459d28a477a2f5b620ef82",
+          "retrievedAt": "2026-12-11T13:18:02.3167377Z"
+        }
+      ],
+      "sourceRows": 38,
+      "license": "CC BY 4.0 menurut manifest rilis sandeeffendi; atribusi kepada Kemendagri dan penyedia salinan.",
+      "transformation": "Kode dan induk tanpa titik, nama sesuai CSV sumber. Kabupaten/kota dari awalan nama; desa adat dipetakan ke VILLAGE. Kode pos kosong.",
+      "rows": 38,
+      "sha256": "ee9e5b5aaca298c41aef1aa0888285e103856f1414134bbb7afc68b294c9a89d"
+    },
+    {
+      "table": "ref_regencies",
+      "dataset": "KABUPATEN_KOTA",
+      "version": "Kepmendagri 300.2.2-2138 Tahun 2025, rilis kemendagri-2025",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/sandeeffendi/indonesia-administrative-area-data/main/data/wilayah-2025.csv",
+          "sha256": "fb33c08f8e3270c38a7a12fb2775a125713395d31d459d28a477a2f5b620ef82",
+          "retrievedAt": "2026-12-11T13:18:02.3167377Z"
+        }
+      ],
+      "sourceRows": 514,
+      "license": "CC BY 4.0 menurut manifest rilis sandeeffendi; atribusi kepada Kemendagri dan penyedia salinan.",
+      "transformation": "Kode dan induk tanpa titik, nama sesuai CSV sumber. Kabupaten/kota dari awalan nama; desa adat dipetakan ke VILLAGE. Kode pos kosong.",
+      "rows": 514,
+      "sha256": "953c62a803c3197c44f0d7d40a46c49e8be7a9a13ddac2a47d75c0f7c4e3ca62"
+    },
+    {
+      "table": "ref_districts",
+      "dataset": "KECAMATAN",
+      "version": "Kepmendagri 300.2.2-2138 Tahun 2025, rilis kemendagri-2025",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/sandeeffendi/indonesia-administrative-area-data/main/data/wilayah-2025.csv",
+          "sha256": "fb33c08f8e3270c38a7a12fb2775a125713395d31d459d28a477a2f5b620ef82",
+          "retrievedAt": "2026-12-11T13:18:02.3167377Z"
+        }
+      ],
+      "sourceRows": 7285,
+      "license": "CC BY 4.0 menurut manifest rilis sandeeffendi; atribusi kepada Kemendagri dan penyedia salinan.",
+      "transformation": "Kode dan induk tanpa titik, nama sesuai CSV sumber. Kabupaten/kota dari awalan nama; desa adat dipetakan ke VILLAGE. Kode pos kosong.",
+      "rows": 7285,
+      "sha256": "ca653d7bfa11d5620b01e46d4f7f38d2b444dc82678795cf9a400fdb52836b5d"
+    },
+    {
+      "table": "ref_villages",
+      "dataset": "KELURAHAN_DESA",
+      "version": "Kepmendagri 300.2.2-2138 Tahun 2025, rilis kemendagri-2025",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/sandeeffendi/indonesia-administrative-area-data/main/data/wilayah-2025.csv",
+          "sha256": "fb33c08f8e3270c38a7a12fb2775a125713395d31d459d28a477a2f5b620ef82",
+          "retrievedAt": "2026-12-11T13:18:02.3167377Z"
+        }
+      ],
+      "sourceRows": 83762,
+      "license": "CC BY 4.0 menurut manifest rilis sandeeffendi; atribusi kepada Kemendagri dan penyedia salinan.",
+      "transformation": "Kode dan induk tanpa titik, nama sesuai CSV sumber. Kabupaten/kota dari awalan nama; desa adat dipetakan ke VILLAGE. Kode pos kosong.",
+      "rows": 83762,
+      "sha256": "288ae6bf9082d3b9c7dee5484f4bdd4714db5d2309c8e12360cde329ea8341d6"
+    },
+    {
+      "table": "ref_occupations",
+      "dataset": "Jenis pekerjaan Dukcapil F-1.01",
+      "version": "Lampiran Permendagri 6 Tahun 2026, petunjuk pengisian elemen 31",
+      "sources": [
+        {
+          "url": "https://kependudukancapil.jakarta.go.id/wp-content/uploads/2026/05/Formulir-Permendagri-No-6-Tahun-2026.pdf",
+          "sha256": "a310829b64f5e9fb5c1e083f52bdfd0770340612c9952bd6364a6f5bc03de0bd",
+          "retrievedAt": "2026-12-11T13:18:32.6764279Z"
+        }
+      ],
+      "sourceRows": 108,
+      "license": "Lampiran peraturan perundang-undangan, UU 28/2014 Pasal 42(b).",
+      "transformation": "Transkripsi kode dan label; kode internal DUK-<angka>; urutan mengikuti kode resmi. Isian titik-titik pada kategori Lainnya dibuang.",
+      "rows": 108,
+      "sha256": "2b4087c269b8a2de64145ffc533af25d53f3a4f9e4fa65ca9346f6b3c3a19976"
+    },
+    {
+      "table": "ref_languages",
+      "dataset": "Bahasa komunikasi pasien",
+      "version": "IANA Language Subtag Registry 2026-11-30 / BCP 47",
+      "sources": [
+        {
+          "url": "https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry",
+          "sha256": "8e63b8727190f7cf5749eab38213958292d08d81da84efadf252ad2186aad113",
+          "retrievedAt": "2026-12-11T13:18:34.0409868Z"
+        }
+      ],
+      "sourceRows": 8278,
+      "license": "Registri publik IANA, RFC 5646; CSV menggunakan subtag dan label kurasi lokal.",
+      "transformation": "Pilih subtag bahasa primer terdaftar yang tidak deprecated; label Indonesia dan endonim dikurasi; urutan Indonesia, daerah, internasional.",
+      "rows": 49,
+      "sha256": "cf19a6efc93050cfef3fd7a010f2b903bbb42b3d9b133f3af3fe8364ae289dab"
+    },
+    {
+      "table": "ref_countries",
+      "dataset": "Negara dan wilayah ISO 3166-1 alpha-2",
+      "version": "pycountry 24.6.1 (Debian iso-codes); Unicode CLDR 48.1.0",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/pycountry/pycountry/24.6.1/src/pycountry/databases/iso3166-1.json",
+          "sha256": "f01b812b57fba9f31ff621bf33e7c7570a01964dbeb5be2167e94decf538c89f",
+          "retrievedAt": "2026-12-11T13:18:34.7429506Z"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/48.1.0/cldr-json/cldr-localenames-full/main/id/territories.json",
+          "sha256": "e3842894fa28f3cab24aba190d1edc93f6a96fab5d25ce6fe6094fe83427b061",
+          "retrievedAt": "2026-12-11T13:18:35.1973507Z"
+        }
+      ],
+      "sourceRows": 249,
+      "license": "pycountry LGPL-2.1-or-later; Unicode CLDR Unicode License v3. CSV lokal.",
+      "transformation": "Gunakan hanya alpha-2 resmi dari pycountry, gabungkan nama Inggris ISO dengan nama Indonesia CLDR berdasarkan kode. Fallback ke nama Inggris jika terjemahan kosong.",
+      "rows": 249,
+      "sha256": "6becaf47afdcad73af78a0c95ca6f27aeb732b55b5d19e1b125fdc7536c2f06b"
+    }
+  ]
+}
