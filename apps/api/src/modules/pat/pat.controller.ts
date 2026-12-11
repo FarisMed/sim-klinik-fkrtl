@@ -41,6 +41,12 @@ export class PatController {
     return this.patService.searchPatients(q, req.user.sub, req.user.role, ip);
   }
 
+  @Get('references/:kind')
+  @Roles('ADMIN', 'REGISTRATION')
+  references(@Param('kind') kind: string, @Query('parent') parent?: string) {
+    return this.patService.references(kind, parent);
+  }
+
   @Get(':id')
   @Roles('ADMIN', 'REGISTRATION', 'DOCTOR', 'NURSE', 'PHARMACY', 'CASHIER')
   detail(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {

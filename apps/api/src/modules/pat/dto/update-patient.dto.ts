@@ -1,6 +1,19 @@
-import { IsBoolean, IsEmail, IsIn, IsOptional, ValidateIf, IsString, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsEmail, IsIn, IsObject, IsOptional, ValidateIf, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { PatientCoverageInputDto, PatientProfileDto, PatientRelatedPersonInputDto } from './patient-profile.dto';
 
-export class UpdatePatientDto {
+export class UpdatePatientDto extends PatientProfileDto {
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PatientCoverageInputDto)
+  coverage?: PatientCoverageInputDto;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PatientRelatedPersonInputDto)
+  relatedPerson?: PatientRelatedPersonInputDto;
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @MinLength(2)
@@ -8,8 +21,8 @@ export class UpdatePatientDto {
   fullName?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
-  @IsIn(['MALE', 'FEMALE', 'UNKNOWN'])
-  gender?: 'MALE' | 'FEMALE' | 'UNKNOWN';
+  @IsIn(['MALE', 'FEMALE', 'UNKNOWN', 'UNDETERMINED'])
+  gender?: 'MALE' | 'FEMALE' | 'UNKNOWN' | 'UNDETERMINED';
 
   @IsOptional()
   @IsString()
@@ -18,6 +31,7 @@ export class UpdatePatientDto {
 
   @IsOptional()
   @IsEmail()
+  @MaxLength(100)
   email?: string | null;
 
   @IsOptional()

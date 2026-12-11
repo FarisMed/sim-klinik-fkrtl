@@ -1,9 +1,12 @@
 'use client';
 
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ClinicBarcodeInput, PrintDocumentButton } from './clinic-print-controls';
+import { PatientProfileForm } from './patient-profile-form';
+import { PatientRelations } from './patient-relations';
 import { printPatientIdentity } from '../lib/clinic-print-documents';
-import React, { useCallback, useEffect, useState } from 'react';
-import { createPatient, fetchPatient, PatientItem, searchPatients } from '../lib/pat-api';
+import { fetchPatient, searchPatients, type PatientDetail, type PatientItem } from '../lib/pat-api';
+import './patient-panel.css';
 
 interface PatientPanelProps {
   token: string;
@@ -13,291 +16,160 @@ interface PatientPanelProps {
 export function PatientPanel({ token, roleCode }: PatientPanelProps) {
   const [patients, setPatients] = useState<PatientItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [gender, setGender] = useState<'MALE' | 'FEMALE' | 'UNKNOWN'>('FEMALE');
-  const [birthDate, setBirthDate] = useState('1995-05-15');
-  const [nik, setNik] = useState('');
-  const [bpjsCard, setBpjsCard] = useState('');
-  const [phone, setPhone] = useState('');
-  const [allergiesNote, setAllergiesNote] = useState('');
+  const [detail, setDetail] = useState<PatientDetail>();
+  const [creating, setCreating] = useState(true);
+  const [detailTab, setDetailTab] = useState<'profile' | 'relations'>('profile');
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const canManage = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
 
-  const canCreate = roleCode === 'ADMIN' || roleCode === 'REGISTRATION';
-  const canSearchByIdentity = canCreate;
-
-  const loadPatients = useCallback(
-    async (q?: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const list = await searchPatients(token, q);
-        setPatients(list);
-      } catch (err) {
+  const loadPatients = useCallback(async (query?: string) => {
+    const request = ++listRequest.current;
+    setLoading(true);
+    setError('');
+    try {
+      const list = await searchPatients(token, query);
+      if (request === listRequest.current) setPatients(list);
+    } catch (err) {
+      if (request === listRequest.current) {
+        setPatients([]);
         setError(err instanceof Error ? err.message : 'Gagal memuat pasien');
-      } finally {
-        setLoading(false);
       }
-    },
-    [token],
-  );
+    } finally {
+      if (request === listRequest.current) setLoading(false);
+    }
+  }, [token]);
 
   useEffect(() => {
     void loadPatients();
+    return () => { listRequest.current += 1; detailRequest.current += 1; };
   }, [loadPatients]);
 
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
+  const detailId = detail?.id;
+  useEffect(() => {
+    if (detailId) detailHeading.current?.focus();
+  }, [detailId]);
+
+  async function openPatient(id: string, refresh = false) {
+    const request = ++detailRequest.current;
+    setLoadingDetail(true);
+    setError('');
+    if (!refresh) {
+      setCreating(false);
+      setDetail(undefined);
+      setDetailTab('profile');
+      setNotice('');
+    }
+    try {
+      const patient = await fetchPatient(token, id);
+      if (request === detailRequest.current) setDetail(patient);
+    } catch (err) {
+      if (request === detailRequest.current) {
+        setDetail(undefined);
+        setError(err instanceof Error ? err.message : 'Gagal memuat detail pasien');
+      }
+    } finally {
+      if (request === detailRequest.current) setLoadingDetail(false);
+    }
+  }
+
+  function closePatient(addAnother = false) {
+    detailRequest.current += 1;
+    setLoadingDetail(false);
+    setDetail(undefined);
+    setCreating(addAnother);
+    setNotice('');
+  }
+
+  async function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     await loadPatients(searchQuery);
   }
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-    setSubmitting(true);
-
-    const identities: Array<{
-      identityType: 'NIK' | 'BPJS_CARD';
-      identityNumber: string;
-      isPrimary?: boolean;
-    }> = [];
-
-    if (nik.trim()) {
-      identities.push({ identityType: 'NIK', identityNumber: nik.trim(), isPrimary: true });
-    }
-    if (bpjsCard.trim()) {
-      identities.push({
-        identityType: 'BPJS_CARD',
-        identityNumber: bpjsCard.trim(),
-        isPrimary: identities.length === 0,
-      });
-    }
-
-    try {
-      const created = await createPatient(token, {
-        fullName,
-        gender,
-        birthDate,
-        phone: phone.trim() || undefined,
-        allergiesNote: allergiesNote.trim() || undefined,
-        isDummy: true,
-        identities,
-      });
-      setSuccessMsg(`Pasien terdaftar dengan No. RM ${created.mrn} (${created.fullName})`);
-      setFullName('');
-      setNik('');
-      setBpjsCard('');
-      setPhone('');
-      setAllergiesNote('');
-      await loadPatients(searchQuery);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan pasien');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function lookupPatient(id: string) {
-    setPatients([]);
-    setSearchQuery('');
-    const person = await fetchPatient(token, id);
-    setPatients([person]);
+  async function saved(id: string, mrn: string) {
+    await openPatient(id, Boolean(detail));
+    setNotice('Data pasien ' + mrn + ' tersimpan.');
+    await loadPatients(searchQuery);
   }
 
   return (
-    <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
-      <h2 style={{ marginTop: 0 }}>Modul PAT — Master Pasien &amp; Identitas (Dummy)</h2>
-      {canCreate && <ClinicBarcodeInput label="Pindai stiker identitas pasien"
-        types={['patient']} onLookup={({ id }) => lookupPatient(id)} disabled={loading || submitting} />}
+    <section className="patient-panel" aria-labelledby="master-patient-heading">
+      <div className="patient-section-heading">
+        <h2 id="master-patient-heading">Master Pasien</h2>
+        {canManage && <button type="button" className="patient-primary" onClick={() => closePatient(true)}>Tambah pasien</button>}
+      </div>
+      {canManage && <ClinicBarcodeInput label="Pindai stiker identitas pasien"
+        types={['patient']} onLookup={({ id }) => openPatient(id)} disabled={loading || loadingDetail} />}
 
-      <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <input
-          type="text"
-          placeholder={
-            canSearchByIdentity
-              ? 'Cari No. RM, NIK, No. BPJS, Nama, atau No. HP...'
-              : 'Cari No. RM, nama, atau No. HP...'
-          }
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ flex: 1, padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
-        />
-        <button
-          type="submit"
-          style={{
-            padding: '8px 14px',
-            borderRadius: 6,
-            border: 'none',
-            background: '#0f172a',
-            color: '#fff',
-            cursor: 'pointer',
-          }}
-        >
-          Cari
-        </button>
+      <form onSubmit={handleSearch} className="patient-search">
+        <label className="patient-field">
+          <span>Cari pasien</span>
+          <input type="search" placeholder={canManage ? 'Cari No. RM, NIK, No. BPJS, Nama, atau No. HP...' : 'Cari No. RM atau nama...'}
+            value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} />
+        </label>
+        <button type="submit" disabled={loading}>{loading ? 'Mencari…' : 'Cari'}</button>
       </form>
+      {error && <p role="alert" className="patient-error">{error}</p>}
+      {notice && <p role="status" className="patient-notice">{notice}</p>}
 
-      {canCreate && (
-        <form
-          onSubmit={handleCreate}
-          style={{
-            background: '#f8fafc',
-            padding: 16,
-            borderRadius: 8,
-            border: '1px solid #e2e8f0',
-            marginBottom: 20,
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: 12,
-          }}
-        >
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>Nama Lengkap (Dummy)*</span>
-            <input
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              required
-              placeholder="Siti Dummy Rahayu"
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>Jenis Kelamin*</span>
-            <select
-              value={gender}
-              onChange={(e) => setGender(e.target.value as 'MALE' | 'FEMALE' | 'UNKNOWN')}
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            >
-              <option value="FEMALE">Perempuan (FEMALE)</option>
-              <option value="MALE">Laki-laki (MALE)</option>
-              <option value="UNKNOWN">Tidak Diketahui (UNKNOWN)</option>
-            </select>
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>Tanggal Lahir*</span>
-            <input
-              type="date"
-              value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
-              required
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>NIK Dummy</span>
-            <input
-              type="text"
-              value={nik}
-              onChange={(e) => setNik(e.target.value)}
-              placeholder="3273000000000001"
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>No. Kartu BPJS Dummy</span>
-            <input
-              type="text"
-              value={bpjsCard}
-              onChange={(e) => setBpjsCard(e.target.value)}
-              placeholder="0001000000001"
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span>No. Telepon</span>
-            <input
-              type="text"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="081200000000"
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}>
-            <span>Catatan Alergi (Obat / Makanan)</span>
-            <input
-              type="text"
-              value={allergiesNote}
-              onChange={(e) => setAllergiesNote(e.target.value)}
-              placeholder="Contoh: Alergi Amoxicillin (dummy)"
-              style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            />
-          </label>
-
-          <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 12 }}>
-            <button
-              type="submit"
-              disabled={submitting}
-              style={{
-                padding: '9px 16px',
-                borderRadius: 6,
-                border: 'none',
-                background: '#0369a1',
-                color: '#fff',
-                cursor: 'pointer',
-              }}
-            >
-              {submitting ? 'Menyimpan...' : 'Daftarkan Pasien'}
-            </button>
-            {successMsg && <span style={{ color: '#15803d', fontSize: 14 }}>{successMsg}</span>}
-            {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
-          </div>
-        </form>
-      )}
-
-      {loading ? (
-        <p style={{ color: '#64748b' }}>Memuat data pasien...</p>
-      ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-          <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0' }}>
-              <th style={{ padding: 8 }}>No. RM</th>
-              <th style={{ padding: 8 }}>Nama Pasien</th>
-              <th style={{ padding: 8 }}>Tgl Lahir</th>
-              <th style={{ padding: 8 }}>Identitas</th>
-              <th style={{ padding: 8 }}>Alergi</th>
-            </tr>
-          </thead>
+      <div className="patient-table-scroll">
+        <table className="patient-table">
+          <thead><tr><th>No. RM</th><th>Nama pasien</th><th>Tanggal lahir</th><th>Status</th><th>Aksi</th></tr></thead>
           <tbody>
-            {patients.length === 0 ? (
-              <tr>
-                <td colSpan={5} style={{ padding: 12, color: '#64748b' }}>
-                  Belum ada data pasien dummy.
+            {!patients.length && <tr><td colSpan={5}>{loading ? 'Memuat data pasien…' : 'Tidak ada pasien dalam daftar.'}</td></tr>}
+            {patients.map((patient) => (
+              <tr key={patient.id}>
+                <td><code>{patient.mrn}</code></td>
+                <td>{patient.fullName}</td>
+                <td>{patient.birthDate ? new Date(patient.birthDate).toLocaleDateString('id-ID', { timeZone: 'UTC' }) : 'Belum diketahui'}</td>
+                <td>{patient.isActive ? 'Aktif' : 'Nonaktif'}</td>
+                <td>
+                  <button type="button" onClick={() => void openPatient(patient.id)} aria-label={'Buka detail pasien ' + patient.fullName}>Buka detail</button>
+                  {canManage && patient.isActive && <PrintDocumentButton label="Cetak stiker pasien" makeDocument={() => printPatientIdentity(patient)} />}
                 </td>
               </tr>
-            ) : (
-              patients.map((p) => (
-                <tr key={p.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: 8 }}>
-                    <code>{p.mrn}</code>
-                    {canCreate && p.isActive && (
-                      <div><PrintDocumentButton label="Cetak stiker pasien" makeDocument={() => printPatientIdentity(p)} /></div>
-                    )}
-                  </td>
-                  <td style={{ padding: 8 }}>{p.fullName}</td>
-                  <td style={{ padding: 8 }}>{new Date(p.birthDate).toLocaleDateString('id-ID', { timeZone: 'UTC' })}</td>
-                  <td style={{ padding: 8 }}>
-                    {p.identities.length > 0
-                      ? p.identities.map((idn) => `${idn.identityType}: ${idn.identityNumber}`).join(' | ')
-                      : '-'}
-                  </td>
-                  <td style={{ padding: 8 }}>{p.allergiesNote || '-'}</td>
-                </tr>
-              ))
-            )}
+            ))}
           </tbody>
         </table>
-      )}
+      </div>
+
+      {loadingDetail && <p role="status">Memuat detail pasien…</p>}
+      {canManage && creating && <section className="patient-section">
+        <h3>Pasien baru</h3>
+        <PatientProfileForm token={token} onSaved={saved} onCancel={() => closePatient()} />
+      </section>}
+
+      {detail && <section className="patient-section">
+        <div className="patient-section-heading">
+          <h3 tabIndex={-1} ref={detailHeading}>{detail.fullName} · {detail.mrn}</h3>
+          <button type="button" onClick={() => closePatient()}>Tutup detail</button>
+        </div>
+        {canManage && <>
+          <div className="patient-actions" aria-label="Bagian detail pasien" role="group">
+            <button type="button" aria-pressed={detailTab === 'profile'} onClick={() => setDetailTab('profile')}>Profil pasien</button>
+            <button type="button" aria-pressed={detailTab === 'relations'} onClick={() => setDetailTab('relations')}>Penjamin dan penanggung jawab</button>
+          </div>
+          {detailTab === 'profile' ? <>
+            {detail.identities.length > 0 && <dl className="patient-identities">
+              {detail.identities.map(({ id, identityType, identityNumber }) => (
+                <div key={id}><dt>{identityType}</dt><dd>{identityNumber}</dd></div>
+              ))}
+            </dl>}
+            <PatientProfileForm key={detail.id + ':' + detail.updatedAt} token={token} patient={detail} onSaved={saved} />
+          </> : <PatientRelations key={detail.id} token={token} patient={detail} reload={() => openPatient(detail.id, true)} />}
+        </>}
+        {!canManage && <dl className="patient-identities">
+          <div><dt>Tanggal lahir</dt><dd>{detail.birthDate?.slice(0, 10) ?? 'Belum diketahui'}</dd></div>
+          {detail.bloodType && <div><dt>Golongan darah</dt><dd>{detail.bloodType}</dd></div>}
+          {detail.rhesus && <div><dt>Rhesus</dt><dd>{detail.rhesus}</dd></div>}
+          {detail.allergiesNote && <div><dt>Catatan alergi</dt><dd>{detail.allergiesNote}</dd></div>}
+        </dl>}
+      </section>}
     </section>
   );
 }

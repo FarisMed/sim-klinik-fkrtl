@@ -211,6 +211,13 @@ model CoreUser {
   CoreMedicineExternalMappingUpdated CoreMedicineExternalMapping[] @relation("CoreMedicineExternalMappingUpdater")
   masterSyncLogsTriggered IntMasterSyncLog[] @relation("MasterSyncTrigger")
 
+  patientsCreated PatPatient[] @relation("PatientCreator")
+  patientsUpdated PatPatient[] @relation("PatientUpdater")
+  patientCoveragesCreated PatPatientCoverage[] @relation("PatientCoverageCreator")
+  patientCoveragesUpdated PatPatientCoverage[] @relation("PatientCoverageUpdater")
+  patientRelatedPersonsCreated PatPatientRelatedPerson[] @relation("PatientRelatedPersonCreator")
+  patientRelatedPersonsUpdated PatPatientRelatedPerson[] @relation("PatientRelatedPersonUpdater")
+
   @@map("core_users")
 }
 
@@ -519,32 +526,295 @@ model CoreAuditLog {
 // PAT MODULE TABLES (02-PAT)
 // ============================================================================
 
+enum PatientGender {
+  MALE
+  FEMALE
+  UNKNOWN
+  UNDETERMINED
+}
+
+enum PatientBloodType {
+  A
+  B
+  AB
+  O
+  UNKNOWN
+}
+
+enum PatientRhesus {
+  POSITIVE
+  NEGATIVE
+  UNKNOWN
+}
+
+enum PatientMaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+  WIDOWED
+  UNKNOWN
+}
+
+enum PatientCitizenship {
+  WNI
+  WNA
+}
+
+enum PatientStatus {
+  ACTIVE
+  INACTIVE
+  DECEASED
+}
+
+// Keep PatPatientIdentity.identityType as String until legacy values are audited.
+enum PatientIdentityType {
+  NIK
+  PASSPORT
+  OTHER
+  BPJS_CARD
+  SATUSEHAT_IHS
+  INSURANCE
+}
+
+enum PatientReligion {
+  ISLAM
+  KRISTEN
+  KATOLIK
+  HINDU
+  BUDDHA
+  KHONGHUCU
+  KEPERCAYAAN
+}
+
+enum PatientEducationLevel {
+  TIDAK_SEKOLAH
+  BELUM_TAMAT_SD
+  SD
+  SMP
+  SMA
+  D1_D2
+  D3
+  D4_S1
+  S2
+  S3
+}
+
+enum PatientCoverageVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum PatientRelationshipType {
+  FATHER
+  MOTHER
+  PARENT
+  SPOUSE
+  CHILD
+  SIBLING
+  GRANDPARENT
+  GRANDCHILD
+  GUARDIAN
+  RELATIVE
+  OTHER
+}
+
+enum RegencyType {
+  REGENCY
+  CITY
+}
+
+enum VillageType {
+  VILLAGE
+  URBAN_VILLAGE
+}
+
+model RefProvince {
+  code      String       @id @db.Char(2)
+  name      String       @db.VarChar(100)
+  regencies RefRegency[]
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+  patients  PatPatient[]
+
+  @@map("ref_provinces")
+}
+
+model RefRegency {
+  code         String        @id @db.Char(4)
+  provinceCode String        @map("province_code") @db.Char(2)
+  province     RefProvince   @relation(fields: [provinceCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  name         String        @db.VarChar(100)
+  regionType   RegencyType   @map("region_type")
+  districts    RefDistrict[]
+  isActive     Boolean       @default(true) @map("is_active")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  patients     PatPatient[] @relation("PatientRegency")
+  patientsInProvince PatPatient[] @relation("PatientRegencyProvince")
+
+  @@index([provinceCode])
+  @@unique([code, provinceCode], map: "ref_regencies_code_province_key")
+  @@map("ref_regencies")
+}
+
+model RefDistrict {
+  code        String       @id @db.Char(6)
+  regencyCode String       @map("regency_code") @db.Char(4)
+  regency     RefRegency   @relation(fields: [regencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  name        String       @db.VarChar(100)
+  villages    RefVillage[]
+  isActive    Boolean      @default(true) @map("is_active")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+  patients    PatPatient[] @relation("PatientDistrict")
+  patientsInRegency PatPatient[] @relation("PatientDistrictRegency")
+
+  @@index([regencyCode])
+  @@unique([code, regencyCode], map: "ref_districts_code_regency_key")
+  @@map("ref_districts")
+}
+
+model RefVillage {
+  code         String       @id @db.Char(10)
+  districtCode String       @map("district_code") @db.Char(6)
+  district     RefDistrict  @relation(fields: [districtCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  name         String       @db.VarChar(100)
+  regionType   VillageType  @map("region_type")
+  postalCode   String?      @map("postal_code") @db.VarChar(10)
+  isActive     Boolean      @default(true) @map("is_active")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+  patients     PatPatient[] @relation("PatientVillage")
+  patientsInDistrict PatPatient[] @relation("PatientVillageDistrict")
+
+  @@index([districtCode])
+  @@index([postalCode])
+  @@unique([code, districtCode], map: "ref_villages_code_district_key")
+  @@map("ref_villages")
+}
+
+model RefOccupation {
+  id           Int          @id @default(autoincrement())
+  code         String       @unique @db.VarChar(20)
+  dukcapilCode String?      @unique @map("dukcapil_code") @db.VarChar(20)
+  name         String       @db.VarChar(150)
+  description  String?      @db.Text
+  sortOrder    Int          @default(0) @map("sort_order")
+  isActive     Boolean      @default(true) @map("is_active")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+  patients     PatPatient[]
+
+  @@map("ref_occupations")
+}
+
+model RefLanguage {
+  code       String       @id @db.VarChar(35)
+  name       String       @db.VarChar(100)
+  nativeName String?      @map("native_name") @db.VarChar(100)
+  sortOrder  Int          @default(0) @map("sort_order")
+  isActive   Boolean      @default(true) @map("is_active")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  patients   PatPatient[]
+
+  @@map("ref_languages")
+}
+
+model RefCountry {
+  code      String       @id @db.Char(2)
+  name      String       @db.VarChar(100)
+  nameEn    String?      @map("name_en") @db.VarChar(100)
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+  patients  PatPatient[]
+
+  @@map("ref_countries")
+}
+
 model PatPatient {
-  id                String               @id @default(uuid())
-  mrn               String               @unique
-  fullName          String               @map("full_name")
-  gender            String
-  birthDate         DateTime             @db.Date @map("birth_date")
-  phone             String?
-  email             String?
-  addressLine       String?              @map("address_line")
-  city              String?
-  bloodType         String?              @map("blood_type")
-  rhesus            String?
-  allergiesNote     String?              @map("allergies_note")
-  isActive          Boolean              @default(true) @map("is_active")
-  deactivatedReason String?              @map("deactivated_reason")
-  isDummy           Boolean              @default(true) @map("is_dummy")
-  createdBy         String?              @map("created_by")
-  updatedBy         String?              @map("updated_by")
-  createdAt         DateTime             @default(now()) @map("created_at")
-  updatedAt         DateTime             @updatedAt @map("updated_at")
-  identities        PatPatientIdentity[]
-  appointments      RegAppointment[]
-  registrations     RegRegistration[]
+  id               String  @id @default(uuid())
+  mrn              String  @unique @db.VarChar(20)
+  fullName         String  @map("full_name") @db.VarChar(160)
+  aliasName        String? @map("alias_name") @db.VarChar(100)
+  familyCardNumber String? @map("family_card_number") @db.VarChar(16)
+  motherNik        String? @map("mother_nik") @db.VarChar(16)
+  ihsPatientId     String? @unique @map("ihs_patient_id") @db.VarChar(100)
+  isUnidentified   Boolean @default(false) @map("is_unidentified")
+
+  birthPlace     String?                @map("birth_place") @db.VarChar(100)
+  birthDate      DateTime?              @map("birth_date") @db.Date
+  gender         PatientGender
+  bloodType      PatientBloodType?      @map("blood_type")
+  rhesus         PatientRhesus?
+  maritalStatus  PatientMaritalStatus?  @map("marital_status")
+  religion       PatientReligion?
+  educationLevel PatientEducationLevel? @map("education_level")
+  occupationId   Int?                   @map("occupation_id")
+  occupation     RefOccupation?         @relation(fields: [occupationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ethnicity      String?                @db.VarChar(100)
+  languageCode   String?                @map("language_code") @db.VarChar(35)
+  language       RefLanguage?           @relation(fields: [languageCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  citizenship    PatientCitizenship     @default(WNI)
+  countryCode    String?                @map("country_code") @db.Char(2)
+  country        RefCountry?            @relation(fields: [countryCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+
+  phone           String?      @db.VarChar(32)
+  email           String?      @db.VarChar(100)
+  addressLine     String?      @map("address_line") @db.Text
+  rt              String?      @db.VarChar(5)
+  rw              String?      @db.VarChar(5)
+  provinceCode    String?      @map("province_code") @db.Char(2)
+  province        RefProvince? @relation(fields: [provinceCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  regencyCode     String?      @map("regency_code") @db.Char(4)
+  regency         RefRegency?  @relation("PatientRegency", fields: [regencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  regencyInProvince RefRegency? @relation("PatientRegencyProvince", fields: [regencyCode, provinceCode], references: [code, provinceCode], onDelete: Restrict, onUpdate: Restrict, map: "pat_patients_regency_province_fkey")
+  districtCode    String?      @map("district_code") @db.Char(6)
+  district        RefDistrict? @relation("PatientDistrict", fields: [districtCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  districtInRegency RefDistrict? @relation("PatientDistrictRegency", fields: [districtCode, regencyCode], references: [code, regencyCode], onDelete: Restrict, onUpdate: Restrict, map: "pat_patients_district_regency_fkey")
+  villageCode     String?      @map("village_code") @db.Char(10)
+  village         RefVillage?  @relation("PatientVillage", fields: [villageCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  villageInDistrict RefVillage? @relation("PatientVillageDistrict", fields: [villageCode, districtCode], references: [code, districtCode], onDelete: Restrict, onUpdate: Restrict, map: "pat_patients_village_district_fkey")
+  postalCode      String?      @map("postal_code") @db.VarChar(10)
+  domicileAddress String?      @map("domicile_address") @db.Text
+  city            String?
+
+  patientStatus      PatientStatus             @default(ACTIVE) @map("patient_status")
+  deceasedAt         DateTime?                 @map("deceased_at")
+  isActive           Boolean                   @default(true) @map("is_active")
+  deactivatedReason  String?                   @map("deactivated_reason")
+  isDummy            Boolean                   @default(true) @map("is_dummy")
+  allergiesNote      String?                   @map("allergies_note")
+  createdBy          String?                   @map("created_by")
+  updatedBy          String?                   @map("updated_by")
+  creator            CoreUser?                 @relation("PatientCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater            CoreUser?                 @relation("PatientUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+  identities         PatPatientIdentity[]
+  appointments       RegAppointment[]
+  registrations      RegRegistration[]
+  coverages          PatPatientCoverage[]
+  relatedPersons     PatPatientRelatedPerson[] @relation("PatientRelatedPersons")
+  relatedPersonLinks PatPatientRelatedPerson[] @relation("RelatedPersonLinkedPatient")
 
   @@index([fullName, birthDate])
   @@index([phone])
+  @@index([familyCardNumber])
+  @@index([motherNik])
+  @@index([occupationId])
+  @@index([languageCode])
+  @@index([countryCode])
+  @@index([provinceCode])
+  @@index([regencyCode])
+  @@index([districtCode])
+  @@index([villageCode])
+  @@index([createdBy])
+  @@index([updatedBy])
   @@map("pat_patients")
 }
 
@@ -562,6 +832,74 @@ model PatPatientIdentity {
   @@unique([identityType, identityNumber])
   @@index([patientId])
   @@map("pat_patient_identities")
+}
+
+model PatPatientCoverage {
+  id                    String                            @id @default(uuid()) @db.Uuid
+  patientId             String                            @map("patient_id")
+  patient               PatPatient                        @relation(fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payerId               String                            @map("payer_id")
+  payer                 CorePayer                         @relation(fields: [payerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberNumber          String                            @map("member_number") @db.VarChar(50)
+  policyNumber          String?                           @map("policy_number") @db.VarChar(50)
+  coverageClass         String?                           @map("coverage_class") @db.VarChar(20)
+  primaryFacilityCode   String?                           @map("primary_facility_code") @db.VarChar(30)
+  primaryFacilityName   String?                           @map("primary_facility_name") @db.VarChar(100)
+  participantStatus     String?                           @map("participant_status") @db.VarChar(50)
+  participantStatusCode String?                           @map("participant_status_code") @db.VarChar(20)
+  isDefault             Boolean                           @default(false) @map("is_default")
+  isActive              Boolean                           @default(true) @map("is_active")
+  validFrom             DateTime?                         @map("valid_from") @db.Date
+  validUntil            DateTime?                         @map("valid_until") @db.Date
+  verificationStatus    PatientCoverageVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  lastVerifiedAt        DateTime?                         @map("last_verified_at")
+  notes                 String?                           @db.Text
+  createdBy             String?                           @map("created_by")
+  updatedBy             String?                           @map("updated_by")
+  creator               CoreUser?                         @relation("PatientCoverageCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater               CoreUser?                         @relation("PatientCoverageUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt             DateTime                          @default(now()) @map("created_at")
+  updatedAt             DateTime                          @updatedAt @map("updated_at")
+
+  @@index([patientId])
+  @@index([payerId])
+  @@index([memberNumber])
+  @@index([createdBy])
+  @@index([updatedBy])
+  @@map("pat_patient_coverages")
+}
+
+model PatPatientRelatedPerson {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  patientId            String                  @map("patient_id")
+  patient              PatPatient              @relation("PatientRelatedPersons", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  relatedPatientId     String?                 @map("related_patient_id")
+  relatedPatient       PatPatient?             @relation("RelatedPersonLinkedPatient", fields: [relatedPatientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  relationship         PatientRelationshipType
+  relationshipOther    String?                 @map("relationship_other") @db.VarChar(100)
+  fullName             String                  @map("full_name") @db.VarChar(150)
+  nik                  String?                 @db.VarChar(16)
+  phone                String?                 @db.VarChar(20)
+  email                String?                 @db.VarChar(100)
+  address              String?                 @db.Text
+  isEmergencyContact   Boolean                 @default(true) @map("is_emergency_contact")
+  isLegalGuardian      Boolean                 @default(false) @map("is_legal_guardian")
+  isFinancialGuarantor Boolean                 @default(false) @map("is_financial_guarantor")
+  isPrimary            Boolean                 @default(false) @map("is_primary")
+  isActive             Boolean                 @default(true) @map("is_active")
+  notes                String?                 @db.Text
+  createdBy            String?                 @map("created_by")
+  updatedBy            String?                 @map("updated_by")
+  creator              CoreUser?               @relation("PatientRelatedPersonCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater              CoreUser?               @relation("PatientRelatedPersonUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt            DateTime                @default(now()) @map("created_at")
+  updatedAt            DateTime                @updatedAt @map("updated_at")
+
+  @@index([patientId])
+  @@index([relatedPatientId])
+  @@index([createdBy])
+  @@index([updatedBy])
+  @@map("pat_patient_related_persons")
 }
 
 // ============================================================================
@@ -1898,6 +2236,7 @@ model CorePayer {
   @@index([createdById])
   @@index([updatedById])
   corePayerExternalMappingRecords CorePayerExternalMapping[]
+  patientCoverages PatPatientCoverage[]
 
   @@map("core_payers")
 }

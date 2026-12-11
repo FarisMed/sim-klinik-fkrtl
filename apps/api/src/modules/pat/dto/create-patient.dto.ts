@@ -2,7 +2,6 @@ import {
   IsArray,
   IsObject,
   IsBoolean,
-  IsDateString,
   IsEmail,
   IsIn,
   IsOptional,
@@ -12,10 +11,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { PatientProfileDto } from './patient-profile.dto';
 
 export class PatientIdentityInputDto {
-  @IsIn(['NIK', 'BPJS_CARD', 'SATUSEHAT_IHS', 'PASSPORT', 'INSURANCE'])
-  identityType!: 'NIK' | 'BPJS_CARD' | 'SATUSEHAT_IHS' | 'PASSPORT' | 'INSURANCE';
+  @IsIn(['NIK', 'BPJS_CARD', 'SATUSEHAT_IHS', 'PASSPORT', 'INSURANCE', 'OTHER'])
+  identityType!: 'NIK' | 'BPJS_CARD' | 'SATUSEHAT_IHS' | 'PASSPORT' | 'INSURANCE' | 'OTHER';
 
   @IsString()
   @MinLength(3)
@@ -32,17 +32,14 @@ export class PatientIdentityInputDto {
   notes?: string;
 }
 
-export class CreatePatientDto {
+export class CreatePatientDto extends PatientProfileDto {
   @IsString()
   @MinLength(2)
   @MaxLength(160)
   fullName!: string;
 
-  @IsIn(['MALE', 'FEMALE', 'UNKNOWN'])
-  gender!: 'MALE' | 'FEMALE' | 'UNKNOWN';
-
-  @IsDateString()
-  birthDate!: string;
+  @IsIn(['MALE', 'FEMALE', 'UNKNOWN', 'UNDETERMINED'])
+  gender!: 'MALE' | 'FEMALE' | 'UNKNOWN' | 'UNDETERMINED';
 
   @IsOptional()
   @IsString()
@@ -51,6 +48,7 @@ export class CreatePatientDto {
 
   @IsOptional()
   @IsEmail()
+  @MaxLength(100)
   email?: string;
 
   @IsOptional()

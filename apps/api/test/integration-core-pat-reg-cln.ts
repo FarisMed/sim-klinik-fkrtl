@@ -482,7 +482,7 @@ async function run() {
           phone: 'CONTACT-TEST-ONLY',
           allergiesNote: 'Catatan alergi sintetis untuk integration test',
           isDummy: true,
-          identities: [{ identityType: 'NIK', identityNumber: dummyIdentity, isPrimary: true }],
+          identities: [{ identityType: 'OTHER', identityNumber: dummyIdentity, isPrimary: true }],
         },
       }),
       201,

@@ -172,6 +172,7 @@ export class BiService {
     const ageGroups: Record<string, number> = { '0-17': 0, '18-34': 0, '35-54': 0, '55+': 0 };
     for (const patient of patients) {
       gender[patient.gender] = (gender[patient.gender] ?? 0) + 1;
+      if (!patient.birthDate) continue;
       let age = asOf.getUTCFullYear() - patient.birthDate.getUTCFullYear();
       const beforeBirthday = asOf.getUTCMonth() < patient.birthDate.getUTCMonth() ||
         (asOf.getUTCMonth() === patient.birthDate.getUTCMonth() && asOf.getUTCDate() < patient.birthDate.getUTCDate());

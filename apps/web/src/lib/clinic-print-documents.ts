@@ -12,13 +12,13 @@ const paymentMethods: Record<PaymentMethod, string> = {
   TRANSFER: 'Transfer', QRIS: 'QRIS', BPJS_CLAIM: 'Klaim BPJS', INSURANCE_CLAIM: 'Klaim asuransi',
 };
 
-export function printPatientIdentity(patient: { id: string; fullName: string; mrn: string; birthDate: string }): ClinicPrintDocument {
+export function printPatientIdentity(patient: { id: string; fullName: string; mrn: string; birthDate: string | null }): ClinicPrintDocument {
   return {
     title: 'Label identitas pasien', number: patient.mrn, size: 'label',
     reference: { type: 'patient', id: patient.id },
     items: [
       { label: 'Nama pasien', value: patient.fullName },
-      { label: 'Tanggal lahir', value: formatPrintDate(patient.birthDate) },
+      { label: 'Tanggal lahir', value: patient.birthDate ? formatPrintDate(patient.birthDate) : 'Belum diketahui' },
     ],
   };
 }

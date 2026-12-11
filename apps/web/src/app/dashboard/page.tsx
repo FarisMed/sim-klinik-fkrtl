@@ -88,6 +88,18 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
     satusehat: 'SATUSEHAT', bi: 'Business Intelligence', master: 'Master Pengaturan',
   };
 
+  const workspaceShortcuts: { tab: DashboardTab; description: string }[] = [
+    { tab: 'master', description: 'Konfigurasi fasilitas, staf, dan layanan' },
+    { tab: 'registration', description: 'Daftarkan kunjungan dan kelola antrean' },
+    { tab: 'patients', description: 'Cari pasien dan kelola identitas' },
+    { tab: 'clinical', description: 'Buka kunjungan dan catatan klinis' },
+    { tab: 'pharmacy', description: 'Telaah resep dan pantau stok' },
+    { tab: 'billing', description: 'Kelola tagihan dan pembayaran' },
+    { tab: 'bpjs', description: 'Cek kepesertaan dan status layanan' },
+    { tab: 'satusehat', description: 'Periksa status sinkronisasi' },
+    { tab: 'bi', description: 'Lihat laporan dan ekspor data' },
+  ];
+
   function openCopilot() {
     const dialog = copilotDialog.current;
     if (dialog && !dialog.open) {
@@ -197,10 +209,10 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
         <main className="workspace-main">
-          {/* Top Bar Auth & Sync */}
           <header className="workspace-header">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              {roleCode && <span className="workspace-session">Sesi tervalidasi: {roleCode}</span>}
+              <h2>
                 {activeTab === 'overview' && 'Ringkasan Operasional Klinik'}
                 {activeTab === 'patients' && 'Modul Master Pasien & Identitas (02-PAT)'}
                 {activeTab === 'registration' && 'Modul Pendaftaran & Antrean (03-REG)'}
@@ -212,30 +224,16 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 {activeTab === 'bi' && 'Business Intelligence Eksekutif (09-BI)'}
                 {activeTab === 'master' && 'Master Pengaturan'}
               </h2>
-              <p className="text-xs text-slate-500">
-                Clinical workspace · SIM Klinik Utama FKRTL
-              </p>
-              {roleCode && <span className="text-xs text-emerald-700">Sesi tervalidasi: {roleCode}</span>}
             </div>
 
             <div className="workspace-actions">
               <button ref={copilotTrigger} type="button" aria-haspopup="dialog" aria-expanded={copilotOpen} aria-controls="workspace-copilot" onClick={openCopilot}>
                 Buka Copilot
               </button>
-              <button
-                type="button"
-                disabled={loggingOut}
-                onClick={handleLogout}
-                className="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold"
-              >
-                {loggingOut ? 'Mengakhiri sesi…' : 'Keluar'}
+              <button type="button" disabled={loggingOut} onClick={handleLogout}>
+                {loggingOut ? 'Mengakhiri sesi?' : 'Keluar'}
               </button>
-              <button
-                type="button"
-                disabled={loading || !token.trim()}
-                onClick={() => refreshAll()}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
-              >
+              <button type="button" disabled={loading || !token.trim()} onClick={() => refreshAll()}>
                 {loading ? 'Memuat...' : 'Muat Data'}
               </button>
             </div>
@@ -249,104 +247,45 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
           {activeTab === 'overview' && (
             <div className="workspace-overview">
-              {canAccess(roleCode, 'bi') && (<><p role="status" className="workspace-status">{loading ? "Memuat ringkasan…" : summaryFailed ? "Ringkasan tidak tersedia atau akses dibatasi." : kpis ? "Ringkasan dari API klinik" : "Ringkasan belum tersedia."}</p>
-              <div className="workspace-kpis">
-                <div className="workspace-kpi">
-                  <div className="text-xs text-slate-500">Kunjungan Aktif</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1">
-                    {kpis?.activeRegistrations ?? '—'}
+              {canAccess(roleCode, 'bi') && (
+                <section className="workspace-metrics" aria-labelledby="workspace-metrics-title">
+                  <div className="workspace-section-heading">
+                    <h3 id="workspace-metrics-title">Indikator operasional</h3>
+                    <p role="status" className="workspace-status">
+                      {loading ? 'Memuat ringkasan?' : summaryFailed ? 'Ringkasan tidak tersedia atau akses dibatasi.' : kpis ? 'Ringkasan dari API klinik' : 'Ringkasan belum tersedia.'}
+                    </p>
                   </div>
+                  <dl className="workspace-kpis">
+                    {[
+                      { label: 'Kunjungan Aktif', value: kpis?.activeRegistrations },
+                      { label: 'Resep Diserahkan', value: kpis?.dispensedPrescriptions },
+                      { label: 'SEP BPJS Aktif', value: kpis?.bpjsSepActive },
+                      { label: 'Data SATUSEHAT Tersinkron', value: kpis?.ssSyncCount },
+                    ].map(({ label, value }) => (
+                      <div className="workspace-kpi" key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value ?? '?'}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )}
+              <section className="workspace-directory" aria-labelledby="workspace-directory-title">
+                <div className="workspace-section-heading">
+                  <h3 id="workspace-directory-title">Akses cepat</h3>
                 </div>
-                <div className="workspace-kpi">
-                  <div className="text-xs text-slate-500">e-Resep Dispensed</div>
-                  <div className="text-2xl font-bold text-emerald-700 mt-1">
-                    {kpis?.dispensedPrescriptions ?? '—'}
-                  </div>
-                </div>
-                <div className="workspace-kpi">
-                  <div className="text-xs text-slate-500">SEP BPJS Aktif</div>
-                  <div className="text-2xl font-bold text-sky-700 mt-1">
-                    {kpis?.bpjsSepActive ?? '—'}
-                  </div>
-                </div>
-                <div className="workspace-kpi">
-                  <div className="text-xs text-slate-500">FHIR Tersinkron</div>
-                  <div className="text-2xl font-bold text-indigo-700 mt-1">
-                    {kpis?.ssSyncCount ?? '—'}
-                  </div>
-                </div>
-              </div></>)}
-
-              <div className="workspace-card">
-                <h3 className="text-sm font-bold text-slate-900 mb-2">Pintasan Operasional Modul</h3>
-                <p className="text-xs text-slate-500 mb-4">
-                  Alur yang tersedia mencakup master pasien, pendaftaran dan antrean, catatan klinis, farmasi, billing, integrasi, dan laporan. Akses tindakan tetap diperiksa oleh API sesuai role.
-                </p>
                 <div className="workspace-shortcuts">
-                  {canAccess(roleCode, 'patients') && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('patients')}
-                    className="px-3.5 py-2 rounded-xl bg-cyan-700 text-white text-xs font-semibold hover:bg-cyan-800"
-                  >
-                    Buka 02-PAT Pasien
-                  </button>
-                  )}
-                  {canAccess(roleCode, 'registration') && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('registration')}
-                    className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800"
-                  >
-                    Buka 03-REG Pendaftaran
-                  </button>
-                  )}
-                  {canAccess(roleCode, 'clinical') && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('clinical')}
-                    className="px-3.5 py-2 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
-                  >
-                    Buka 04-CLN Rekam Medis
-                  </button>
-                  )}
-                  {canAccess(roleCode, 'pharmacy') && (<button
-                    type="button"
-                    onClick={() => setActiveTab('pharmacy')}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    Buka 05-PHA Farmasi
-                  </button>)}
-                  {canAccess(roleCode, 'billing') && (<button
-                    type="button"
-                    onClick={() => setActiveTab('billing')}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
-                  >
-                    Buka 06-BIL Kasir
-                  </button>)}
-                  {canAccess(roleCode, 'bpjs') && (<button
-                    type="button"
-                    onClick={() => setActiveTab('bpjs')}
-                    className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
-                  >
-                    Buka 07-INT-BPJS
-                  </button>)}
-                  {canAccess(roleCode, 'satusehat') && (<button
-                    type="button"
-                    onClick={() => setActiveTab('satusehat')}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
-                  >
-                    Buka 08-INT-SS SATUSEHAT
-                  </button>)}
-                  {canAccess(roleCode, 'bi') && (<button
-                    type="button"
-                    onClick={() => setActiveTab('bi')}
-                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-800 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    Buka 09-BI Dashboard
-                  </button>)}
+                  {workspaceShortcuts.filter(({ tab }) => canAccess(roleCode, tab)).map(({ tab, description }) => (
+                    <button type="button" key={tab} onClick={() => setActiveTab(tab)}>
+                      <span>
+                        <strong>{moduleLabels[tab]}</strong>
+                        <small>{description}</small>
+                      </span>
+                      <span className="workspace-shortcut-arrow" aria-hidden="true">?</span>
+                    </button>
+                  ))}
                 </div>
-              </div>
+              </section>
             </div>
           )}
 
@@ -420,7 +359,6 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
           )}
         </main>
         <dialog ref={copilotDialog} id="workspace-copilot" className="workspace-copilot" aria-labelledby="workspace-copilot-title" onClose={restoreCopilotFocus}>
-          <span className="workspace-eyebrow">FARIS INTELLIGENCE · AI READY</span>
           <h2 id="workspace-copilot-title">AI Copilot</h2>
           <p>Model AI belum aktif.</p>
           <p>Ruang persiapan asisten kontekstual untuk modul {moduleLabels[activeTab]}.</p>
