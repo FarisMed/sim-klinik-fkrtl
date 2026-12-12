@@ -7,6 +7,8 @@ on:
       - 'apps/api/test/emr-relational-integrity.cjs'
       - 'apps/api/test/emr-concurrency.cjs'
       - 'apps/api/test/integration-*.ts'
+      - 'apps/api/src/modules/cln/**'
+      - 'apps/web/src/**'
       - '.github/workflows/emr-relational-integrity.yml'
   workflow_dispatch:
 permissions:
@@ -147,3 +149,19 @@ jobs:
           name: emr-regression-${{ matrix.suite }}
           path: apps/api/emr-regression.log
           if-no-files-found: warn
+
+  workspace-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run build

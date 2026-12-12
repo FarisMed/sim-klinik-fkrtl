@@ -2,6 +2,8 @@
 
 import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useClinicalSummary } from './clinical-context';
+import { PatientProfileLayout, type ProfileTab } from './patient-profile-layout';
 import { ClinicalPatientBanner } from './clinical-patient-banner';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
@@ -72,6 +74,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const selectedQueue = queues.find((q) => q.registration.id === selectedRegId) ?? null;
+  const [profileTab,setProfileTab] = useState<ProfileTab>('encounter');
+  const summary = useClinicalSummary(token, selectedQueue?.registration.patient.id ?? '', selectedRegId, '');
+  const summaryReady = summary.status === 'ready' && !!summary.data;
   const canRecord = Boolean(selectedQueue && (!selectedQueue.stage || selectedQueue.status === 'IN_SERVICE'));
 
   async function changeSelectedQueue(status: QueueStatus) {
@@ -112,6 +117,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   }, [loadQueues]);
 
   useEffect(() => {
+    setProfileTab('encounter');
     setLoadedRegistrationId('');
     setSuccessMsg(null);
     setAddendumReason('');
@@ -172,7 +178,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
       return;
     }
 
-    if (loadedRegistrationId !== selectedRegId || !canRecord) return;
+    if (!summaryReady || loadedRegistrationId !== selectedRegId || !canRecord) return;
     if (canEditDoctorSections && ((encounter?.diagnoses.length ?? 0) > 1 || (encounter?.procedures.length ?? 0) > 1)) {
       setError('Encounter memiliki beberapa diagnosis atau tindakan. Editor saat ini belum mendukung penyuntingan multi-entri; penyimpanan diblokir untuk melindungi data.');
       return;
@@ -235,7 +241,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   }
 
   async function handleFinalSign() {
-    if (!encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
+    if (!summaryReady || !encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -253,7 +259,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
 
   async function handleAddendum(e: React.FormEvent) {
     e.preventDefault();
-    if (!encounter) return;
+    if (!summaryReady || !encounter) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -273,7 +279,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   const isLocked = encounter?.status === 'SIGNED' || encounter?.status === 'AMENDED';
 
   return (
-    <section style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+    <section className="emr-profile-panel" style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <h2 style={{ margin: 0 }}>Modul CLN — Rekam Medis Elektronik / SOAP &amp; TTV (Dummy)</h2>
         <button
@@ -332,13 +338,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
             <button type="button" disabled={saving || unsavedClinical || !canRecord} className="rounded border px-3 py-2" onClick={() => void changeSelectedQueue('DONE')}>Teruskan ke dokter</button>}
         </div>
       )}
-      {selectedQueue && (
-        <ClinicalPatientBanner
-          queue={selectedQueue}
-          encounter={loadedRegistrationId === selectedRegId && encounter?.registration.patient.id === selectedQueue.registration.patient.id ? encounter : null}
-          contextReady={loadedRegistrationId === selectedRegId}
-        />
-      )}
+      {selectedQueue && !summaryReady && <p role={summary.status==='error'?'alert':'status'}>{summary.error || 'Memuat konteks klinis pasien...'}</p>}
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       {(unsavedClinical || pendingPrescription || addendumReason || addendumNote) && (
         <p role="status" className="mb-3 text-sm text-amber-800">Simpan catatan, kirim atau kosongkan resep, dan selesaikan addendum sebelum berpindah pasien.</p>
       )}
@@ -346,8 +347,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
       {loading || (selectedQueue && loadedRegistrationId !== selectedRegId && !error) ? (
         <p style={{ color: '#64748b' }}>Memuat data RME...</p>
       ) : (
-        selectedQueue && loadedRegistrationId === selectedRegId && (
-          <>
+        selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (
+          <PatientProfileLayout summary={summary.data} encounter={encounter} tab={profileTab} onTab={setProfileTab}
+            locked={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
+            banner={<ClinicalPatientBanner queue={selectedQueue} encounter={encounter} contextReady={true} summary={summary.data}/>}>
             <form
               onSubmit={handleSaveEncounter}
               onChange={() => setUnsavedClinical(true)}
@@ -699,7 +702,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                 )}
               </form>
             )}
-          </>
+          </PatientProfileLayout>
         )
       )}
     </section>

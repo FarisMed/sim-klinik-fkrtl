@@ -133,6 +133,58 @@ export class ClnService {
     return this.presentEncounter(encounter, role);
   }
 
+  async getClinicalSummary(patientId: string, registrationId: string, actorId: string, role: string) {
+    if (!['DOCTOR', 'NURSE'].includes(role) || !await this.prisma.coreUser.findFirst({
+      where: { id: actorId, isActive: true, role: { code: role } }, select: { id: true },
+    })) throw new ForbiddenException('Otoritas klinis diperlukan');
+    // Same care relationship policy as clinical encounter reads. In legacy OFF mode,
+    // allow today's unassigned intake, including registration before encounter creation.
+    const scope: Prisma.RegRegistrationWhereInput = !this.unitAccess.enforced() && role === 'DOCTOR'
+      ? { OR: [clinicalVisitScope(actorId, role), { practitionerId: null, registrationDate: clinicDate(),
+          status: { in: ['REGISTERED', 'IN_PROGRESS'] }, OR: [{ encounter: null },
+            { encounter: { practitionerId: null, status: 'IN_PROGRESS', signedAt: null } }] }] }
+      : this.encounterReadScope(actorId, role);
+    const row = await this.prisma.regRegistration.findFirst({
+      where: { id: registrationId, patientId, status: { not: 'CANCELLED' }, AND: [scope] },
+      select: {
+        id: true, registrationNumber: true, registrationDate: true, payerType: true, status: true,
+        polyclinic: { select: { id: true, code: true, name: true } },
+        practitioner: { select: { id: true, fullName: true } },
+        encounter: { select: { id: true, encounterNumber: true, status: true, signedAt: true,
+          practitioner: { select: { id: true, fullName: true } } } },
+        patient: { select: { id: true, mrn: true, fullName: true, gender: true, birthDate: true,
+          bloodType: true, rhesus: true, allergiesNote: true,
+          ...(role === 'DOCTOR' ? { ihsPatientId: true, identities: {
+            where: { identityType: 'NIK' }, orderBy: [{ isPrimary: 'desc' as const }, { id: 'asc' as const }],
+            take: 2, select: { identityNumber: true },
+          } } : {}),
+          e02ClnAllergyPatientId: { orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], take: 51,
+            select: { substanceName: true, clinicalStatus: true, verificationStatus: true, criticality: true } },
+          e02ClnAllergyReviewPatientId: { orderBy: [{ reviewedAt: 'desc' }, { id: 'asc' }], take: 1,
+            select: { status: true, reviewedAt: true } },
+        } },
+      },
+    });
+    if (!row) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
+    const p = row.patient;
+    const mask = (value: string | null | undefined) => value ? '••••' + (value.length > 4 ? value.slice(-4) : '') : null;
+    // Never return raw identity numbers; no reveal permission is introduced here.
+    const identity = p as typeof p & { identities?: { identityNumber: string }[]; ihsPatientId?: string | null };
+    return {
+      patient: { id: p.id, mrn: p.mrn, fullName: p.fullName, gender: p.gender, birthDate: p.birthDate,
+        bloodType: p.bloodType, rhesus: p.rhesus, allergiesNote: p.allergiesNote,
+        maskedNik: role === 'DOCTOR' && identity.identities?.length === 1 ? mask(identity.identities[0].identityNumber) : null,
+        maskedIhs: role === 'DOCTOR' ? mask(identity.ihsPatientId) : null },
+      registration: { id: row.id, number: row.registrationNumber, date: row.registrationDate,
+        payerType: row.payerType, status: row.status, polyclinic: row.polyclinic,
+        practitioner: row.encounter?.practitioner ?? row.practitioner },
+      encounter: row.encounter ? { id: row.encounter.id, number: row.encounter.encounterNumber,
+        status: row.encounter.status, signedAt: row.encounter.signedAt } : null,
+      allergies: { records: p.e02ClnAllergyPatientId.slice(0, 50),
+        truncated: p.e02ClnAllergyPatientId.length > 50, latestReview: p.e02ClnAllergyReviewPatientId[0] ?? null },
+    };
+  }
+
   async getPatientClinicalHistory(patientId: string, actorId: string) {
     const unit = this.unitAccess.unitScope({ sub: actorId, role: 'DOCTOR' });
     const relationship: Prisma.RegRegistrationWhereInput = {

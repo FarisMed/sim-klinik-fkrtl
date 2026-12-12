@@ -40,6 +40,14 @@ export class ClnController {
     return this.clnService.getByRegistrationId(registrationId, req.user.sub, req.user.role);
   }
 
+  @Get('patients/:patientId/registrations/:registrationId/summary')
+  @Roles('DOCTOR', 'NURSE')
+  getClinicalSummary(@Param('patientId', new ParseUUIDPipe()) patientId: string,
+    @Param('registrationId', new ParseUUIDPipe()) registrationId: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.getClinicalSummary(patientId, registrationId, req.user.sub, req.user.role);
+  }
+
   @Get('encounters/:id/pharmacy-tickets')
   @Roles('DOCTOR')
   getPharmacyTickets(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {

@@ -1420,6 +1420,19 @@ async function run() {
     expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 80 } }), 201, 'perawat mencatat TTV pada poli penugasan');
     const note = expectStatus(await saveNote(doctorToken, mine.id, { subjective: 'Scoped synthetic SOAP' }),
       201, 'dokter pemilik dengan penugasan unit mencatat SOAP');
+    const summaryPath = '/cln/patients/' + scopedPatient.id + '/registrations/' + mine.id + '/summary';
+    const clinicalSummary = expectStatus(await api(summaryPath, { token: doctorToken }), 200, 'ringkasan klinis dokter pemilik');
+    assert.equal(clinicalSummary.patient.id, scopedPatient.id);
+    assert.equal(clinicalSummary.registration.id, mine.id);
+    assert.equal(clinicalSummary.encounter.id, note.id);
+    assert.equal('identities' in clinicalSummary.patient, false);
+    assert.equal('ihsPatientId' in clinicalSummary.patient, false);
+    const nurseSummary = expectStatus(await api(summaryPath, { token: nurseToken }), 200, 'ringkasan triase');
+    assert.equal(nurseSummary.patient.maskedNik, null);
+    assert.equal(nurseSummary.patient.maskedIhs, null);
+    expectStatus(await api(summaryPath, { token: otherDoctorToken }), 404, 'ringkasan dokter lain ditolak');
+    expectStatus(await api(summaryPath, { token: registrationToken }), 403, 'ringkasan role pendaftaran ditolak');
+    expectStatus(await api('/cln/patients/' + randomUUID() + '/registrations/' + mine.id + '/summary', { token: doctorToken }), 404, 'ringkasan pasangan pasien registrasi salah ditolak');
     const nurseView = expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: nurseToken }),
       200, 'perawat membaca proyeksi triase');
     assert.equal(nurseView.subjective, null);
@@ -1433,6 +1446,7 @@ async function run() {
     await api('/core/unit-assignments/' + nurseGrant.id + '/revoke', { method: 'PATCH', token: adminToken })
       .then((result) => expectStatus(result, 204, 'ADMIN mencabut penugasan'));
     assert.deepEqual(await visibleIds('/core/units', nurseToken), []);
+    expectStatus(await api(summaryPath, { token: nurseToken }), 404, 'ringkasan setelah penugasan dicabut ditolak');
     expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: nurseToken }), 404,
       'pencabutan berlaku untuk sesi yang sedang berjalan');
     expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 84 } }), 403, 'penugasan yang dicabut menolak tulis');

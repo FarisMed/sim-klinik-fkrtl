@@ -217,3 +217,22 @@ export async function createEncounterAddendum(
   }
   return res.json() as Promise<EncounterItem>;
 }
+
+export interface ClinicalSummary {
+  patient: { id: string; mrn: string; fullName: string; gender: string; birthDate: string | null;
+    bloodType: string | null; rhesus: string | null; allergiesNote: string | null; maskedNik: string | null; maskedIhs: string | null };
+  registration: { id: string; number: string; date: string; payerType: string; status: string;
+    polyclinic: { id: string; code: string; name: string }; practitioner: { id: string; fullName: string } | null };
+  encounter: { id: string; number: string; status: string; signedAt: string | null } | null;
+  allergies: { records: { substanceName: string; clinicalStatus: string; verificationStatus: string; criticality: string | null }[];
+    truncated: boolean; latestReview: { status: string; reviewedAt: string } | null };
+}
+export async function fetchClinicalSummary(token: string, patientId: string, registrationId: string, signal: AbortSignal): Promise<ClinicalSummary> {
+  const response = await fetch(`${API_BASE}/cln/patients/${encodeURIComponent(patientId)}/registrations/${encodeURIComponent(registrationId)}/summary`, {
+    headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(response.status === 404 || response.status === 403 ? 'Akses konteks klinis tidak tersedia.' : 'Gagal memuat ringkasan klinis.');
+  const result = await response.json() as ClinicalSummary;
+  if (result.patient.id !== patientId || result.registration.id !== registrationId) throw new Error('Konteks klinis tidak cocok.');
+  return result;
+}
