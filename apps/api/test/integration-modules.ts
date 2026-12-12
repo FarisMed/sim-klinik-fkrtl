@@ -358,7 +358,7 @@ async function run() {
     console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi pembayaran/pembayaran parsial-lunas/void/konkurensi.');
   } finally {
     try {
-      await cleanup();
+      if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
     } finally {
       await prisma.$disconnect();
     }

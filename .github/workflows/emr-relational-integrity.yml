@@ -5,6 +5,8 @@ on:
     paths:
       - 'apps/api/prisma/**'
       - 'apps/api/test/emr-relational-integrity.cjs'
+      - 'apps/api/test/emr-concurrency.cjs'
+      - 'apps/api/test/integration-*.ts'
       - '.github/workflows/emr-relational-integrity.yml'
   workflow_dispatch:
 permissions:
@@ -51,4 +53,97 @@ jobs:
         with:
           name: emr-relational-integrity-result
           path: apps/api/emr-relational-integrity-result.json
+          if-no-files-found: warn
+
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: emr_test
+          POSTGRES_PASSWORD: emr_test_only
+          POSTGRES_DB: sim_klinik_emr_concurrency_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U emr_test -d sim_klinik_emr_concurrency_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://emr_test:emr_test_only@127.0.0.1:5432/sim_klinik_emr_concurrency_test?schema=public
+      EMR_DISPOSABLE_TEST: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npx --no-install prisma generate
+      - run: npx --no-install prisma migrate deploy
+      - run: node test/emr-concurrency.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emr-concurrency-result
+          path: apps/api/emr-concurrency-result.json
+          if-no-files-found: warn
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [integration-core-pat-reg-cln, integration-modules, integration-bridging]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: emr_test
+          POSTGRES_PASSWORD: emr_test_only
+          POSTGRES_DB: sim_klinik_emr_regression_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U emr_test -d sim_klinik_emr_regression_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://emr_test:emr_test_only@127.0.0.1:5432/sim_klinik_emr_regression_test?schema=public
+      EMR_DISPOSABLE_TEST: '1'
+      NODE_ENV: test
+      BPJS_BRIDGE_MODE: SANDBOX_MOCK
+      SATUSEHAT_ENVIRONMENT: 'OFF'
+      INTEGRATION_WORKER_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npx --no-install prisma generate
+      - run: npx --no-install prisma migrate deploy
+      - run: npm run build
+      - name: Run existing regression assertions
+        run: |
+          set -o pipefail
+          npx --no-install ts-node test/${{ matrix.suite }}.ts 2>&1 | tee emr-regression.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emr-regression-${{ matrix.suite }}
+          path: apps/api/emr-regression.log
           if-no-files-found: warn

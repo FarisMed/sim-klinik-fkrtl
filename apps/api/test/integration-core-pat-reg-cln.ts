@@ -1444,7 +1444,7 @@ async function run() {
     } finally {
       if (connected) {
         try {
-          await cleanup();
+          if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
         } finally {
           await prisma.$disconnect();
         }

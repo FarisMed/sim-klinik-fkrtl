@@ -171,6 +171,7 @@ async function run() {
   } finally {
     try {
       if (app) await app.close();
+      if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) {
       await prisma.intOutboxEvent.deleteMany({ where: { aggregateId: { in: [registrationId, patientId] } } });
       await prisma.intSsMapping.deleteMany({ where: { localResourceId: patientId } });
       await prisma.coreAuditLog.deleteMany({ where: { actorId: userId } });
@@ -179,6 +180,7 @@ async function run() {
       await prisma.coreClinicUnit.deleteMany({ where: { id: unitId } });
       await prisma.coreUser.deleteMany({ where: { id: userId } });
       if (roleId) await prisma.coreRole.deleteMany({ where: { id: roleId } });
+      }
     } finally {
       globalThis.fetch = originalFetch;
       await prisma.$disconnect();
