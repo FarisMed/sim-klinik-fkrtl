@@ -75,7 +75,9 @@ export default function ClinicDashboardPage() {
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [selectedTab, setSelectedTab] = useState<DashboardTab>('overview');
   const activeTab = canAccess(roleCode, selectedTab) ? selectedTab : 'overview';
+  const [clinicalDirty,setClinicalDirty]=useState(false);
   function setActiveTab(tab: DashboardTab) {
+    if(activeTab==='clinical'&&tab!=='clinical'&&clinicalDirty)return;
     if (canAccess(roleCode, tab)) setSelectedTab(tab);
   }
   const [copilotOpen, setCopilotOpen] = useState(false);
@@ -143,6 +145,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
   }, [token, roleCode]);
 
   async function handleLogout() {
+    if(clinicalDirty&&!window.confirm('Draft klinis belum disimpan. Keluar dan buang perubahan?'))return;
     setLoggingOut(true);
     setAuthError(null);
     try {
@@ -209,6 +212,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
         <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
 
         <main className="workspace-main">
+          {activeTab==='clinical'&&clinicalDirty&&<p role="status">Selesaikan atau buang draft klinis sebelum berpindah modul.</p>}
           <header className="workspace-header">
             <div>
               {roleCode && <span className="workspace-session">Sesi tervalidasi: {roleCode}</span>}
@@ -295,7 +299,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             <RegistrationQueuePanel token={token} roleCode={roleCode} units={units} />
           )}
 
-          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} medicines={medicines} />}
+          {activeTab === 'clinical' && roleCode && <ClinicalEmrPanel token={token} roleCode={roleCode} userId={userId} medicines={medicines} onDraftStateChange={setClinicalDirty} />}
 
           {activeTab === 'pharmacy' && (
             <>

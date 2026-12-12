@@ -102,6 +102,7 @@ model CoreUser {
   lastLoginAt         DateTime?         @map("last_login_at")
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
+  contextSaveReceipts ClnSaveReceipt[]
   authSessions        CoreAuthSession[]
   auditLogs           CoreAuditLog[]
   clinicSessions      RegClinicSession[]
@@ -1206,6 +1207,7 @@ model ClnEncounter {
   addendums           ClnAddendum[]
   prescriptions       PhaPrescription[]
 
+  contextSaveReceipts ClnSaveReceipt[]
   @@index([status, createdAt])
   @@map("cln_encounters")
 
@@ -4055,4 +4057,19 @@ model ClnNutritionAssessment {
   @@index([createdById], map: "e02_cln_nutrition_assessments_created_by_id_ix")
   @@index([updatedById], map: "e02_cln_nutrition_assessments_updated_by_id_ix")
   @@map("cln_nutrition_assessments")
+}
+
+model ClnSaveReceipt {
+  key String @id @db.Uuid
+  encounterId String @map("encounter_id")
+  encounter ClnEncounter @relation(fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String @map("actor_id")
+  actor CoreUser @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  roleCode String @map("role_code")
+  requestHash String @db.Char(64) @map("request_hash")
+  resultVersion DateTime @map("result_version")
+  createdAt DateTime @default(now()) @map("created_at")
+  @@index([encounterId])
+  @@index([actorId])
+  @@map("cln_save_receipts")
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UnitAccessService } from '../core/unit-access.service';
 import { assertAdmitted, issueServiceTicket } from '../reg/queue-flow';
 import { activeClinicalVisitScope, clinicalVisitScope } from '../../clinic-care-scope';
@@ -214,8 +215,13 @@ export class ClnService {
     });
   }
 
-  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string, expectedVersion?: string) {
+  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string, expectedVersion?: string, idempotencyKey?: string) {
+    if (idempotencyKey !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) throw new BadRequestException('Idempotency-Key harus UUID');
+    const key = idempotencyKey?.toLowerCase();
+    const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])) : value;
+    const requestHash = createHash('sha256').update(JSON.stringify(canonical(dto))).digest('hex');
     return this.prisma.$transaction(async (tx) => {
+      if (key) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'cln-save:'+key}))::text`;
       const snapshot = await tx.clnEncounter.findUnique({
         where: { registrationId: dto.registrationId }, select: { updatedAt: true },
       });
@@ -246,6 +252,17 @@ export class ClnService {
         throw new NotFoundException('Data registrasi kunjungan tidak ditemukan');
       }
       await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, registration.polyclinicId);
+      if (key) {
+        const receipt = await tx.clnSaveReceipt.findUnique({where:{key},include:{encounter:{select:{registrationId:true}}}});
+        if (receipt) {
+          if (receipt.actorId !== actorId || receipt.roleCode !== roleCode || receipt.encounter.registrationId !== dto.registrationId || receipt.requestHash !== requestHash)
+            throw new ConflictException('Idempotency-Key sudah digunakan untuk request berbeda');
+          const replay = await tx.clnEncounter.findFirst({where:{id:receipt.encounterId, registration:{AND:[this.encounterReadScope(actorId,roleCode),{status:{not:'CANCELLED'}}]}},include:ENCOUNTER_INCLUDE});
+          if (!replay) throw new ForbiddenException('Akses konteks klinis tidak tersedia');
+          // Return current authorized projection, not a stored PHI response.
+          return this.presentEncounter(replay,roleCode);
+        }
+      }
       if (!['REGISTERED', 'IN_PROGRESS'].includes(registration.status)) {
         throw new ConflictException('Kunjungan sudah ditutup dan rekam medis tidak dapat diubah');
       }
@@ -375,34 +392,34 @@ export class ClnService {
         }
       }
 
+      // Legacy arrays are non-destructive: match complete existing rows, otherwise append.
+      // Explicit ID updates/removals need the separately reviewed lifecycle contract.
       if (dto.diagnoses !== undefined) {
-        await tx.clnDiagnosis.deleteMany({ where: { encounterId } });
-        if (dto.diagnoses.length > 0) {
-          await tx.clnDiagnosis.createMany({
-            data: dto.diagnoses.map((d, idx) => ({
-              encounterId: encounterId!,
-              icd10Code: d.icd10Code.trim().toUpperCase(),
-              icd10Name: d.icd10Name.trim(),
-              diagnosisType: d.diagnosisType ?? (idx === 0 ? 'PRIMARY' : 'SECONDARY'),
-              clinicalNote: d.clinicalNote?.trim() ?? null,
-            })),
-          });
+        const existing = await tx.clnDiagnosis.findMany({where:{encounterId}});
+        const matched = new Set<string>();
+        for (const [idx,d] of dto.diagnoses.entries()) {
+          const data = {icd10Code:d.icd10Code.trim().toUpperCase(),icd10Name:d.icd10Name.trim(),
+            diagnosisType:d.diagnosisType ?? (idx===0?'PRIMARY':'SECONDARY'),clinicalNote:d.clinicalNote?.trim()??null};
+          const same=existing.find(x=>!matched.has(x.id)&&x.icd10Code===data.icd10Code&&x.icd10Name===data.icd10Name&&x.diagnosisType===data.diagnosisType&&x.clinicalNote===data.clinicalNote);
+          if(same){matched.add(same.id);continue;}
+          if(existing.some(x=>x.icd10Code===data.icd10Code)|| (data.diagnosisType==='PRIMARY'&&existing.some(x=>x.diagnosisType==='PRIMARY')))
+            throw new ConflictException('Perubahan diagnosis existing memerlukan koreksi eksplisit berdasarkan ID');
+          const created=await tx.clnDiagnosis.create({data:{encounterId,...data,recordedById:actorId}});
+          existing.push(created);matched.add(created.id);
         }
       }
-
       if (dto.procedures !== undefined) {
-        await tx.clnProcedure.deleteMany({ where: { encounterId } });
-        if (dto.procedures.length > 0) {
-          await tx.clnProcedure.createMany({
-            data: dto.procedures.map((p) => ({
-              encounterId: encounterId!,
-              icd9cmCode: p.icd9cmCode?.trim().toUpperCase() ?? null,
-              procedureName: p.procedureName.trim(),
-              quantity: p.quantity ?? 1,
-              unitPrice: new Prisma.Decimal(p.unitPrice ?? 0),
-              clinicalNote: p.clinicalNote?.trim() ?? null,
-            })),
-          });
+        const existing=await tx.clnProcedure.findMany({where:{encounterId}});
+        const matched=new Set<string>();
+        for(const p of dto.procedures){
+          const data={icd9cmCode:p.icd9cmCode?.trim().toUpperCase()??null,procedureName:p.procedureName.trim(),
+            quantity:p.quantity??1,unitPrice:new Prisma.Decimal(p.unitPrice??0),clinicalNote:p.clinicalNote?.trim()??null};
+          const same=existing.find(x=>!matched.has(x.id)&&x.icd9cmCode===data.icd9cmCode&&x.procedureName===data.procedureName&&x.quantity===data.quantity&&x.unitPrice.equals(data.unitPrice)&&x.clinicalNote===data.clinicalNote);
+          if(same){matched.add(same.id);continue;}
+          if(existing.some(x=>x.icd9cmCode===data.icd9cmCode&&x.procedureName===data.procedureName))
+            throw new ConflictException('Perubahan tindakan existing memerlukan koreksi eksplisit berdasarkan ID');
+          const created=await tx.clnProcedure.create({data:{encounterId,...data,performedById:actorId}});
+          existing.push(created);matched.add(created.id);
         }
       }
 
@@ -431,6 +448,7 @@ export class ClnService {
         } as Prisma.InputJsonValue,
         ipAddress: ip,
       }, tx);
+      if (key) await tx.clnSaveReceipt.create({data:{key,encounterId:saved.id,actorId,roleCode,requestHash,resultVersion:saved.updatedAt}});
       return this.presentEncounter(saved, roleCode);
     });
   }

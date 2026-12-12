@@ -137,9 +137,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v
 export async function fetchEncounterByRegistration(
   token: string,
   registrationId: string,
+  signal?: AbortSignal,
 ): Promise<EncounterItem | null> {
   const res = await fetch(`${API_BASE}/cln/encounters/by-registration/${registrationId}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}` }, signal, cache:'no-store',
   });
   if (res.status === 404) {
     return null;
@@ -154,6 +155,7 @@ export async function upsertEncounter(
   token: string,
   payload: UpsertEncounterPayload,
   expectedVersion?: string,
+  idempotencyKey?: string,
 ): Promise<EncounterItem> {
   const res = await fetch(`${API_BASE}/cln/encounters`, {
     method: 'POST',
@@ -161,12 +163,13 @@ export async function upsertEncounter(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       ...(expectedVersion ? { 'If-Match': expectedVersion } : {}),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.message || 'Gagal menyimpan catatan RME');
+    throw Object.assign(new Error(errBody.message || 'Gagal menyimpan catatan RME'), { status: res.status });
   }
   return res.json() as Promise<EncounterItem>;
 }

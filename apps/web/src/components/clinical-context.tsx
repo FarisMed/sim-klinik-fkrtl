@@ -8,12 +8,12 @@ export function useClinicalSummary(token: string, patientId: string, registratio
     if (!patientId || !registrationId) return;
     const controller = new AbortController();
     const update = (result: SummaryState) => { if (!controller.signal.aborted) setState({token,patientId,registrationId,revision,result}); };
-    update({status:'loading'});
+    setState(previous=>previous?.patientId===patientId&&previous.registrationId===registrationId&&previous.revision===revision&&previous.result.status==='ready'?{...previous,token}: {token,patientId,registrationId,revision,result:{status:'loading'}});
     void fetchClinicalSummary(token,patientId,registrationId,controller.signal).then(data=>update({status:'ready',data})).catch(e=>update({status:'error',error:e instanceof Error?e.message:'Ringkasan tidak tersedia.'}));
     return () => controller.abort();
   }, [token,patientId,registrationId,revision]);
   if (!patientId || !registrationId) return {status:'idle'};
-  return state?.token===token && state.patientId===patientId && state.registrationId===registrationId && state.revision===revision ? state.result : {status:'loading'};
+  return state?.patientId===patientId && state.registrationId===registrationId && state.revision===revision ? state.result : {status:'loading'};
 }
 const PatientContext = createContext<ClinicalSummary['patient'] | null>(null);
 const EncounterContext = createContext<{registration: ClinicalSummary['registration']; encounter: EncounterItem | null} | null>(null);

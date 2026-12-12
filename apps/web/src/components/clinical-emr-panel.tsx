@@ -1,7 +1,7 @@
 'use client';
 
 import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useClinicalSummary } from './clinical-context';
 import { PatientProfileLayout, type ProfileTab } from './patient-profile-layout';
 import { ClinicalPatientBanner } from './clinical-patient-banner';
@@ -20,6 +20,7 @@ import {
   signEncounter,
   UpsertEncounterPayload,
   upsertEncounter,
+  fetchClinicalSummary,
 } from '../lib/cln-api';
 
 interface ClinicalEmrPanelProps {
@@ -27,9 +28,10 @@ interface ClinicalEmrPanelProps {
   roleCode: string;
   userId: string;
   medicines: MedicineItem[];
+  onDraftStateChange?: (dirty:boolean)=>void;
 }
 
-export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: ClinicalEmrPanelProps) {
+export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftStateChange }: ClinicalEmrPanelProps) {
   const todayStr = clinicDateString();
   const canEditClinical = roleCode === 'DOCTOR' || roleCode === 'NURSE';
   const canEditDoctorSections = roleCode === 'DOCTOR';
@@ -72,11 +74,49 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const saveLock=useRef(false);
+  const saveAttempt=useRef<{payload:string;key:string;version?:string}|null>(null);
+  const formRef=useRef<HTMLFormElement>(null);
+  const dialogRef=useRef<HTMLDialogElement>(null);
+  const [nextVisit,setNextVisit]=useState<string|null>(null);
+  const [accessLocked,setAccessLocked]=useState(false);
+  const [accessChecking,setAccessChecking]=useState(false);
+  const accessGeneration=useRef(0);
+  const queueGeneration=useRef(0);
+  const [summaryRevision,setSummaryRevision]=useState(0);
+  const dirty=unsavedClinical||pendingPrescription||Boolean(addendumReason||addendumNote);
+  useEffect(()=>{onDraftStateChange?.(dirty||saving||sendingPrescription);},[dirty,saving,sendingPrescription,onDraftStateChange]);
+  function requestVisit(id:string){
+    if(saveLock.current||saving||sendingPrescription||id===selectedRegId)return;
+    if(dirty){setNextVisit(id);return;}
+    setSelectedRegId(id);
+  }
+  useEffect(()=>{
+    const dialog=dialogRef.current;
+    if(nextVisit!==null&&!dialog?.open)dialog?.showModal();
+    if(nextVisit===null&&dialog?.open)dialog.close();
+  },[nextVisit]);
+  useEffect(()=>{
+    if(!dirty&&!saving&&!sendingPrescription)return;
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return()=>window.removeEventListener('beforeunload',warn);
+  },[dirty,saving,sendingPrescription]);
+  function clearVitals(){setSystolicBp('');setDiastolicBp('');setHeartRate('');setRespiratory('');setTemperatureC('');setSpo2('');setWeightKg('');setHeightCm('');}
+  function lockAccess(){
+    accessGeneration.current++;queueGeneration.current++;
+    setAccessLocked(true);setEncounter(null);setLoadedRegistrationId('');setQueues([]);setSelectedRegId('');
+    setSubjective('');setObjective('');setAssessment('');setPlan('');setIcd10Code('');setIcd10Name('');setProcedureName('');setProcedurePrice('');
+    clearVitals();setUnsavedClinical(false);setPendingPrescription(false);setAddendumReason('');setAddendumNote('');setTicketResult(null);setNextVisit(null);saveAttempt.current=null;
+  }
 
   const selectedQueue = queues.find((q) => q.registration.id === selectedRegId) ?? null;
   const [profileTab,setProfileTab] = useState<ProfileTab>('encounter');
-  const summary = useClinicalSummary(token, selectedQueue?.registration.patient.id ?? '', selectedRegId, '');
-  const summaryReady = summary.status === 'ready' && !!summary.data;
+  const summary = useClinicalSummary(token, selectedQueue?.registration.patient.id ?? '', selectedRegId, String(summaryRevision));
+  const summaryReady = !accessLocked && summary.status === 'ready' && !!summary.data;
+  const patientId=selectedQueue?.registration.patient.id ?? '';
+  const tokenRef=useRef(token);tokenRef.current=token;
+  const activeContext=useRef('');activeContext.current=selectedRegId+'|'+patientId;
   const canRecord = Boolean(selectedQueue && (!selectedQueue.stage || selectedQueue.status === 'IN_SERVICE'));
 
   async function changeSelectedQueue(status: QueueStatus) {
@@ -98,25 +138,30 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
   }
 
   const loadQueues = useCallback(async () => {
+    const generation=++queueGeneration.current;
     setLoading(true);
     try {
       const list = (await fetchQueues(token, todayStr)).filter((item) => !item.stage ||
         (roleCode === 'NURSE' ? item.stage === 'TRIAGE' : item.stage === 'DOCTOR'));
+      if(generation!==queueGeneration.current)return;
       setQueues(list);
       setSelectedRegId((id) => list.some(({ registration }) => registration.id === id)
         ? id : '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat daftar kunjungan poli');
     } finally {
-      setLoading(false);
+      if(generation===queueGeneration.current)setLoading(false);
     }
   }, [token, todayStr, roleCode]);
 
   useEffect(() => {
     void loadQueues();
+    return()=>{queueGeneration.current++;};
   }, [loadQueues]);
 
   useEffect(() => {
+    accessGeneration.current++;
+    setAccessChecking(false);saveAttempt.current=null;setNextVisit(null);
     setProfileTab('encounter');
     setLoadedRegistrationId('');
     setSuccessMsg(null);
@@ -128,6 +173,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     setEncounter(null);
     if (!selectedRegId) return;
     let active = true;
+    const controller=new AbortController();
     setError(null);
     setSystolicBp('');
     setDiastolicBp('');
@@ -138,9 +184,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     setWeightKg('');
     setHeightCm('');
 
-    void fetchEncounterByRegistration(token, selectedRegId).then((data) => {
+    void fetchEncounterByRegistration(tokenRef.current, selectedRegId,controller.signal).then((data) => {
       if (!active) return;
-      if (data && data.registrationId !== selectedRegId) throw new Error('Konteks encounter tidak cocok.');
+      if (data && (data.registrationId !== selectedRegId || data.registration.patient.id!==patientId)) throw new Error('Konteks encounter tidak cocok.');
       setEncounter(data);
       setSubjective(data?.subjective ?? '');
       setObjective(data?.objective ?? '');
@@ -154,9 +200,24 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     }).catch((err: unknown) => {
       if (active) setError(err instanceof Error ? err.message : 'Gagal memuat encounter');
     });
-    return () => { active = false; };
-  }, [selectedRegId, token]);
+    return () => { active = false;controller.abort(); };
+  }, [selectedRegId, patientId]);
 
+  useEffect(()=>{
+    if(!selectedRegId||!patientId)return;
+    let controller:AbortController|undefined;
+    const check=async()=>{
+      if(controller)return;
+      const generation=accessGeneration.current;
+      const request=new AbortController();controller=request;setAccessChecking(true);
+      try{await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,request.signal);}
+      catch{if(!request.signal.aborted&&generation===accessGeneration.current){lockAccess();}}
+      finally{if(!request.signal.aborted&&generation===accessGeneration.current)setAccessChecking(false);controller=undefined;}
+    };
+    window.addEventListener('focus',check);
+    const interval=window.setInterval(check,30000);
+    return()=>{window.removeEventListener('focus',check);window.clearInterval(interval);controller?.abort();};
+  },[selectedRegId,patientId]);
   const printableEncounterId = canSign && selectedQueue && loadedRegistrationId === selectedRegId && encounter?.signedAt
     ? encounter.id : null;
 
@@ -173,17 +234,26 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
 
   async function handleSaveEncounter(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    await saveDraft(e.currentTarget);
+  }
+  async function saveDraft(formElement:HTMLFormElement):Promise<boolean>{
+    if(saveLock.current||saving||sendingPrescription||accessChecking)return false;
     if (!selectedRegId) {
       setError('Pilih kunjungan pasien terlebih dahulu');
-      return;
+      return false;
     }
 
-    if (!summaryReady || loadedRegistrationId !== selectedRegId || !canRecord) return;
-    if (canEditDoctorSections && ((encounter?.diagnoses.length ?? 0) > 1 || (encounter?.procedures.length ?? 0) > 1)) {
-      setError('Encounter memiliki beberapa diagnosis atau tindakan. Editor saat ini belum mendukung penyuntingan multi-entri; penyimpanan diblokir untuk melindungi data.');
-      return;
+    if (!summaryReady || loadedRegistrationId !== selectedRegId || !canRecord) return false;
+    const diagnosisChanged=icd10Code!==(encounter?.diagnoses[0]?.icd10Code??'')||icd10Name!==(encounter?.diagnoses[0]?.icd10Name??'');
+    const procedureChanged=procedureName!==(encounter?.procedures[0]?.procedureName??'')||procedurePrice!==String(encounter?.procedures[0]?.unitPrice??'');
+    if((diagnosisChanged&&encounter?.diagnoses.length)||(procedureChanged&&encounter?.procedures.length)){
+      setError('Koreksi diagnosis atau tindakan existing belum tersedia. Data lama dipertahankan.');return false;
     }
-    const form = new FormData(e.currentTarget);
+    if(diagnosisChanged&&(!icd10Code.trim()||!icd10Name.trim())){setError('Lengkapi kode dan nama diagnosis');return false;}
+    if(procedureChanged&&(!procedureName.trim()||!procedurePrice.trim())){setError('Lengkapi tindakan dan tarif');return false;}
+    const form=new FormData(formElement);
+    const context=activeContext.current,generation=accessGeneration.current;
+    saveLock.current=true;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -211,10 +281,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
           assessment,
           plan,
           diagnoses:
-            icd10Code.trim() && icd10Name.trim()
+            diagnosisChanged && icd10Code.trim() && icd10Name.trim()
               ? [{ icd10Code: icd10Code.trim(), icd10Name: icd10Name.trim(), diagnosisType: 'PRIMARY' as const }]
-              : [],
-          procedures: procedureName.trim()
+              : undefined,
+          procedures: procedureChanged && procedureName.trim()
             ? [
                 {
                   icd9cmCode: '89.03',
@@ -223,20 +293,31 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                   unitPrice: Number(procedurePrice || 0),
                 },
               ]
-            : [],
+            : undefined,
         });
       }
 
-      const saved = await upsertEncounter(token, payload, encounter?.updatedAt);
-
+      if(payload.vitalSign&&!Object.values(payload.vitalSign).some(v=>v!==undefined))delete payload.vitalSign;
+      await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,new AbortController().signal).catch(e=>{throw Object.assign(e,{status:403});});
+      if(generation!==accessGeneration.current||context!==activeContext.current)return false;
+      const fingerprint=JSON.stringify(payload);
+      if(saveAttempt.current?.payload!==fingerprint)saveAttempt.current={payload:fingerprint,key:crypto.randomUUID(),version:encounter?.updatedAt};
+      const saved = await upsertEncounter(tokenRef.current,payload,saveAttempt.current.version,saveAttempt.current.key);
+      if(generation!==accessGeneration.current||context!==activeContext.current)return false;
+      if(saved.registrationId!==selectedRegId||saved.registration.patient.id!==patientId||(encounter&&saved.id!==encounter.id))throw new Error('Respons simpan tidak sesuai konteks');
+      saveAttempt.current=null;clearVitals();
       setEncounter(saved);
       setUnsavedClinical(false);
       setSuccessMsg(`Catatan RME ${saved.encounterNumber} tersimpan (${saved.status})`);
-      await loadQueues();
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan RME');
+      if(generation===accessGeneration.current&&context===activeContext.current){
+        if([401,403].includes((err as {status?:number})?.status??0))lockAccess();
+        else setError(err instanceof Error ? err.message : 'Gagal menyimpan RME');
+      }
+      return false;
     } finally {
-      setSaving(false);
+      saveLock.current=false;setSaving(false);
     }
   }
 
@@ -276,6 +357,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     }
   }
 
+  if(accessLocked)return <section role="alert"><h2>Akses klinis dikunci</h2><p>Hak akses tidak dapat diverifikasi. Buka kembali modul setelah memperoleh akses.</p></section>;
   const isLocked = encounter?.status === 'SIGNED' || encounter?.status === 'AMENDED';
 
   return (
@@ -285,7 +367,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         <button
           type="button"
           disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
-          onClick={() => void loadQueues()}
+          onClick={() => {setSummaryRevision(v=>v+1);void loadQueues();}}
           style={{
             padding: '6px 12px',
             borderRadius: 6,
@@ -298,13 +380,13 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         </button>
       </div>
 
-      <ClinicBarcodeInput label="Pindai struk poli" types={['visit']} disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
+      <ClinicBarcodeInput label="Pindai struk poli" types={['visit']} disabled={saving || sendingPrescription || nextVisit!==null}
         onLookup={({ id }) => {
           const item = queues.find((queue) => queue.registration.id === id);
           if (!item || item.registration.status === 'CANCELLED' || (item.stage && !item.admittedAt)) {
             throw new Error('Kunjungan belum tersedia untuk tahap pelayanan ini. Segarkan antrean dan periksa poli atau admisi.');
           }
-          setSelectedRegId(id);
+          requestVisit(id);
         }} />
 
       <div style={{ marginBottom: 16 }}>
@@ -312,8 +394,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
           <span>Pilih Kunjungan / Antrean Hari Ini ({todayStr})</span>
           <select
             value={selectedRegId}
-            disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
-            onChange={(e) => setSelectedRegId(e.target.value)}
+            disabled={saving || sendingPrescription || nextVisit!==null}
+            onChange={(e) => requestVisit(e.target.value)}
             style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
           >
             <option value="">-- Pilih Kunjungan Pasien --</option>
@@ -327,6 +409,14 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         </label>
       </div>
 
+      <dialog ref={dialogRef} aria-label="Perubahan belum disimpan" onCancel={()=>setNextVisit(null)} className="rounded-lg border p-4 max-w-lg">
+        <h3>Perubahan belum disimpan</h3><p>Simpan draft SOAP/TTV sebelum berpindah. Resep dan addendum tidak dikirim otomatis.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={saving||pendingPrescription||Boolean(addendumReason||addendumNote)} onClick={async()=>{const target=nextVisit; if(formRef.current?.reportValidity()&&await saveDraft(formRef.current)&&target!==null){setNextVisit(null);setSelectedRegId(target);}else setNextVisit(null);}}>Simpan &amp; Pindah</button>
+          <button type="button" disabled={saving||sendingPrescription} onClick={()=>{if(nextVisit!==null){setSelectedRegId(nextVisit);setNextVisit(null);}}}>Buang Perubahan</button>
+          <button type="button" disabled={saving} onClick={()=>setNextVisit(null)}>Batal</button>
+        </div>
+      </dialog>
       {selectedQueue?.stage && selectedQueue.admittedAt && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <strong>{selectedQueue.stage === 'TRIAGE' ? 'Antrean perawat' : 'Antrean dokter'} · {selectedQueue.displayNumber}</strong>
@@ -347,11 +437,12 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
       {loading || (selectedQueue && loadedRegistrationId !== selectedRegId && !error) ? (
         <p style={{ color: '#64748b' }}>Memuat data RME...</p>
       ) : (
-        selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (
-          <PatientProfileLayout summary={summary.data} encounter={encounter} tab={profileTab} onTab={setProfileTab}
+        selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (!encounter || (encounter.registration.patient.id===patientId&&encounter.registrationId===selectedRegId)) && (
+          <PatientProfileLayout key={patientId+'|'+selectedRegId} summary={summary.data} encounter={encounter} tab={profileTab} onTab={setProfileTab}
             locked={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
             banner={<ClinicalPatientBanner queue={selectedQueue} encounter={encounter} contextReady={true} summary={summary.data}/>}>
             <form
+              ref={formRef}
               onSubmit={handleSaveEncounter}
               onChange={() => setUnsavedClinical(true)}
               style={{
@@ -529,6 +620,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
 
                   <div>
                     <strong>3. Diagnosis ICD-10 &amp; Tindakan Layanan</strong>
+                    {Boolean(encounter?.diagnoses.length||encounter?.procedures.length)&&<p>Record existing hanya baca sampai editor koreksi berbasis ID tersedia.</p>}
+                    {encounter?.diagnoses.map(d=><p key={d.id}>{d.icd10Code} · {d.icd10Name} · {d.diagnosisType}</p>)}
+                    {encounter?.procedures.map(p=><p key={p.id}>{p.icd9cmCode} · {p.procedureName} · {p.quantity}</p>)}
                 <div
                   style={{
                     display: 'grid',
@@ -541,7 +635,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                     <span>Kode ICD-10 Utama*</span>
                     <input
                       type="text"
-                      disabled={isLocked || saving || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical || Boolean(encounter?.diagnoses.length)}
                       value={icd10Code}
                       onChange={(e) => setIcd10Code(e.target.value)}
                       placeholder="J06.9"
@@ -552,7 +646,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                     <span>Deskripsi Diagnosis ICD-10*</span>
                     <input
                       type="text"
-                      disabled={isLocked || saving || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical || Boolean(encounter?.diagnoses.length)}
                       value={icd10Name}
                       onChange={(e) => setIcd10Name(e.target.value)}
                       placeholder="Acute upper respiratory infection"
@@ -563,7 +657,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                     <span>Tindakan / Jasa Poli</span>
                     <input
                       type="text"
-                      disabled={isLocked || saving || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical || Boolean(encounter?.procedures.length)}
                       value={procedureName}
                       onChange={(e) => setProcedureName(e.target.value)}
                       style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -573,7 +667,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                     <span>Tarif Tindakan (Rp)</span>
                     <input
                       type="number"
-                      disabled={isLocked || saving || !canEditClinical}
+                      disabled={isLocked || saving || !canEditClinical || Boolean(encounter?.procedures.length)}
                       value={procedurePrice}
                       onChange={(e) => setProcedurePrice(e.target.value)}
                       style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
@@ -588,7 +682,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
-                    disabled={saving || sendingPrescription || !canRecord || loadedRegistrationId !== selectedRegId}
+                    disabled={saving || sendingPrescription || accessChecking || !canRecord || loadedRegistrationId !== selectedRegId}
                     style={{
                       padding: '9px 16px',
                       borderRadius: 6,
@@ -610,6 +704,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
               </div>
             </form>
 
+            <section aria-label="Riwayat TTV" className="mt-3 rounded border p-3"><h3>Riwayat TTV</h3>
+              {encounter?.vitalSigns.length ? <ul>{encounter.vitalSigns.map(v=><li key={v.id}>{new Date(v.recordedAt).toLocaleString('id-ID')} · TD {v.systolicBp??'–'}/{v.diastolicBp??'–'} · Nadi {v.heartRate??'–'} · Suhu {v.temperatureC??'–'} · SpO2 {v.spo2??'–'}</li>)}</ul>:<p>Belum ada TTV tersimpan.</p>}
+            </section>
             {encounter?.status === 'IN_PROGRESS' && canSign && (
               <div className="mt-4 space-y-3">
                 <EncounterPrescriptionForm
@@ -617,7 +714,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
                   token={token}
                   encounterId={encounter.id}
                   medicines={medicines}
-                  disabled={saving || unsavedClinical}
+                  disabled={saving || unsavedClinical || accessChecking}
                   onPendingChange={setPendingPrescription}
                   onBusyChange={setSendingPrescription}
                 />

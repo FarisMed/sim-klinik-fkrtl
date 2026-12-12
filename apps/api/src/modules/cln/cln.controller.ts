@@ -69,9 +69,10 @@ export class ClnController {
     @Req() req: AuthenticatedRequest,
     @Ip() ip: string,
     @Headers('if-match') expectedVersion?: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
     if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
-    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip, expectedVersion);
+    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip, expectedVersion, idempotencyKey);
   }
 
   @Post('encounters/:id/sign')
