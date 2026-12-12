@@ -21,6 +21,8 @@ import {
   UpsertEncounterPayload,
   upsertEncounter,
   fetchClinicalSummary,
+  isClinicalAccessDenied,
+  isClinicalTransient,
 } from '../lib/cln-api';
 
 interface ClinicalEmrPanelProps {
@@ -81,6 +83,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   const [nextVisit,setNextVisit]=useState<string|null>(null);
   const [accessLocked,setAccessLocked]=useState(false);
   const [accessChecking,setAccessChecking]=useState(false);
+  const [connectionUnavailable,setConnectionUnavailable]=useState(false);
   const accessGeneration=useRef(0);
   const queueGeneration=useRef(0);
   const [summaryRevision,setSummaryRevision]=useState(0);
@@ -161,7 +164,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
 
   useEffect(() => {
     accessGeneration.current++;
-    setAccessChecking(false);saveAttempt.current=null;setNextVisit(null);
+    setAccessChecking(false);setConnectionUnavailable(false);saveAttempt.current=null;setNextVisit(null);
     setProfileTab('encounter');
     setLoadedRegistrationId('');
     setSuccessMsg(null);
@@ -206,18 +209,35 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   useEffect(()=>{
     if(!selectedRegId||!patientId)return;
     let controller:AbortController|undefined;
+    let retry:ReturnType<typeof setTimeout>|undefined;
+    let failures=0;
     const check=async()=>{
       if(controller)return;
       const generation=accessGeneration.current;
       const request=new AbortController();controller=request;setAccessChecking(true);
-      try{await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,request.signal);}
-      catch{if(!request.signal.aborted&&generation===accessGeneration.current){lockAccess();}}
+      try{
+        await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,request.signal);
+        if(!request.signal.aborted&&generation===accessGeneration.current){failures=0;setConnectionUnavailable(false);if(retry)clearTimeout(retry);}
+      }catch(error){
+        if(!request.signal.aborted&&generation===accessGeneration.current){
+          if(isClinicalAccessDenied(error))lockAccess();
+          else {
+            setConnectionUnavailable(true);failures++;
+            if(retry)clearTimeout(retry);
+            retry=setTimeout(check,Math.min(30000,1000*2**Math.min(failures-1,5)));
+          }
+        }
+      }
       finally{if(!request.signal.aborted&&generation===accessGeneration.current)setAccessChecking(false);controller=undefined;}
     };
     window.addEventListener('focus',check);
     const interval=window.setInterval(check,30000);
-    return()=>{window.removeEventListener('focus',check);window.clearInterval(interval);controller?.abort();};
+    return()=>{window.removeEventListener('focus',check);window.clearInterval(interval);if(retry)clearTimeout(retry);controller?.abort();};
   },[selectedRegId,patientId]);
+  useEffect(()=>{
+    if(summary.accessDenied&&!accessLocked)lockAccess();
+  },[summary.accessDenied,accessLocked]);
+  const writesBlocked=accessChecking||connectionUnavailable||Boolean(summary.unavailable);
   const printableEncounterId = canSign && selectedQueue && loadedRegistrationId === selectedRegId && encounter?.signedAt
     ? encounter.id : null;
 
@@ -237,7 +257,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     await saveDraft(e.currentTarget);
   }
   async function saveDraft(formElement:HTMLFormElement):Promise<boolean>{
-    if(saveLock.current||saving||sendingPrescription||accessChecking)return false;
+    if(saveLock.current||saving||sendingPrescription||writesBlocked)return false;
     if (!selectedRegId) {
       setError('Pilih kunjungan pasien terlebih dahulu');
       return false;
@@ -298,7 +318,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       }
 
       if(payload.vitalSign&&!Object.values(payload.vitalSign).some(v=>v!==undefined))delete payload.vitalSign;
-      await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,new AbortController().signal).catch(e=>{throw Object.assign(e,{status:403});});
+      await fetchClinicalSummary(tokenRef.current,patientId,selectedRegId,new AbortController().signal);
       if(generation!==accessGeneration.current||context!==activeContext.current)return false;
       const fingerprint=JSON.stringify(payload);
       if(saveAttempt.current?.payload!==fingerprint)saveAttempt.current={payload:fingerprint,key:crypto.randomUUID(),version:encounter?.updatedAt};
@@ -312,8 +332,11 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       return true;
     } catch (err) {
       if(generation===accessGeneration.current&&context===activeContext.current){
-        if([401,403].includes((err as {status?:number})?.status??0))lockAccess();
-        else setError(err instanceof Error ? err.message : 'Gagal menyimpan RME');
+        if(isClinicalAccessDenied(err))lockAccess();
+        else {
+          if(isClinicalTransient(err)&&!saveAttempt.current)setConnectionUnavailable(true);
+          setError(err instanceof Error ? err.message : 'Gagal menyimpan RME');
+        }
       }
       return false;
     } finally {
@@ -322,7 +345,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   }
 
   async function handleFinalSign() {
-    if (!summaryReady || !encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
+    if (writesBlocked || !summaryReady || !encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -340,7 +363,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
 
   async function handleAddendum(e: React.FormEvent) {
     e.preventDefault();
-    if (!summaryReady || !encounter) return;
+    if (writesBlocked || !summaryReady || !encounter || saving) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -429,12 +452,13 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
         </div>
       )}
       {selectedQueue && !summaryReady && <p role={summary.status==='error'?'alert':'status'}>{summary.error || 'Memuat konteks klinis pasien...'}</p>}
+      {(connectionUnavailable||summary.unavailable)&&<p role="status" style={{background:'#fff4d5',color:'#713f12',padding:12}}>Koneksi terputus — draft dipertahankan di memori. Jangan tutup halaman. Validasi ulang koneksi sedang dilakukan.</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       {(unsavedClinical || pendingPrescription || addendumReason || addendumNote) && (
         <p role="status" className="mb-3 text-sm text-amber-800">Simpan catatan, kirim atau kosongkan resep, dan selesaikan addendum sebelum berpindah pasien.</p>
       )}
 
-      {loading || (selectedQueue && loadedRegistrationId !== selectedRegId && !error) ? (
+      {(loading && !selectedQueue) || (selectedQueue && loadedRegistrationId !== selectedRegId && !error) ? (
         <p style={{ color: '#64748b' }}>Memuat data RME...</p>
       ) : (
         selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (!encounter || (encounter.registration.patient.id===patientId&&encounter.registrationId===selectedRegId)) && (
@@ -682,7 +706,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
-                    disabled={saving || sendingPrescription || accessChecking || !canRecord || loadedRegistrationId !== selectedRegId}
+                    disabled={saving || sendingPrescription || writesBlocked || !canRecord || loadedRegistrationId !== selectedRegId}
                     style={{
                       padding: '9px 16px',
                       borderRadius: 6,
@@ -714,13 +738,13 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                   token={token}
                   encounterId={encounter.id}
                   medicines={medicines}
-                  disabled={saving || unsavedClinical || accessChecking}
+                  disabled={saving || unsavedClinical || writesBlocked}
                   onPendingChange={setPendingPrescription}
                   onBusyChange={setSendingPrescription}
                 />
                 <button
                   type="button"
-                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical || !canRecord}
+                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical || writesBlocked || !canRecord}
                   onClick={() => void handleFinalSign()}
                   className="rounded-md bg-green-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 >

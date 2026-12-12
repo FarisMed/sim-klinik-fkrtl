@@ -30,7 +30,7 @@ export { expect, pause };
 export const test = base.extend({
   clinic: async ({ page, context }, use) => {
     const a=makeVisit(100,'A'), b=makeVisit(200,'B');
-    const state={ a,b, deny:false, failSave:false, delayA:false, requests:[], reads:[], finished:[], mismatch:false, saveDelay:0 };
+    const state={ a,b, deny:false, summaryUnavailable:false, failSave:false, delayA:false, requests:[], reads:[], finished:[], mismatch:false, saveDelay:0 };
     const session={ accessToken:'synthetic-test-token', expiresIn:3600, sessionId:uuid(3),
       user:{...doctor, username:'ctx@example.invalid', roleCode:'DOCTOR', roleName:'DOCTOR', isDummy:true} };
     const blocked=[];
@@ -55,6 +55,7 @@ export const test = base.extend({
         if(state.delayA && visit===a) await pause(2000);
         try{
           if(state.deny)return await reply(route,{message:'Synthetic access revoked'},403);
+          if(summary&&state.summaryUnavailable)return await reply(route,{message:'Synthetic unavailable'},503);
           const result=summary?visit.summary:state.mismatch&&visit===b?a.encounter:visit.encounter;
           await reply(route,result);
         }catch(e){

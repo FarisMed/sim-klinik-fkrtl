@@ -132,6 +132,15 @@ export interface UpsertEncounterPayload {
   }>;
 }
 
+export function clinicalErrorStatus(error:unknown):number|undefined {
+  return typeof error==='object'&&error!==null&&'status' in error ? Number(error.status) : undefined;
+}
+export function isClinicalAccessDenied(error:unknown):boolean {
+  return [401,403,404].includes(clinicalErrorStatus(error)??0);
+}
+export function isClinicalTransient(error:unknown):boolean {
+  return error instanceof TypeError||[408,429,500,502,503,504].includes(clinicalErrorStatus(error)??0);
+}
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 export async function fetchEncounterByRegistration(
@@ -234,8 +243,8 @@ export async function fetchClinicalSummary(token: string, patientId: string, reg
   const response = await fetch(`${API_BASE}/cln/patients/${encodeURIComponent(patientId)}/registrations/${encodeURIComponent(registrationId)}/summary`, {
     headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store',
   });
-  if (!response.ok) throw new Error(response.status === 404 || response.status === 403 ? 'Akses konteks klinis tidak tersedia.' : 'Gagal memuat ringkasan klinis.');
+  if (!response.ok) throw Object.assign(new Error(response.status === 404 || response.status === 403 ? 'Akses konteks klinis tidak tersedia.' : 'Gagal memuat ringkasan klinis.'),{status:response.status});
   const result = await response.json() as ClinicalSummary;
-  if (result.patient.id !== patientId || result.registration.id !== registrationId) throw new Error('Konteks klinis tidak cocok.');
+  if (result.patient.id !== patientId || result.registration.id !== registrationId) throw Object.assign(new Error('Konteks klinis tidak cocok.'),{status:403});
   return result;
 }

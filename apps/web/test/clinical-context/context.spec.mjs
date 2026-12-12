@@ -97,3 +97,36 @@ for(const width of [375,768,1440]){
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 }
+
+test('WP02 transient 503 keeps dirty SOAP and blocks save until recovery',async({page,clinic})=>{
+  await selectA(page,clinic);
+  await soap(page).fill('Synthetic retained during outage');
+  clinic.summaryUnavailable=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('status').filter({hasText:/Koneksi terputus/})).toBeVisible();
+  await expect(soap(page)).toHaveValue('Synthetic retained during outage');
+  await expect(save(page)).toBeDisabled();
+  expect(clinic.requests).toHaveLength(0);
+  clinic.summaryUnavailable=false;
+  await expect(save(page)).toBeEnabled({timeout:10000});
+  await expect(soap(page)).toHaveValue('Synthetic retained during outage');
+  await save(page).click();
+  await expect.poll(()=>clinic.requests.length).toBe(1);
+});
+for(const action of ['Simpan & Pindah','Buang Perubahan','Batal']){
+  test('CTX navigation '+action,async({page,clinic})=>{
+    const visits=await selectA(page,clinic);
+    await soap(page).fill('Synthetic navigation draft');
+    await visits.selectOption(clinic.b.registration.id);
+    await page.getByRole('dialog').getByRole('button',{name:action,exact:true}).click();
+    if(action==='Batal'){
+      await expect(visits).toHaveValue(clinic.a.registration.id);
+      await expect(soap(page)).toHaveValue('Synthetic navigation draft');
+      expect(clinic.requests).toHaveLength(0);
+    }else{
+      await expect(visits).toHaveValue(clinic.b.registration.id);
+      await expect(soap(page)).toHaveValue('Synthetic SOAP B');
+      expect(clinic.requests).toHaveLength(action==='Simpan & Pindah'?1:0);
+    }
+  });
+}

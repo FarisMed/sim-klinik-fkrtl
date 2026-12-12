@@ -1496,6 +1496,27 @@ async function run() {
       const countAfter = await prisma.clnVitalSign.count({ where: { encounterId: note.id } });
       assert.equal(countAfter - countBefore, 1, 'CTX-T15 same idempotency key must not create a second TTV row');
       console.log('PASS CTX-T15: persistent replay protection');
+      const parallelKey=randomUUID();
+      const oldVersion=(await read()).updatedAt;
+      const parallelBody={registrationId:mine.id,vitalSign:{heartRate:87}};
+      const initialCount=await prisma.clnVitalSign.count({where:{encounterId:note.id}});
+      const request=(body:object,token=doctorToken,key=parallelKey)=>api('/cln/encounters',{method:'POST',token,headers:{'Idempotency-Key':key,'If-Match':oldVersion},body});
+      const parallel=await Promise.all(Array.from({length:5},()=>request(parallelBody)));
+      for(const response of parallel)assert.equal(response.status,201,'IDEM-03 parallel replay status');
+      const inserted=await prisma.clnVitalSign.findMany({where:{encounterId:note.id,heartRate:87}});
+      assert.equal(inserted.length,1);
+      assert.equal(await prisma.clnVitalSign.count({where:{encounterId:note.id}}),initialCount+1);
+      for(const response of parallel)assert.ok(response.body.vitalSigns.some((v:any)=>v.id===inserted[0].id));
+      const mismatch=await request({...parallelBody,vitalSign:{heartRate:88}});
+      assert.equal(mismatch.status,422);
+      assert.equal(mismatch.body.code,'IDEMPOTENCY_PAYLOAD_MISMATCH');
+      assert.equal((await request(parallelBody,nurseToken)).status,403);
+      assert.equal((await request(parallelBody,doctorToken,'invalid-key')).status,400);
+      assert.equal((await request({...parallelBody,registrationId:outside.id})).status,403);
+      assert.equal((await request(parallelBody)).status,201);
+      assert.equal(await prisma.clnVitalSign.count({where:{encounterId:note.id}}),initialCount+1);
+      assert.equal(await prisma.clnSaveReceipt.count({where:{key:parallelKey}}),1);
+      console.log('PASS IDEM-03/04/09/10/11: parallel, mismatch, revoked actor, stale version and malformed key');
     }
     const assignmentAudit = await prisma.coreAuditLog.findMany({ where: { entityId: nurseGrant.id } });
     assert.deepEqual(assignmentAudit.map(({ action }) => action).sort(), ['UNIT_ASSIGNMENT_GRANT', 'UNIT_ASSIGNMENT_REVOKE']);

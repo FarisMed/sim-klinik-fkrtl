@@ -10,6 +10,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -255,8 +256,9 @@ export class ClnService {
       if (key) {
         const receipt = await tx.clnSaveReceipt.findUnique({where:{key},include:{encounter:{select:{registrationId:true}}}});
         if (receipt) {
-          if (receipt.actorId !== actorId || receipt.roleCode !== roleCode || receipt.encounter.registrationId !== dto.registrationId || receipt.requestHash !== requestHash)
-            throw new ConflictException('Idempotency-Key sudah digunakan untuk request berbeda');
+          if (receipt.actorId !== actorId || receipt.roleCode !== roleCode || receipt.encounter.registrationId !== dto.registrationId)
+            throw new ConflictException('Idempotency-Key sudah digunakan untuk konteks berbeda');
+          if(receipt.requestHash!==requestHash)throw new UnprocessableEntityException({code:'IDEMPOTENCY_PAYLOAD_MISMATCH',message:'Payload berbeda untuk Idempotency-Key yang sama'});
           const replay = await tx.clnEncounter.findFirst({where:{id:receipt.encounterId, registration:{AND:[this.encounterReadScope(actorId,roleCode),{status:{not:'CANCELLED'}}]}},include:ENCOUNTER_INCLUDE});
           if (!replay) throw new ForbiddenException('Akses konteks klinis tidak tersedia');
           // Return current authorized projection, not a stored PHI response.
