@@ -77,7 +77,7 @@ async function run() {
       id: unitId, code: 'BR-' + suffix, name: 'Synthetic bridging clinic', unitType: 'POLYCLINIC',
     } });
     await prisma.patPatient.create({ data: {
-      id: patientId, mrn: 'MR-' + suffix, fullName: 'Synthetic bridging patient', isDummy: true,
+      id: patientId, mrn: 'MR-' + suffix.replace(/-/g, '').slice(0, 17), fullName: 'Synthetic bridging patient', isDummy: true,
       gender: 'UNKNOWN', birthDate: new Date('2000-01-01'),
       identities: { create: { identityType: 'NIK', identityNumber: nik } },
     } });

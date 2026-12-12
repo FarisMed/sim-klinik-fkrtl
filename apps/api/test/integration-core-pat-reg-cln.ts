@@ -853,7 +853,12 @@ async function run() {
       ...savedAssessment,
       hpht: savedAssessment.hpht.slice(0, 10),
       fundalHeightCm: Number(savedAssessment.fundalHeightCm),
-    }, { encounterId, ...obstetricAssessment });
+    }, {
+      encounterId, ...obstetricAssessment,
+      pregnancyDatingId: null, fetalMovement: null, maternalSymptoms: null,
+      leopoldFindings: null, edema: null, obstetricExam: null,
+      dangerSigns: null, counseling: null,
+    });
     expectStatus(
       await api('/cln/encounters', {
         method: 'POST', token: otherDoctorToken,
