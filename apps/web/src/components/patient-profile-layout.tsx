@@ -3,30 +3,30 @@ import type { ReactNode } from 'react';
 import type { ClinicalSummary, EncounterItem } from '../lib/cln-api';
 import { PatientContextProvider, EncounterContextProvider, usePatientContext, useEncounterContext } from './clinical-context';
 export type ProfileTab = 'overview'|'encounter'|'documents'|'family';
-const tabs: {id:ProfileTab;label:string}[]=[{id:'overview',label:'Overview'},{id:'encounter',label:'Kunjungan Aktif'},{id:'documents',label:'Penunjang & Dokumen'},{id:'family',label:'Keluarga & Neonatus'}];
+const tabs:{id:ProfileTab;label:string}[]=[{id:'overview',label:'Overview'},{id:'encounter',label:'Kunjungan Aktif'},{id:'documents',label:'Penunjang & Dokumen'},{id:'family',label:'Keluarga & Neonatus'}];
+const date=(value:string|null|undefined)=>value?new Date(value).toLocaleDateString('id-ID'):'Belum tersedia';
 function Overview(){
- const patient=usePatientContext(), context=useEncounterContext();
+ const patient=usePatientContext(),context=useEncounterContext();
  if(!patient||!context)return null;
- return <section aria-label="Ringkasan pasien" className="rounded border border-slate-300 p-4">
-   <h3 className="font-semibold">Ringkasan demografi</h3>
-   <p>Nama: {patient.fullName} · RM: {patient.mrn}</p>
-   <p>Tanggal lahir: {patient.birthDate?.slice(0,10) || 'Belum tersedia'}</p>
-   <p>Penjamin kunjungan: {context.registration.payerType} · Poli: {context.registration.polyclinic.name}</p>
-   <p className="mt-2 text-sm text-slate-600">Riwayat longitudinal, masalah aktif, obat rutin dan consent akan dilengkapi pada EMR-03.3.</p>
+ const {encounter,registration}=context;
+ const vitals=encounter?.vitalSigns??[];
+ const last=vitals[0];
+ const metrics=[['Tekanan darah',last?.systolicBp!=null&&last.diastolicBp!=null?last.systolicBp+'/'+last.diastolicBp+' mmHg':'—'],['Nadi',last?.heartRate!=null?last.heartRate+' x/mnt':'—'],['Suhu',last?.temperatureC!=null?last.temperatureC+' °C':'—'],['SpO2',last?.spo2!=null?last.spo2+' %':'—'],['Berat badan',last?.weightKg!=null?last.weightKg+' kg':'—'],['Tinggi badan',last?.heightCm!=null?last.heightCm+' cm':'—']];
+ return <section aria-label="Ringkasan pasien" className="emr-overview">
+  <div className="emr-card emr-wide"><div className="emr-card-heading"><h3>Tanda vital terakhir</h3><span>{last?date(last.recordedAt):'Belum tercatat pada kunjungan ini'}</span></div><div className="emr-metrics">{metrics.map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div></div>
+  <div className="emr-card"><h3>Demografi pasien</h3><dl><dt>Nama lengkap</dt><dd>{patient.fullName}</dd><dt>Nomor RM</dt><dd>{patient.mrn}</dd><dt>Tanggal lahir</dt><dd>{date(patient.birthDate)}</dd><dt>Golongan darah</dt><dd>{patient.bloodType||'Belum tersedia'}</dd></dl></div>
+  <div className="emr-card"><h3>Diagnosis kunjungan aktif</h3>{encounter?.diagnoses.length?<ul>{encounter.diagnoses.map(d=><li key={d.id}><strong>{d.icd10Code}</strong> · {d.icd10Name}<small>{d.diagnosisType}</small></li>)}</ul>:<p>Belum ada diagnosis tercatat pada kunjungan ini.</p>}</div>
+  <div className="emr-card"><h3>Ringkasan kunjungan</h3><dl><dt>Tanggal</dt><dd>{date(registration.date)}</dd><dt>Poli</dt><dd>{registration.polyclinic.name}</dd><dt>Dokter</dt><dd>{registration.practitioner?.fullName||'Belum ditugaskan'}</dd><dt>Status RME</dt><dd>{encounter?.status||'Belum tersedia'}</dd></dl></div>
+  <div className="emr-card"><h3>Timeline TTV kunjungan ini</h3>{vitals.length?<ol>{vitals.map(v=><li key={v.id}>{date(v.recordedAt)} · Nadi {v.heartRate??'—'} · TD {v.systolicBp??'—'}/{v.diastolicBp??'—'}</li>)}</ol>:<p>Belum ada pengukuran.</p>}</div>
+  <div className="emr-card emr-wide"><h3>Informasi longitudinal</h3><p>Riwayat lintas kunjungan, obat rutin, daftar masalah dan consent belum dimuat pada ringkasan ini. Tidak adanya data di sini bukan berarti tidak ada riwayat.</p></div>
  </section>;
 }
 export function PatientProfileLayout({summary,encounter,tab,onTab,locked,children,banner}:{summary:ClinicalSummary;encounter:EncounterItem|null;tab:ProfileTab;onTab:(tab:ProfileTab)=>void;locked:boolean;children:ReactNode;banner:ReactNode}){
  return <PatientContextProvider summary={summary}><EncounterContextProvider summary={summary} encounter={encounter}>
-   <div className="emr-profile-header">{banner}
-     <nav aria-label="Bagian profil pasien" className="mb-3 flex flex-wrap gap-2">
-       {tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined}
-         disabled={locked&&tab!==t.id} onClick={()=>onTab(t.id)}
-         className={'min-h-11 rounded border px-3 py-2 text-sm '+(tab===t.id?'border-teal-800 bg-teal-800 text-white':'border-slate-300 bg-white text-slate-900')}>{t.label}</button>)}
-     </nav>
-   </div>
-   {tab==='overview'&&<Overview/>}
-   {tab==='documents'&&<p role="status">Penunjang dan dokumen belum diimplementasikan (EMR-03.5).</p>}
-   {tab==='family'&&<p role="status">Relasi keluarga dan neonatus belum diimplementasikan (EMR-03.6).</p>}
-   <div hidden={tab!=='encounter'}>{children}</div>
+ <div className="emr-profile-header">{banner}<nav aria-label="Bagian profil pasien" className="emr-tabs">{tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined} disabled={locked&&tab!==t.id} onClick={()=>onTab(t.id)}>{t.label}</button>)}</nav></div>
+ {tab==='overview'&&<Overview/>}
+ {tab==='documents'&&<section className="emr-card"><h3>Penunjang &amp; Dokumen</h3><p>Data penunjang dan dokumen belum terhubung ke workspace ini.</p></section>}
+ {tab==='family'&&<section className="emr-card"><h3>Keluarga &amp; Neonatus</h3><p>Relasi pasien dan neonatus belum terhubung ke workspace ini.</p></section>}
+ <div hidden={tab!=='encounter'} className="emr-encounter-body">{children}</div>
  </EncounterContextProvider></PatientContextProvider>;
 }

@@ -1,58 +1,44 @@
 'use client';
-
 import type { QueueItem } from '../lib/reg-api';
 import type { ClinicalSummary, EncounterItem } from '../lib/cln-api';
-
-function ageAtVisit(birthDate: string | null | undefined, visitDate: string | undefined) {
-  if (!birthDate || !visitDate) return null;
-  const b = birthDate.slice(0, 10), v = visitDate.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b) || !/^\d{4}-\d{2}-\d{2}$/.test(v) || b > v) return null;
-  return Number(v.slice(0, 4)) - Number(b.slice(0, 4)) - (v.slice(5) < b.slice(5) ? 1 : 0);
+function ageAtVisit(birth:string|null|undefined,visit:string){
+ if(!birth)return 'Umur belum tersedia';
+ const b=new Date(birth.slice(0,10)+'T00:00:00Z'),v=new Date(visit.slice(0,10)+'T00:00:00Z');
+ if(!Number.isFinite(+b)||!Number.isFinite(+v)||b>v)return 'Umur belum tersedia';
+ let months=(v.getUTCFullYear()-b.getUTCFullYear())*12+v.getUTCMonth()-b.getUTCMonth();
+ if(v.getUTCDate()<b.getUTCDate())months--;
+ const anchor=new Date(b);anchor.setUTCDate(1);anchor.setUTCMonth(anchor.getUTCMonth()+months);
+ const last=new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()+1,0)).getUTCDate();
+ anchor.setUTCDate(Math.min(b.getUTCDate(),last));
+ const days=Math.floor((+v-+anchor)/86400000);
+ return [months>=12?Math.floor(months/12)+' th':null,months%12+' bl',days+' hr'].filter(Boolean).join(' ');
 }
-
-export function ClinicalPatientBanner({ queue, encounter, contextReady, summary }: {
-  queue: QueueItem; encounter: EncounterItem | null; contextReady: boolean; summary: ClinicalSummary;
-}) {
-  const patient = summary.patient;
-  const current = encounter?.registrationId === queue.registration.id && encounter.registration.patient.id === patient.id ? encounter : null;
-  const details = summary.patient;
-  const age = ageAtVisit(details?.birthDate, summary.registration.date);
-  const allergyNotes = [...new Set([patient.allergiesNote?.trim(), details?.allergiesNote?.trim()].filter(Boolean))];
-  const initials = patient.fullName.trim().split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase()).join('');
-  const payer = { SELF_PAY: 'Umum', BPJS: 'BPJS', INSURANCE: 'Asuransi' }[queue.registration.payerType];
-  return (
-    <section aria-label="Identitas dan konteks klinis pasien" className="mb-4 rounded-lg border border-slate-300 bg-white p-3 text-slate-900">
-      <div className="flex flex-wrap items-center gap-3">
-        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-800 font-semibold text-white">{initials || '?'}</span>
-        <div className="min-w-0 flex-1">
-          <h3 className="break-words text-base font-semibold">{patient.fullName}</h3>
-          <p className="text-sm">No. RM: {patient.mrn} · {details?.gender === 'MALE' ? 'Laki-laki' : details?.gender === 'FEMALE' ? 'Perempuan' : 'Jenis kelamin belum tersedia'} · {age === null ? 'Umur belum tersedia' : age + ' tahun'}</p>
-        </div>
-        <div className="text-sm">
-          <p>Penjamin kunjungan: {payer || queue.registration.payerType}</p>
-          <p>Poli: {queue.polyclinic.name} · Antrean {queue.displayNumber}</p>
-        </div>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <span>Gol. darah: {details?.bloodType || 'Belum tersedia'} {details?.bloodType && details.rhesus ? details.rhesus : ''}</span>
-        <span>Registrasi: {queue.registration.registrationNumber}</span>
-        <span>RME: {!contextReady ? 'Belum termuat' : current ? current.encounterNumber + ' · ' + current.status : 'Belum ada catatan encounter yang dapat diakses'}</span>
-      </div>
-      <div role="status" className={allergyNotes.length ? 'mt-2 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900' : 'mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900'}>
-        <strong>{allergyNotes.length ? 'Catatan alergi (legacy): ' : 'Status alergi belum terkonfirmasi. '}</strong>
-        {allergyNotes.length ? allergyNotes.join(' / ') : 'Lakukan kaji alergi; data kosong bukan berarti tidak ada alergi.'}
-      </div>
-      <div className="mt-2 text-sm">
-        <p>NIK: {patient.maskedNik || 'Tidak ditampilkan'} · IHS: {patient.maskedIhs || 'Tidak ditampilkan'}</p>
-        <p>Dokter: {summary.registration.practitioner?.fullName || 'Belum ditugaskan'} · Golongan darah dari master pasien, status verifikasi belum tersedia.</p>
-        {summary.allergies.records.length > 0 && <div role="status" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
-          <strong>Catatan alergi terstruktur (periksa status):</strong>
-          <ul>{summary.allergies.records.map((a,i)=><li key={i}>{a.substanceName} · {a.clinicalStatus} · {a.verificationStatus} {a.criticality || ''}</li>)}</ul>
-          {summary.allergies.truncated && <p>Daftar dibatasi 50 catatan; perlu peninjauan lengkap.</p>}
-        </div>}
-        {summary.allergies.latestReview && <p>Review terakhir: {summary.allergies.latestReview.status} · {new Date(summary.allergies.latestReview.reviewedAt).toLocaleDateString('id-ID')}</p>}
-        <p className="text-xs text-slate-600">Status kehamilan menunggu aturan episode dan dating terverifikasi.</p>
-      </div>
-    </section>
-  );
+export function ClinicalPatientBanner({queue,encounter,contextReady,summary}:{queue:QueueItem;encounter:EncounterItem|null;contextReady:boolean;summary:ClinicalSummary}){
+ const p=summary.patient;
+ const current=encounter?.registrationId===queue.registration.id&&encounter.registration.patient.id===p.id?encounter:null;
+ const payer:Record<string,string>={SELF_PAY:'Umum',BPJS:'BPJS',INSURANCE:'Asuransi'};
+ const status:Record<string,string>={IN_PROGRESS:'Dalam pelayanan',REGISTERED:'Terdaftar',SIGNED:'Ditandatangani',AMENDED:'Addendum',COMPLETED:'Selesai'};
+ const notes=p.allergiesNote?.trim();
+ const records=summary.allergies.records;
+ const initials=p.fullName.trim().split(/\s+/).slice(0,2).map(x=>x[0]?.toUpperCase()).join('');
+ return <section aria-label="Identitas dan konteks klinis pasien" className="emr-banner">
+  <div className="emr-banner-main">
+   <span aria-hidden="true" className="emr-avatar">{initials||'?'}</span>
+   <div className="emr-identity"><h3>{p.fullName}</h3><p><strong>No. RM: {p.mrn}</strong> · {p.gender==='MALE'?'Laki-laki':p.gender==='FEMALE'?'Perempuan':'Jenis kelamin belum tersedia'} · {ageAtVisit(p.birthDate,summary.registration.date)}</p></div>
+   <div className="emr-visit"><strong>{payer[summary.registration.payerType]||summary.registration.payerType} · {queue.polyclinic.name}</strong><span>Antrean {queue.displayNumber} · {status[current?.status||summary.registration.status]||summary.registration.status}</span></div>
+  </div>
+  <div className={'emr-allergy '+(notes||records.length?'emr-allergy-alert':'emr-allergy-unknown')} role="status">
+   <strong>{notes||records.length?'PERINGATAN ALERGI':'ALERGI BELUM TERKONFIRMASI'}</strong>
+   <span>{notes|| (records.length?records.map(a=>a.substanceName).join(' · '):'Lakukan kaji alergi; data kosong bukan berarti tidak ada alergi.')}{records.length>0&&notes?' · '+records.map(a=>a.substanceName).join(' · '):''}{summary.allergies.truncated?' · Daftar belum lengkap':''}</span>
+  </div>
+  <details className="emr-banner-details"><summary>Detail identitas &amp; keselamatan</summary><div>
+   <p>NIK: {p.maskedNik||'Tidak ditampilkan'} · IHS: {p.maskedIhs||'Tidak ditampilkan'}</p>
+   <p>Gol. darah: {p.bloodType||'Belum tersedia'} {p.bloodType&&p.rhesus?p.rhesus:''} (status verifikasi belum tersedia)</p>
+   <p>Registrasi: {queue.registration.registrationNumber} · RME: {!contextReady?'Belum termuat':current?.encounterNumber||'Belum ada encounter yang dapat diakses'}</p>
+   <p>Dokter: {summary.registration.practitioner?.fullName||'Belum ditugaskan'}</p>
+   {records.length>0&&<ul>{records.map((a,i)=><li key={i}>{a.substanceName} · {a.clinicalStatus} · {a.verificationStatus} {a.criticality||''}</li>)}</ul>}
+   {summary.allergies.latestReview&&<p>Review alergi: {summary.allergies.latestReview.status} · {new Date(summary.allergies.latestReview.reviewedAt).toLocaleDateString('id-ID')}</p>}
+   <p>Status kehamilan belum tersedia dari episode terverifikasi.</p>
+  </div></details>
+ </section>;
 }

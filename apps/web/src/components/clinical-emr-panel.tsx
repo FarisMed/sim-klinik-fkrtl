@@ -386,7 +386,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   return (
     <section className="emr-profile-panel" style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <h2 style={{ margin: 0 }}>Modul CLN — Rekam Medis Elektronik / SOAP &amp; TTV (Dummy)</h2>
+        <h2 style={{ margin: 0 }}>Rekam Medis Elektronik <small style={{display:'block',fontSize:12,fontWeight:400,color:'#516564'}}>Ruang kerja klinis · Lingkungan pengembangan</small></h2>
         <button
           type="button"
           disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
@@ -590,7 +590,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 10,
                     marginTop: 8,
                   }}
