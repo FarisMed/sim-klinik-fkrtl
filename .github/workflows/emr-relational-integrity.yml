@@ -1,0 +1,54 @@
+name: EMR relational integrity isolated
+on:
+  push:
+    branches: [feature/clinical-emr-soap]
+    paths:
+      - 'apps/api/prisma/**'
+      - 'apps/api/test/emr-relational-integrity.cjs'
+      - '.github/workflows/emr-relational-integrity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relational:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: emr_test
+          POSTGRES_PASSWORD: emr_test_only
+          POSTGRES_DB: sim_klinik_emr_ri_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U emr_test -d sim_klinik_emr_ri_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://emr_test:emr_test_only@127.0.0.1:5432/sim_klinik_emr_ri_ci?schema=public
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npx --no-install prisma validate
+      - run: npx --no-install prisma generate
+      - run: npx --no-install prisma migrate deploy
+      - run: npx --no-install prisma migrate status
+      - run: npx --no-install prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: node test/emr-relational-integrity.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emr-relational-integrity-result
+          path: apps/api/emr-relational-integrity-result.json
+          if-no-files-found: warn
