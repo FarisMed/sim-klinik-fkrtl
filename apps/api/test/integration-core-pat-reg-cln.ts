@@ -34,6 +34,11 @@ process.env.CORS_ALLOWED_ORIGINS = 'https://clinic.example.test';
 process.env.TRUSTED_PROXY_CIDRS = '';
 process.env.OUTPATIENT_ABAC_MODE = 'OFF';
 
+if (process.env.CTX_REGRESSION_GATE === '1' &&
+    (databaseName !== 'sim_klinik_emr_regression_test' || process.env.EMR_DISPOSABLE_TEST !== '1' ||
+      parsedDatabaseUrl.searchParams.get('schema') !== 'public')) {
+  throw new Error('CTX gate requires the disposable EMR regression database.');
+}
 const prisma = new PrismaClient();
 const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1_000_000).toString(36)}`;
 const password = `Dummy-IT-${suffix}-Only!`;
@@ -1450,6 +1455,48 @@ async function run() {
     expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: nurseToken }), 404,
       'pencabutan berlaku untuk sesi yang sedang berjalan');
     expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 84 } }), 403, 'penugasan yang dicabut menolak tulis');
+    if (process.env.CTX_REGRESSION_GATE === '1') {
+      const read = async () => expectStatus(await api('/cln/encounters/by-registration/' + mine.id, { token: doctorToken }), 200, 'CTX read');
+      const rows = async () => ({
+        diagnoses: await prisma.clnDiagnosis.findMany({ where: { encounterId: note.id }, orderBy: { id: 'asc' } }),
+        procedures: await prisma.clnProcedure.findMany({ where: { encounterId: note.id }, orderBy: { id: 'asc' } }),
+      });
+      expectStatus(await saveNote(doctorToken, mine.id, {
+        diagnoses: [
+          { icd10Code: 'Z00.0', icd10Name: 'Synthetic primary', diagnosisType: 'PRIMARY', clinicalNote: 'Preserve A' },
+          { icd10Code: 'Z71.9', icd10Name: 'Synthetic secondary', diagnosisType: 'SECONDARY', clinicalNote: 'Preserve B' },
+        ],
+        procedures: [
+          { icd9cmCode: '89.03', procedureName: 'Synthetic procedure A', quantity: 1, unitPrice: 0, clinicalNote: 'Preserve C' },
+          { icd9cmCode: '89.01', procedureName: 'Synthetic procedure B', quantity: 2, unitPrice: 0, clinicalNote: 'Preserve D' },
+        ],
+      }), 201, 'CTX seed multiple clinical rows');
+      const before = await rows();
+      const beforeApi = await read();
+      expectStatus(await saveNote(doctorToken, mine.id, { subjective: 'CTX SOAP only synthetic update' }), 201, 'CTX partial update');
+      const afterApi = await read();
+      assert.deepEqual(afterApi.diagnoses, beforeApi.diagnoses, 'CTX-T12 API diagnosis metadata preserved');
+      assert.deepEqual(afterApi.procedures, beforeApi.procedures, 'CTX-T13 API procedure metadata preserved');
+      assert.deepEqual(await rows(), before, 'CTX-T12/T13 physical rows unchanged including IDs, timestamps and nullable metadata');
+      assert.equal(afterApi.subjective, 'CTX SOAP only synthetic update');
+      console.log('PASS CTX-T12/T13: partial SOAP API + database row preservation');
+
+      const deniedBefore = await prisma.clnEncounter.findUniqueOrThrow({ where: { id: note.id }, include: { vitalSigns: true } });
+      expectStatus(await saveNote(nurseToken, mine.id, { vitalSign: { heartRate: 85 } }), 403, 'CTX-T11 revoked unit write denied');
+      assert.deepEqual(await prisma.clnEncounter.findUniqueOrThrow({ where: { id: note.id }, include: { vitalSigns: true } }), deniedBefore);
+      console.log('PASS CTX-T11: actual unit revocation blocks writes without mutation');
+
+      const countBefore = await prisma.clnVitalSign.count({ where: { encounterId: note.id } });
+      const key = randomUUID();
+      const body = { registrationId: mine.id, vitalSign: { heartRate: 86 } };
+      const first = await api('/cln/encounters', { method: 'POST', token: doctorToken, headers: { 'Idempotency-Key': key }, body });
+      assert.ok([200, 201].includes(first.status), 'CTX-T15 initial TTV request accepted');
+      const replay = await api('/cln/encounters', { method: 'POST', token: doctorToken, headers: { 'Idempotency-Key': key }, body });
+      assert.ok([200, 201].includes(replay.status), 'CTX-T15 replay returns success');
+      const countAfter = await prisma.clnVitalSign.count({ where: { encounterId: note.id } });
+      assert.equal(countAfter - countBefore, 1, 'CTX-T15 same idempotency key must not create a second TTV row');
+      console.log('PASS CTX-T15: persistent replay protection');
+    }
     const assignmentAudit = await prisma.coreAuditLog.findMany({ where: { entityId: nurseGrant.id } });
     assert.deepEqual(assignmentAudit.map(({ action }) => action).sort(), ['UNIT_ASSIGNMENT_GRANT', 'UNIT_ASSIGNMENT_REVOKE']);
     console.log('PASS: RBAC + ABAC unit dan hubungan perawatan, grant kedaluwarsa dan dicabut, proyeksi perawat, dan resep.');
