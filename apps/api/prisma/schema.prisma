@@ -1,3 +1,4 @@
+// EMR-02 clinical data implementation; see docs/clinical-emr/data-model/04-implementation.md.
 generator client {
   provider = "prisma-client-js"
 }
@@ -219,6 +220,72 @@ model CoreUser {
   patientRelatedPersonsUpdated PatPatientRelatedPerson[] @relation("PatientRelatedPersonUpdater")
 
   @@map("core_users")
+
+  // EMR-02 clinical data additions
+  e02ClnAllergyReviewCreatedById ClnAllergyReview[] @relation("E02_ClnAllergyReview_createdById")
+  e02ClnAllergyReviewUpdatedById ClnAllergyReview[] @relation("E02_ClnAllergyReview_updatedById")
+  e02ClnAllergyCreatedById ClnAllergy[] @relation("E02_ClnAllergy_createdById")
+  e02ClnAllergyUpdatedById ClnAllergy[] @relation("E02_ClnAllergy_updatedById")
+  e02ClnAllergyReactionCreatedById ClnAllergyReaction[] @relation("E02_ClnAllergyReaction_createdById")
+  e02ClnAllergyReactionUpdatedById ClnAllergyReaction[] @relation("E02_ClnAllergyReaction_updatedById")
+  e02ClnProblemCreatedById ClnProblem[] @relation("E02_ClnProblem_createdById")
+  e02ClnProblemUpdatedById ClnProblem[] @relation("E02_ClnProblem_updatedById")
+  e02ClnMedicationStatementCreatedById ClnMedicationStatement[] @relation("E02_ClnMedicationStatement_createdById")
+  e02ClnMedicationStatementUpdatedById ClnMedicationStatement[] @relation("E02_ClnMedicationStatement_updatedById")
+  e02ClnConsentCreatedById ClnConsent[] @relation("E02_ClnConsent_createdById")
+  e02ClnConsentUpdatedById ClnConsent[] @relation("E02_ClnConsent_updatedById")
+  e02ClnHistoryItemCreatedById ClnHistoryItem[] @relation("E02_ClnHistoryItem_createdById")
+  e02ClnHistoryItemUpdatedById ClnHistoryItem[] @relation("E02_ClnHistoryItem_updatedById")
+  e02ClnPhysicalExamCreatedById ClnPhysicalExam[] @relation("E02_ClnPhysicalExam_createdById")
+  e02ClnPhysicalExamUpdatedById ClnPhysicalExam[] @relation("E02_ClnPhysicalExam_updatedById")
+  e02ClnServiceRequestCreatedById ClnServiceRequest[] @relation("E02_ClnServiceRequest_createdById")
+  e02ClnServiceRequestUpdatedById ClnServiceRequest[] @relation("E02_ClnServiceRequest_updatedById")
+  e02ClnDiagnosticReportVerifiedById ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_verifiedById")
+  e02ClnDiagnosticReportCreatedById ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_createdById")
+  e02ClnDiagnosticReportUpdatedById ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_updatedById")
+  e02ClnDiagnosticResultCreatedById ClnDiagnosticResult[] @relation("E02_ClnDiagnosticResult_createdById")
+  e02ClnDiagnosticResultUpdatedById ClnDiagnosticResult[] @relation("E02_ClnDiagnosticResult_updatedById")
+  e02ClnClinicalDocumentSignedById ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_signedById")
+  e02ClnClinicalDocumentCreatedById ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_createdById")
+  e02ClnClinicalDocumentUpdatedById ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_updatedById")
+  e02ClnImmunizationPerformerId ClnImmunization[] @relation("E02_ClnImmunization_performerId")
+  e02ClnImmunizationCreatedById ClnImmunization[] @relation("E02_ClnImmunization_createdById")
+  e02ClnImmunizationUpdatedById ClnImmunization[] @relation("E02_ClnImmunization_updatedById")
+  e02ClnPregnancyEpisodeCreatedById ClnPregnancyEpisode[] @relation("E02_ClnPregnancyEpisode_createdById")
+  e02ClnPregnancyEpisodeUpdatedById ClnPregnancyEpisode[] @relation("E02_ClnPregnancyEpisode_updatedById")
+  e02ClnPregnancyDatingVerifiedById ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_verifiedById")
+  e02ClnPregnancyDatingCreatedById ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_createdById")
+  e02ClnPregnancyDatingUpdatedById ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_updatedById")
+  e02ClnPregnancyRiskCreatedById ClnPregnancyRisk[] @relation("E02_ClnPregnancyRisk_createdById")
+  e02ClnPregnancyRiskUpdatedById ClnPregnancyRisk[] @relation("E02_ClnPregnancyRisk_updatedById")
+  e02ClnFetusCreatedById ClnFetus[] @relation("E02_ClnFetus_createdById")
+  e02ClnFetusUpdatedById ClnFetus[] @relation("E02_ClnFetus_updatedById")
+  e02ClnFetalAssessmentCreatedById ClnFetalAssessment[] @relation("E02_ClnFetalAssessment_createdById")
+  e02ClnFetalAssessmentUpdatedById ClnFetalAssessment[] @relation("E02_ClnFetalAssessment_updatedById")
+  e02ClnUltrasoundReportCreatedById ClnUltrasoundReport[] @relation("E02_ClnUltrasoundReport_createdById")
+  e02ClnUltrasoundReportUpdatedById ClnUltrasoundReport[] @relation("E02_ClnUltrasoundReport_updatedById")
+  e02ClnFetalBiometryCreatedById ClnFetalBiometry[] @relation("E02_ClnFetalBiometry_createdById")
+  e02ClnFetalBiometryUpdatedById ClnFetalBiometry[] @relation("E02_ClnFetalBiometry_updatedById")
+  e02ClnGynecologyAssessmentCreatedById ClnGynecologyAssessment[] @relation("E02_ClnGynecologyAssessment_createdById")
+  e02ClnGynecologyAssessmentUpdatedById ClnGynecologyAssessment[] @relation("E02_ClnGynecologyAssessment_updatedById")
+  e02ClnPostnatalAssessmentCreatedById ClnPostnatalAssessment[] @relation("E02_ClnPostnatalAssessment_createdById")
+  e02ClnPostnatalAssessmentUpdatedById ClnPostnatalAssessment[] @relation("E02_ClnPostnatalAssessment_updatedById")
+  e02ClnBirthHistoryVerifiedById ClnBirthHistory[] @relation("E02_ClnBirthHistory_verifiedById")
+  e02ClnBirthHistoryCreatedById ClnBirthHistory[] @relation("E02_ClnBirthHistory_createdById")
+  e02ClnBirthHistoryUpdatedById ClnBirthHistory[] @relation("E02_ClnBirthHistory_updatedById")
+  e02ClnPediatricAssessmentCreatedById ClnPediatricAssessment[] @relation("E02_ClnPediatricAssessment_createdById")
+  e02ClnPediatricAssessmentUpdatedById ClnPediatricAssessment[] @relation("E02_ClnPediatricAssessment_updatedById")
+  e02ClnGrowthAssessmentCreatedById ClnGrowthAssessment[] @relation("E02_ClnGrowthAssessment_createdById")
+  e02ClnGrowthAssessmentUpdatedById ClnGrowthAssessment[] @relation("E02_ClnGrowthAssessment_updatedById")
+  e02ClnGrowthIndicatorCreatedById ClnGrowthIndicator[] @relation("E02_ClnGrowthIndicator_createdById")
+  e02ClnGrowthIndicatorUpdatedById ClnGrowthIndicator[] @relation("E02_ClnGrowthIndicator_updatedById")
+  e02ClnDevelopmentScreeningCreatedById ClnDevelopmentScreening[] @relation("E02_ClnDevelopmentScreening_createdById")
+  e02ClnDevelopmentScreeningUpdatedById ClnDevelopmentScreening[] @relation("E02_ClnDevelopmentScreening_updatedById")
+  e02ClnNutritionAssessmentCreatedById ClnNutritionAssessment[] @relation("E02_ClnNutritionAssessment_createdById")
+  e02ClnNutritionAssessmentUpdatedById ClnNutritionAssessment[] @relation("E02_ClnNutritionAssessment_updatedById")
+  e02PatPatientRelatedPersonLinkVerifiedById PatPatientRelatedPerson[] @relation("E02_PatPatientRelatedPerson_linkVerifiedById")
+  e02ClnDiagnosisRecordedById ClnDiagnosis[] @relation("E02_ClnDiagnosis_recordedById")
+  e02ClnProcedurePerformedById ClnProcedure[] @relation("E02_ClnProcedure_performedById")
 }
 
 model CoreMasterRecord {
@@ -816,6 +883,18 @@ model PatPatient {
   @@index([createdBy])
   @@index([updatedBy])
   @@map("pat_patients")
+
+  // EMR-02 clinical data additions
+  e02ClnAllergyReviewPatientId ClnAllergyReview[] @relation("E02_ClnAllergyReview_patientId")
+  e02ClnAllergyPatientId ClnAllergy[] @relation("E02_ClnAllergy_patientId")
+  e02ClnProblemPatientId ClnProblem[] @relation("E02_ClnProblem_patientId")
+  e02ClnMedicationStatementPatientId ClnMedicationStatement[] @relation("E02_ClnMedicationStatement_patientId")
+  e02ClnConsentPatientId ClnConsent[] @relation("E02_ClnConsent_patientId")
+  e02ClnHistoryItemPatientId ClnHistoryItem[] @relation("E02_ClnHistoryItem_patientId")
+  e02ClnClinicalDocumentPatientId ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_patientId")
+  e02ClnImmunizationPatientId ClnImmunization[] @relation("E02_ClnImmunization_patientId")
+  e02ClnPregnancyEpisodePatientId ClnPregnancyEpisode[] @relation("E02_ClnPregnancyEpisode_patientId")
+  e02ClnBirthHistoryPatientId ClnBirthHistory? @relation("E02_ClnBirthHistory_patientId")
 }
 
 model PatPatientIdentity {
@@ -867,6 +946,9 @@ model PatPatientCoverage {
   @@index([createdBy])
   @@index([updatedBy])
   @@map("pat_patient_coverages")
+
+  // EMR-02 clinical data additions
+  e02RegRegistrationPatientCoverageId RegRegistration[] @relation("E02_RegRegistration_patientCoverageId")
 }
 
 model PatPatientRelatedPerson {
@@ -900,6 +982,19 @@ model PatPatientRelatedPerson {
   @@index([createdBy])
   @@index([updatedBy])
   @@map("pat_patient_related_persons")
+
+  // EMR-02 clinical data additions
+  linkVerificationStatus String? @db.Text @map("link_verification_status")
+  linkVerifiedAt DateTime? @db.Timestamp(3) @map("link_verified_at")
+  linkVerifiedBy CoreUser? @relation("E02_PatPatientRelatedPerson_linkVerifiedById", fields: [linkVerifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_pat_patient_related_persons_link_verified_by_id_fk")
+  linkVerifiedById String? @map("link_verified_by_id")
+  linkSourceDocument ClnClinicalDocument? @relation("E02_PatPatientRelatedPerson_linkSourceDocumentId", fields: [linkSourceDocumentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_pat_patient_related_persons_link_source_document_id_fk")
+  linkSourceDocumentId String? @map("link_source_document_id")
+  @@index([linkVerifiedById], map: "e02_pat_patient_related_persons_link_verified_by_id_ix")
+  @@index([linkSourceDocumentId], map: "e02_pat_patient_related_persons_link_source_document_id_ix")
+  e02ClnConsentRelatedPersonId ClnConsent[] @relation("E02_ClnConsent_relatedPersonId")
+  e02ClnBirthHistoryMaternalRelatedPersonId ClnBirthHistory[] @relation("E02_ClnBirthHistory_maternalRelatedPersonId")
+  e02ClnPediatricAssessmentCaregiverRelatedPersonId ClnPediatricAssessment[] @relation("E02_ClnPediatricAssessment_caregiverRelatedPersonId")
 }
 
 // ============================================================================
@@ -971,6 +1066,13 @@ model RegRegistration {
   @@index([registrationDate, polyclinicId])
   @@index([patientId, registrationDate])
   @@map("reg_registrations")
+
+  // EMR-02 clinical data additions
+  patientCoverage PatPatientCoverage? @relation("E02_RegRegistration_patientCoverageId", fields: [patientCoverageId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_reg_registrations_patient_coverage_id_fk")
+  patientCoverageId String? @db.Uuid @map("patient_coverage_id")
+  payerSnapshot Json? @db.JsonB @map("payer_snapshot")
+  payerSnapshotAt DateTime? @db.Timestamp(3) @map("payer_snapshot_at")
+  @@index([patientCoverageId], map: "e02_reg_registrations_patient_coverage_id_ix")
 }
 
 model RegQueue {
@@ -1106,6 +1208,31 @@ model ClnEncounter {
 
   @@index([status, createdAt])
   @@map("cln_encounters")
+
+  // EMR-02 clinical data additions
+  clinicalVisitType String? @db.Text @map("clinical_visit_type")
+  pregnancyEpisode ClnPregnancyEpisode? @relation("E02_ClnEncounter_pregnancyEpisodeId", fields: [pregnancyEpisodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_encounters_pregnancy_episode_id_fk")
+  pregnancyEpisodeId String? @map("pregnancy_episode_id")
+  @@index([pregnancyEpisodeId], map: "e02_cln_encounters_pregnancy_episode_id_ix")
+  e02ClnAllergyReviewEncounterId ClnAllergyReview[] @relation("E02_ClnAllergyReview_encounterId")
+  e02ClnAllergySourceEncounterId ClnAllergy[] @relation("E02_ClnAllergy_sourceEncounterId")
+  e02ClnProblemSourceEncounterId ClnProblem[] @relation("E02_ClnProblem_sourceEncounterId")
+  e02ClnMedicationStatementSourceEncounterId ClnMedicationStatement[] @relation("E02_ClnMedicationStatement_sourceEncounterId")
+  e02ClnConsentEncounterId ClnConsent[] @relation("E02_ClnConsent_encounterId")
+  e02ClnHistoryItemSourceEncounterId ClnHistoryItem[] @relation("E02_ClnHistoryItem_sourceEncounterId")
+  e02ClnPhysicalExamEncounterId ClnPhysicalExam[] @relation("E02_ClnPhysicalExam_encounterId")
+  e02ClnServiceRequestEncounterId ClnServiceRequest[] @relation("E02_ClnServiceRequest_encounterId")
+  e02ClnDiagnosticReportEncounterId ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_encounterId")
+  e02ClnClinicalDocumentEncounterId ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_encounterId")
+  e02ClnImmunizationEncounterId ClnImmunization[] @relation("E02_ClnImmunization_encounterId")
+  e02ClnPregnancyDatingSourceEncounterId ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_sourceEncounterId")
+  e02ClnPregnancyRiskSourceEncounterId ClnPregnancyRisk[] @relation("E02_ClnPregnancyRisk_sourceEncounterId")
+  e02ClnFetalAssessmentEncounterId ClnFetalAssessment[] @relation("E02_ClnFetalAssessment_encounterId")
+  e02ClnGynecologyAssessmentEncounterId ClnGynecologyAssessment? @relation("E02_ClnGynecologyAssessment_encounterId")
+  e02ClnPostnatalAssessmentEncounterId ClnPostnatalAssessment? @relation("E02_ClnPostnatalAssessment_encounterId")
+  e02ClnPediatricAssessmentEncounterId ClnPediatricAssessment? @relation("E02_ClnPediatricAssessment_encounterId")
+  e02ClnDevelopmentScreeningEncounterId ClnDevelopmentScreening[] @relation("E02_ClnDevelopmentScreening_encounterId")
+  e02ClnNutritionAssessmentEncounterId ClnNutritionAssessment[] @relation("E02_ClnNutritionAssessment_encounterId")
 }
 
 model ClnObstetricAssessment {
@@ -1122,6 +1249,18 @@ model ClnObstetricAssessment {
   ultrasoundFindings  String?      @map("ultrasound_findings") @db.Text
 
   @@map("cln_obstetric_assessments")
+
+  // EMR-02 clinical data additions
+  pregnancyDating ClnPregnancyDating? @relation("E02_ClnObstetricAssessment_pregnancyDatingId", fields: [pregnancyDatingId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_obstetric_assessments_pregnancy_dating_id_fk")
+  pregnancyDatingId String? @map("pregnancy_dating_id")
+  fetalMovement String? @db.Text @map("fetal_movement")
+  maternalSymptoms String? @db.Text @map("maternal_symptoms")
+  leopoldFindings String? @db.Text @map("leopold_findings")
+  edema String? @db.Text
+  obstetricExam String? @db.Text @map("obstetric_exam")
+  dangerSigns String? @db.Text @map("danger_signs")
+  counseling String? @db.Text
+  @@index([pregnancyDatingId], map: "e02_cln_obstetric_assessments_pregnancy_dating_id_ix")
 }
 
 model ClnVitalSign {
@@ -1143,6 +1282,14 @@ model ClnVitalSign {
 
   @@index([encounterId])
   @@map("cln_vital_signs")
+
+  // EMR-02 clinical data additions
+  headCircumferenceCm Decimal? @db.Decimal(12, 4) @map("head_circumference_cm")
+  midUpperArmCircumferenceCm Decimal? @db.Decimal(12, 4) @map("mid_upper_arm_circumference_cm")
+  heightMeasurementMethod String? @db.Text @map("height_measurement_method")
+  weightMeasurementMethod String? @db.Text @map("weight_measurement_method")
+  measuredAt DateTime? @db.Timestamp(3) @map("measured_at")
+  e02ClnGrowthAssessmentVitalSignId ClnGrowthAssessment[] @relation("E02_ClnGrowthAssessment_vitalSignId")
 }
 
 model ClnDiagnosis {
@@ -1158,6 +1305,14 @@ model ClnDiagnosis {
   @@index([encounterId])
   @@index([icd10Code])
   @@map("cln_diagnoses")
+
+  // EMR-02 clinical data additions
+  terminologyCode CoreTerminologyCode? @relation("E02_ClnDiagnosis_terminologyCodeId", fields: [terminologyCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnoses_terminology_code_id_fk")
+  terminologyCodeId String? @map("terminology_code_id")
+  recordedBy CoreUser? @relation("E02_ClnDiagnosis_recordedById", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnoses_recorded_by_id_fk")
+  recordedById String? @map("recorded_by_id")
+  @@index([terminologyCodeId], map: "e02_cln_diagnoses_terminology_code_id_ix")
+  @@index([recordedById], map: "e02_cln_diagnoses_recorded_by_id_ix")
 }
 
 model ClnProcedure {
@@ -1173,6 +1328,15 @@ model ClnProcedure {
 
   @@index([encounterId])
   @@map("cln_procedures")
+
+  // EMR-02 clinical data additions
+  terminologyCode CoreTerminologyCode? @relation("E02_ClnProcedure_terminologyCodeId", fields: [terminologyCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_procedures_terminology_code_id_fk")
+  terminologyCodeId String? @map("terminology_code_id")
+  performedAt DateTime? @db.Timestamp(3) @map("performed_at")
+  performedBy CoreUser? @relation("E02_ClnProcedure_performedById", fields: [performedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_procedures_performed_by_id_fk")
+  performedById String? @map("performed_by_id")
+  @@index([terminologyCodeId], map: "e02_cln_procedures_terminology_code_id_ix")
+  @@index([performedById], map: "e02_cln_procedures_performed_by_id_ix")
 }
 
 model ClnAddendum {
@@ -1221,6 +1385,10 @@ model PhaMedicine {
   coreMedicineExternalMappingRecords CoreMedicineExternalMapping[]
 
   @@map("pha_medicines")
+
+  // EMR-02 clinical data additions
+  e02ClnMedicationStatementMedicineId ClnMedicationStatement[] @relation("E02_ClnMedicationStatement_medicineId")
+  e02ClnImmunizationMedicineId ClnImmunization[] @relation("E02_ClnImmunization_medicineId")
 }
 
 model PhaStockBatch {
@@ -2182,6 +2350,9 @@ model CoreService {
   @@index([createdById])
   @@index([updatedById])
   @@map("core_services")
+
+  // EMR-02 clinical data additions
+  e02ClnServiceRequestServiceId ClnServiceRequest[] @relation("E02_ClnServiceRequest_serviceId")
 }
 
 model CoreServiceUnit {
@@ -2920,6 +3091,21 @@ model CoreTerminologyCode {
   @@index([createdById])
   @@index([updatedById])
   @@map("core_terminology_codes")
+
+  // EMR-02 clinical data additions
+  e02ClnAllergySubstanceCodeId ClnAllergy[] @relation("E02_ClnAllergy_substanceCodeId")
+  e02ClnAllergyReactionManifestationCodeId ClnAllergyReaction[] @relation("E02_ClnAllergyReaction_manifestationCodeId")
+  e02ClnProblemDiagnosisCodeId ClnProblem[] @relation("E02_ClnProblem_diagnosisCodeId")
+  e02ClnHistoryItemCodeId ClnHistoryItem[] @relation("E02_ClnHistoryItem_codeId")
+  e02ClnPhysicalExamSystemCodeId ClnPhysicalExam[] @relation("E02_ClnPhysicalExam_systemCodeId")
+  e02ClnServiceRequestCodeId ClnServiceRequest[] @relation("E02_ClnServiceRequest_codeId")
+  e02ClnDiagnosticReportCodeId ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_codeId")
+  e02ClnDiagnosticResultCodeId ClnDiagnosticResult[] @relation("E02_ClnDiagnosticResult_codeId")
+  e02ClnDiagnosticResultValueCodeId ClnDiagnosticResult[] @relation("E02_ClnDiagnosticResult_valueCodeId")
+  e02ClnImmunizationVaccineCodeId ClnImmunization[] @relation("E02_ClnImmunization_vaccineCodeId")
+  e02ClnPregnancyRiskRiskCodeId ClnPregnancyRisk[] @relation("E02_ClnPregnancyRisk_riskCodeId")
+  e02ClnDiagnosisTerminologyCodeId ClnDiagnosis[] @relation("E02_ClnDiagnosis_terminologyCodeId")
+  e02ClnProcedureTerminologyCodeId ClnProcedure[] @relation("E02_ClnProcedure_terminologyCodeId")
 }
 
 model CoreMedicineExternalMapping {
@@ -2993,4 +3179,880 @@ model IntMasterSyncLog {
   @@index([correlationId])
   @@index([entityType, entityId])
   @@map("int_master_sync_logs")
+}
+
+
+model ClnAllergyReview {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnAllergyReview_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reviews_patient_id_fk")
+  patientId String @map("patient_id")
+  encounter ClnEncounter? @relation("E02_ClnAllergyReview_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reviews_encounter_id_fk")
+  encounterId String? @map("encounter_id")
+  status String @db.Text
+  reviewedAt DateTime @db.Timestamp(3) @map("reviewed_at")
+  source String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnAllergyReview_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reviews_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnAllergyReview_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reviews_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_allergy_reviews_patient_id_ix")
+  @@index([encounterId], map: "e02_cln_allergy_reviews_encounter_id_ix")
+  @@index([createdById], map: "e02_cln_allergy_reviews_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_allergy_reviews_updated_by_id_ix")
+  @@map("cln_allergy_reviews")
+}
+
+
+model ClnAllergy {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnAllergy_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergies_patient_id_fk")
+  patientId String @map("patient_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnAllergy_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergies_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  substanceCode CoreTerminologyCode? @relation("E02_ClnAllergy_substanceCodeId", fields: [substanceCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergies_substance_code_id_fk")
+  substanceCodeId String? @map("substance_code_id")
+  substanceName String @db.Text @map("substance_name")
+  category String? @db.Text
+  allergyType String? @db.Text @map("allergy_type")
+  clinicalStatus String @db.Text @map("clinical_status")
+  verificationStatus String @db.Text @map("verification_status")
+  criticality String? @db.Text
+  onsetDate DateTime? @db.Date @map("onset_date")
+  lastOccurrenceAt DateTime? @db.Timestamp(3) @map("last_occurrence_at")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnAllergy_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergies_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnAllergy_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergies_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_allergies_patient_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_allergies_source_encounter_id_ix")
+  @@index([substanceCodeId], map: "e02_cln_allergies_substance_code_id_ix")
+  @@index([createdById], map: "e02_cln_allergies_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_allergies_updated_by_id_ix")
+  e02ClnAllergyReactionAllergyId ClnAllergyReaction[] @relation("E02_ClnAllergyReaction_allergyId")
+  @@map("cln_allergies")
+}
+
+
+model ClnAllergyReaction {
+  id String @id @default(uuid())
+  allergy ClnAllergy @relation("E02_ClnAllergyReaction_allergyId", fields: [allergyId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reactions_allergy_id_fk")
+  allergyId String @map("allergy_id")
+  manifestationCode CoreTerminologyCode? @relation("E02_ClnAllergyReaction_manifestationCodeId", fields: [manifestationCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reactions_manifestation_code_id_fk")
+  manifestationCodeId String? @map("manifestation_code_id")
+  manifestation String @db.Text
+  severity String? @db.Text
+  occurredAt DateTime? @db.Timestamp(3) @map("occurred_at")
+  exposureRoute String? @db.Text @map("exposure_route")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnAllergyReaction_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reactions_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnAllergyReaction_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_allergy_reactions_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([allergyId], map: "e02_cln_allergy_reactions_allergy_id_ix")
+  @@index([manifestationCodeId], map: "e02_cln_allergy_reactions_manifestation_code_id_ix")
+  @@index([createdById], map: "e02_cln_allergy_reactions_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_allergy_reactions_updated_by_id_ix")
+  @@map("cln_allergy_reactions")
+}
+
+
+model ClnProblem {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnProblem_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_problems_patient_id_fk")
+  patientId String @map("patient_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnProblem_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_problems_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  diagnosisTerminology CoreTerminologyCode? @relation("E02_ClnProblem_diagnosisCodeId", fields: [diagnosisCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_problems_diagnosis_code_id_fk")
+  diagnosisCodeId String? @map("diagnosis_code_id")
+  diagnosisCode String? @db.Text @map("diagnosis_code")
+  description String @db.Text
+  clinicalStatus String @db.Text @map("clinical_status")
+  verificationStatus String @db.Text @map("verification_status")
+  onsetDate DateTime? @db.Date @map("onset_date")
+  resolvedDate DateTime? @db.Date @map("resolved_date")
+  severity String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnProblem_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_problems_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnProblem_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_problems_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_problems_patient_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_problems_source_encounter_id_ix")
+  @@index([diagnosisCodeId], map: "e02_cln_problems_diagnosis_code_id_ix")
+  @@index([createdById], map: "e02_cln_problems_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_problems_updated_by_id_ix")
+  @@map("cln_problems")
+}
+
+
+model ClnMedicationStatement {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnMedicationStatement_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_medication_statements_patient_id_fk")
+  patientId String @map("patient_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnMedicationStatement_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_medication_statements_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  medicine PhaMedicine? @relation("E02_ClnMedicationStatement_medicineId", fields: [medicineId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_medication_statements_medicine_id_fk")
+  medicineId String? @map("medicine_id")
+  medicationName String @db.Text @map("medication_name")
+  status String @db.Text
+  doseText String? @db.Text @map("dose_text")
+  route String? @db.Text
+  frequency String? @db.Text
+  startedOn DateTime? @db.Date @map("started_on")
+  endedOn DateTime? @db.Date @map("ended_on")
+  source String? @db.Text
+  reconciledAt DateTime? @db.Timestamp(3) @map("reconciled_at")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnMedicationStatement_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_medication_statements_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnMedicationStatement_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_medication_statements_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_medication_statements_patient_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_medication_statements_source_encounter_id_ix")
+  @@index([medicineId], map: "e02_cln_medication_statements_medicine_id_ix")
+  @@index([createdById], map: "e02_cln_medication_statements_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_medication_statements_updated_by_id_ix")
+  @@map("cln_medication_statements")
+}
+
+
+model ClnConsent {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnConsent_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_patient_id_fk")
+  patientId String @map("patient_id")
+  encounter ClnEncounter? @relation("E02_ClnConsent_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_encounter_id_fk")
+  encounterId String? @map("encounter_id")
+  document ClnClinicalDocument? @relation("E02_ClnConsent_documentId", fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_document_id_fk")
+  documentId String? @map("document_id")
+  relatedPerson PatPatientRelatedPerson? @relation("E02_ClnConsent_relatedPersonId", fields: [relatedPersonId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_related_person_id_fk")
+  relatedPersonId String? @db.Uuid @map("related_person_id")
+  consentType String @db.Text @map("consent_type")
+  templateVersion String @db.Text @map("template_version")
+  decision String @db.Text
+  signerName String? @db.Text @map("signer_name")
+  signerCapacity String @db.Text @map("signer_capacity")
+  decidedAt DateTime @db.Timestamp(3) @map("decided_at")
+  validUntil DateTime? @db.Timestamp(3) @map("valid_until")
+  revokedAt DateTime? @db.Timestamp(3) @map("revoked_at")
+  supersedes ClnConsent? @relation("E02_ClnConsent_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_supersedes_id_fk")
+  supersedesId String? @map("supersedes_id")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnConsent_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnConsent_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_consents_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_consents_patient_id_ix")
+  @@index([encounterId], map: "e02_cln_consents_encounter_id_ix")
+  @@index([documentId], map: "e02_cln_consents_document_id_ix")
+  @@index([relatedPersonId], map: "e02_cln_consents_related_person_id_ix")
+  @@index([supersedesId], map: "e02_cln_consents_supersedes_id_ix")
+  @@index([createdById], map: "e02_cln_consents_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_consents_updated_by_id_ix")
+  e02ClnConsentSupersedesId ClnConsent[] @relation("E02_ClnConsent_supersedesId")
+  @@map("cln_consents")
+}
+
+
+model ClnHistoryItem {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnHistoryItem_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_history_items_patient_id_fk")
+  patientId String @map("patient_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnHistoryItem_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_history_items_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  category String @db.Text
+  description String @db.Text
+  code CoreTerminologyCode? @relation("E02_ClnHistoryItem_codeId", fields: [codeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_history_items_code_id_fk")
+  codeId String? @map("code_id")
+  relativeRelationship String? @db.Text @map("relative_relationship")
+  onsetDate DateTime? @db.Date @map("onset_date")
+  endedOn DateTime? @db.Date @map("ended_on")
+  verificationStatus String @db.Text @map("verification_status")
+  source String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnHistoryItem_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_history_items_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnHistoryItem_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_history_items_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_history_items_patient_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_history_items_source_encounter_id_ix")
+  @@index([codeId], map: "e02_cln_history_items_code_id_ix")
+  @@index([createdById], map: "e02_cln_history_items_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_history_items_updated_by_id_ix")
+  @@map("cln_history_items")
+}
+
+
+model ClnPhysicalExam {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnPhysicalExam_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_physical_exams_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  systemCode CoreTerminologyCode? @relation("E02_ClnPhysicalExam_systemCodeId", fields: [systemCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_physical_exams_system_code_id_fk")
+  systemCodeId String? @map("system_code_id")
+  systemName String @db.Text @map("system_name")
+  findingStatus String @db.Text @map("finding_status")
+  findings String? @db.Text
+  examinedAt DateTime @db.Timestamp(3) @map("examined_at")
+  createdBy CoreUser @relation("E02_ClnPhysicalExam_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_physical_exams_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPhysicalExam_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_physical_exams_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_physical_exams_encounter_id_ix")
+  @@index([systemCodeId], map: "e02_cln_physical_exams_system_code_id_ix")
+  @@index([createdById], map: "e02_cln_physical_exams_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_physical_exams_updated_by_id_ix")
+  @@map("cln_physical_exams")
+}
+
+
+model ClnServiceRequest {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnServiceRequest_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_service_requests_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  service CoreService? @relation("E02_ClnServiceRequest_serviceId", fields: [serviceId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_service_requests_service_id_fk")
+  serviceId String? @map("service_id")
+  code CoreTerminologyCode? @relation("E02_ClnServiceRequest_codeId", fields: [codeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_service_requests_code_id_fk")
+  codeId String? @map("code_id")
+  serviceName String @db.Text @map("service_name")
+  requestType String @db.Text @map("request_type")
+  priority String? @db.Text
+  status String @db.Text
+  requestedAt DateTime @db.Timestamp(3) @map("requested_at")
+  clinicalIndication String? @db.Text @map("clinical_indication")
+  specimen String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnServiceRequest_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_service_requests_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnServiceRequest_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_service_requests_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_service_requests_encounter_id_ix")
+  @@index([serviceId], map: "e02_cln_service_requests_service_id_ix")
+  @@index([codeId], map: "e02_cln_service_requests_code_id_ix")
+  @@index([createdById], map: "e02_cln_service_requests_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_service_requests_updated_by_id_ix")
+  e02ClnDiagnosticReportRequestId ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_requestId")
+  @@map("cln_service_requests")
+}
+
+
+model ClnDiagnosticReport {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnDiagnosticReport_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  request ClnServiceRequest? @relation("E02_ClnDiagnosticReport_requestId", fields: [requestId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_request_id_fk")
+  requestId String? @map("request_id")
+  code CoreTerminologyCode? @relation("E02_ClnDiagnosticReport_codeId", fields: [codeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_code_id_fk")
+  codeId String? @map("code_id")
+  reportType String @db.Text @map("report_type")
+  title String @db.Text
+  status String @db.Text
+  effectiveAt DateTime? @db.Timestamp(3) @map("effective_at")
+  issuedAt DateTime? @db.Timestamp(3) @map("issued_at")
+  conclusion String? @db.Text
+  verifiedBy CoreUser? @relation("E02_ClnDiagnosticReport_verifiedById", fields: [verifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_verified_by_id_fk")
+  verifiedById String? @map("verified_by_id")
+  verifiedAt DateTime? @db.Timestamp(3) @map("verified_at")
+  supersedes ClnDiagnosticReport? @relation("E02_ClnDiagnosticReport_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_supersedes_id_fk")
+  supersedesId String? @map("supersedes_id")
+  source String? @db.Text
+  createdBy CoreUser @relation("E02_ClnDiagnosticReport_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnDiagnosticReport_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_reports_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_diagnostic_reports_encounter_id_ix")
+  @@index([requestId], map: "e02_cln_diagnostic_reports_request_id_ix")
+  @@index([codeId], map: "e02_cln_diagnostic_reports_code_id_ix")
+  @@index([verifiedById], map: "e02_cln_diagnostic_reports_verified_by_id_ix")
+  @@index([supersedesId], map: "e02_cln_diagnostic_reports_supersedes_id_ix")
+  @@index([createdById], map: "e02_cln_diagnostic_reports_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_diagnostic_reports_updated_by_id_ix")
+  e02ClnDiagnosticReportSupersedesId ClnDiagnosticReport[] @relation("E02_ClnDiagnosticReport_supersedesId")
+  e02ClnDiagnosticResultReportId ClnDiagnosticResult[] @relation("E02_ClnDiagnosticResult_reportId")
+  e02ClnClinicalDocumentReportId ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_reportId")
+  e02ClnUltrasoundReportDiagnosticReportId ClnUltrasoundReport? @relation("E02_ClnUltrasoundReport_diagnosticReportId")
+  @@map("cln_diagnostic_reports")
+}
+
+
+model ClnDiagnosticResult {
+  id String @id @default(uuid())
+  report ClnDiagnosticReport @relation("E02_ClnDiagnosticResult_reportId", fields: [reportId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_results_report_id_fk")
+  reportId String @map("report_id")
+  code CoreTerminologyCode? @relation("E02_ClnDiagnosticResult_codeId", fields: [codeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_results_code_id_fk")
+  codeId String? @map("code_id")
+  resultName String @db.Text @map("result_name")
+  valueNumeric Decimal? @db.Decimal(12, 4) @map("value_numeric")
+  valueText String? @db.Text @map("value_text")
+  valueCode CoreTerminologyCode? @relation("E02_ClnDiagnosticResult_valueCodeId", fields: [valueCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_results_value_code_id_fk")
+  valueCodeId String? @map("value_code_id")
+  valueBoolean Boolean? @map("value_boolean")
+  unitCode String? @db.Text @map("unit_code")
+  referenceLow Decimal? @db.Decimal(12, 4) @map("reference_low")
+  referenceHigh Decimal? @db.Decimal(12, 4) @map("reference_high")
+  referenceText String? @db.Text @map("reference_text")
+  interpretation String? @db.Text
+  absentReason String? @db.Text @map("absent_reason")
+  observedAt DateTime? @db.Timestamp(3) @map("observed_at")
+  specimen String? @db.Text
+  method String? @db.Text
+  createdBy CoreUser @relation("E02_ClnDiagnosticResult_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_results_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnDiagnosticResult_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_diagnostic_results_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([reportId], map: "e02_cln_diagnostic_results_report_id_ix")
+  @@index([codeId], map: "e02_cln_diagnostic_results_code_id_ix")
+  @@index([valueCodeId], map: "e02_cln_diagnostic_results_value_code_id_ix")
+  @@index([createdById], map: "e02_cln_diagnostic_results_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_diagnostic_results_updated_by_id_ix")
+  @@map("cln_diagnostic_results")
+}
+
+
+model ClnClinicalDocument {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnClinicalDocument_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_patient_id_fk")
+  patientId String @map("patient_id")
+  encounter ClnEncounter? @relation("E02_ClnClinicalDocument_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_encounter_id_fk")
+  encounterId String? @map("encounter_id")
+  report ClnDiagnosticReport? @relation("E02_ClnClinicalDocument_reportId", fields: [reportId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_report_id_fk")
+  reportId String? @map("report_id")
+  documentType String @db.Text @map("document_type")
+  title String @db.Text
+  status String @db.Text
+  documentVersion Int @map("document_version")
+  objectKey String? @db.Text @map("object_key")
+  mimeType String? @db.Text @map("mime_type")
+  sizeBytes BigInt? @map("size_bytes")
+  contentSha256 String? @db.Text @map("content_sha256")
+  issuedAt DateTime? @db.Timestamp(3) @map("issued_at")
+  signedBy CoreUser? @relation("E02_ClnClinicalDocument_signedById", fields: [signedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_signed_by_id_fk")
+  signedById String? @map("signed_by_id")
+  signedAt DateTime? @db.Timestamp(3) @map("signed_at")
+  supersedes ClnClinicalDocument? @relation("E02_ClnClinicalDocument_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_supersedes_id_fk")
+  supersedesId String? @map("supersedes_id")
+  createdBy CoreUser @relation("E02_ClnClinicalDocument_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnClinicalDocument_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_clinical_documents_patient_id_ix")
+  @@index([encounterId], map: "e02_cln_clinical_documents_encounter_id_ix")
+  @@index([reportId], map: "e02_cln_clinical_documents_report_id_ix")
+  @@index([signedById], map: "e02_cln_clinical_documents_signed_by_id_ix")
+  @@index([supersedesId], map: "e02_cln_clinical_documents_supersedes_id_ix")
+  @@index([createdById], map: "e02_cln_clinical_documents_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_clinical_documents_updated_by_id_ix")
+  e02ClnConsentDocumentId ClnConsent[] @relation("E02_ClnConsent_documentId")
+  e02ClnClinicalDocumentSupersedesId ClnClinicalDocument[] @relation("E02_ClnClinicalDocument_supersedesId")
+  e02ClnBirthHistorySourceDocumentId ClnBirthHistory[] @relation("E02_ClnBirthHistory_sourceDocumentId")
+  e02PatPatientRelatedPersonLinkSourceDocumentId PatPatientRelatedPerson[] @relation("E02_PatPatientRelatedPerson_linkSourceDocumentId")
+  @@map("cln_clinical_documents")
+}
+
+
+model ClnImmunization {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnImmunization_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_patient_id_fk")
+  patientId String @map("patient_id")
+  encounter ClnEncounter? @relation("E02_ClnImmunization_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_encounter_id_fk")
+  encounterId String? @map("encounter_id")
+  vaccineCode CoreTerminologyCode? @relation("E02_ClnImmunization_vaccineCodeId", fields: [vaccineCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_vaccine_code_id_fk")
+  vaccineCodeId String? @map("vaccine_code_id")
+  medicine PhaMedicine? @relation("E02_ClnImmunization_medicineId", fields: [medicineId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_medicine_id_fk")
+  medicineId String? @map("medicine_id")
+  vaccineName String @db.Text @map("vaccine_name")
+  status String @db.Text
+  occurrenceDate DateTime? @db.Date @map("occurrence_date")
+  doseNumber Int? @map("dose_number")
+  seriesName String? @db.Text @map("series_name")
+  lotNumber String? @db.Text @map("lot_number")
+  expiryDate DateTime? @db.Date @map("expiry_date")
+  doseAmount Decimal? @db.Decimal(12, 4) @map("dose_amount")
+  doseUnit String? @db.Text @map("dose_unit")
+  route String? @db.Text
+  site String? @db.Text
+  performer CoreUser? @relation("E02_ClnImmunization_performerId", fields: [performerId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_performer_id_fk")
+  performerId String? @map("performer_id")
+  source String? @db.Text
+  reasonNotDone String? @db.Text @map("reason_not_done")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnImmunization_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnImmunization_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_immunizations_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_immunizations_patient_id_ix")
+  @@index([encounterId], map: "e02_cln_immunizations_encounter_id_ix")
+  @@index([vaccineCodeId], map: "e02_cln_immunizations_vaccine_code_id_ix")
+  @@index([medicineId], map: "e02_cln_immunizations_medicine_id_ix")
+  @@index([performerId], map: "e02_cln_immunizations_performer_id_ix")
+  @@index([createdById], map: "e02_cln_immunizations_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_immunizations_updated_by_id_ix")
+  @@map("cln_immunizations")
+}
+
+
+model ClnPregnancyEpisode {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnPregnancyEpisode_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_episodes_patient_id_fk")
+  patientId String @map("patient_id")
+  status String @db.Text
+  estimatedStartDate DateTime? @db.Date @map("estimated_start_date")
+  endDate DateTime? @db.Date @map("end_date")
+  outcome String? @db.Text
+  source String? @db.Text
+  verificationStatus String @db.Text @map("verification_status")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnPregnancyEpisode_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_episodes_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPregnancyEpisode_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_episodes_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([patientId], map: "e02_cln_pregnancy_episodes_patient_id_ix")
+  @@index([createdById], map: "e02_cln_pregnancy_episodes_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_pregnancy_episodes_updated_by_id_ix")
+  e02ClnPregnancyDatingPregnancyEpisodeId ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_pregnancyEpisodeId")
+  e02ClnPregnancyRiskPregnancyEpisodeId ClnPregnancyRisk[] @relation("E02_ClnPregnancyRisk_pregnancyEpisodeId")
+  e02ClnFetusPregnancyEpisodeId ClnFetus[] @relation("E02_ClnFetus_pregnancyEpisodeId")
+  e02ClnEncounterPregnancyEpisodeId ClnEncounter[] @relation("E02_ClnEncounter_pregnancyEpisodeId")
+  @@map("cln_pregnancy_episodes")
+}
+
+
+model ClnPregnancyDating {
+  id String @id @default(uuid())
+  pregnancyEpisode ClnPregnancyEpisode @relation("E02_ClnPregnancyDating_pregnancyEpisodeId", fields: [pregnancyEpisodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_pregnancy_episode_id_fk")
+  pregnancyEpisodeId String @map("pregnancy_episode_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnPregnancyDating_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  method String @db.Text
+  referenceDate DateTime @db.Date @map("reference_date")
+  gestationalAgeDays Int? @map("gestational_age_days")
+  hpht DateTime? @db.Date
+  estimatedDueDate DateTime @db.Date @map("estimated_due_date")
+  status String @db.Text
+  isCurrent Boolean @map("is_current")
+  verifiedBy CoreUser? @relation("E02_ClnPregnancyDating_verifiedById", fields: [verifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_verified_by_id_fk")
+  verifiedById String? @map("verified_by_id")
+  verifiedAt DateTime? @db.Timestamp(3) @map("verified_at")
+  supersedes ClnPregnancyDating? @relation("E02_ClnPregnancyDating_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_supersedes_id_fk")
+  supersedesId String? @map("supersedes_id")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnPregnancyDating_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPregnancyDating_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_datings_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([pregnancyEpisodeId], map: "e02_cln_pregnancy_datings_pregnancy_episode_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_pregnancy_datings_source_encounter_id_ix")
+  @@index([verifiedById], map: "e02_cln_pregnancy_datings_verified_by_id_ix")
+  @@index([supersedesId], map: "e02_cln_pregnancy_datings_supersedes_id_ix")
+  @@index([createdById], map: "e02_cln_pregnancy_datings_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_pregnancy_datings_updated_by_id_ix")
+  e02ClnPregnancyDatingSupersedesId ClnPregnancyDating[] @relation("E02_ClnPregnancyDating_supersedesId")
+  e02ClnObstetricAssessmentPregnancyDatingId ClnObstetricAssessment[] @relation("E02_ClnObstetricAssessment_pregnancyDatingId")
+  @@map("cln_pregnancy_datings")
+}
+
+
+model ClnPregnancyRisk {
+  id String @id @default(uuid())
+  pregnancyEpisode ClnPregnancyEpisode @relation("E02_ClnPregnancyRisk_pregnancyEpisodeId", fields: [pregnancyEpisodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_risks_pregnancy_episode_id_fk")
+  pregnancyEpisodeId String @map("pregnancy_episode_id")
+  sourceEncounter ClnEncounter? @relation("E02_ClnPregnancyRisk_sourceEncounterId", fields: [sourceEncounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_risks_source_encounter_id_fk")
+  sourceEncounterId String? @map("source_encounter_id")
+  riskCode CoreTerminologyCode? @relation("E02_ClnPregnancyRisk_riskCodeId", fields: [riskCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_risks_risk_code_id_fk")
+  riskCodeId String? @map("risk_code_id")
+  riskName String @db.Text @map("risk_name")
+  status String @db.Text
+  identifiedAt DateTime @db.Timestamp(3) @map("identified_at")
+  resolvedAt DateTime? @db.Timestamp(3) @map("resolved_at")
+  severity String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnPregnancyRisk_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_risks_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPregnancyRisk_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pregnancy_risks_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([pregnancyEpisodeId], map: "e02_cln_pregnancy_risks_pregnancy_episode_id_ix")
+  @@index([sourceEncounterId], map: "e02_cln_pregnancy_risks_source_encounter_id_ix")
+  @@index([riskCodeId], map: "e02_cln_pregnancy_risks_risk_code_id_ix")
+  @@index([createdById], map: "e02_cln_pregnancy_risks_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_pregnancy_risks_updated_by_id_ix")
+  @@map("cln_pregnancy_risks")
+}
+
+
+model ClnFetus {
+  id String @id @default(uuid())
+  pregnancyEpisode ClnPregnancyEpisode @relation("E02_ClnFetus_pregnancyEpisodeId", fields: [pregnancyEpisodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetuses_pregnancy_episode_id_fk")
+  pregnancyEpisodeId String @map("pregnancy_episode_id")
+  fetusNumber Int @map("fetus_number")
+  label String? @db.Text
+  sex String? @db.Text
+  status String @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnFetus_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetuses_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnFetus_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetuses_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([pregnancyEpisodeId], map: "e02_cln_fetuses_pregnancy_episode_id_ix")
+  @@index([createdById], map: "e02_cln_fetuses_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_fetuses_updated_by_id_ix")
+  @@unique([pregnancyEpisodeId, fetusNumber], map: "e02_cln_fetuses_pregnancy_episode_id_fetus_number_uq")
+  e02ClnFetalAssessmentFetusId ClnFetalAssessment[] @relation("E02_ClnFetalAssessment_fetusId")
+  e02ClnFetalBiometryFetusId ClnFetalBiometry[] @relation("E02_ClnFetalBiometry_fetusId")
+  e02ClnBirthHistoryFetusId ClnBirthHistory? @relation("E02_ClnBirthHistory_fetusId")
+  @@map("cln_fetuses")
+}
+
+
+model ClnFetalAssessment {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnFetalAssessment_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_assessments_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  fetus ClnFetus @relation("E02_ClnFetalAssessment_fetusId", fields: [fetusId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_assessments_fetus_id_fk")
+  fetusId String @map("fetus_id")
+  assessedAt DateTime @db.Timestamp(3) @map("assessed_at")
+  heartRateBpm Int? @map("heart_rate_bpm")
+  presentation String? @db.Text
+  lie String? @db.Text
+  movement String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnFetalAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnFetalAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_fetal_assessments_encounter_id_ix")
+  @@index([fetusId], map: "e02_cln_fetal_assessments_fetus_id_ix")
+  @@index([createdById], map: "e02_cln_fetal_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_fetal_assessments_updated_by_id_ix")
+  @@map("cln_fetal_assessments")
+}
+
+
+model ClnUltrasoundReport {
+  id String @id @default(uuid())
+  diagnosticReport ClnDiagnosticReport @relation("E02_ClnUltrasoundReport_diagnosticReportId", fields: [diagnosticReportId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_ultrasound_reports_diagnostic_report_id_fk")
+  diagnosticReportId String @unique(map: "e02_cln_ultrasound_reports_diagnostic_report_id_uq") @map("diagnostic_report_id")
+  examType String @db.Text @map("exam_type")
+  examAt DateTime? @db.Timestamp(3) @map("exam_at")
+  indication String? @db.Text
+  approach String? @db.Text
+  uterusFindings String? @db.Text @map("uterus_findings")
+  adnexaFindings String? @db.Text @map("adnexa_findings")
+  cervixLengthMm Decimal? @db.Decimal(12, 4) @map("cervix_length_mm")
+  fetalCount Int? @map("fetal_count")
+  chorionicity String? @db.Text
+  amnionicity String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnUltrasoundReport_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_ultrasound_reports_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnUltrasoundReport_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_ultrasound_reports_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([createdById], map: "e02_cln_ultrasound_reports_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_ultrasound_reports_updated_by_id_ix")
+  e02ClnFetalBiometryUltrasoundReportId ClnFetalBiometry[] @relation("E02_ClnFetalBiometry_ultrasoundReportId")
+  @@map("cln_ultrasound_reports")
+}
+
+
+model ClnFetalBiometry {
+  id String @id @default(uuid())
+  ultrasoundReport ClnUltrasoundReport @relation("E02_ClnFetalBiometry_ultrasoundReportId", fields: [ultrasoundReportId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_biometries_ultrasound_report_id_fk")
+  ultrasoundReportId String @map("ultrasound_report_id")
+  fetus ClnFetus @relation("E02_ClnFetalBiometry_fetusId", fields: [fetusId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_biometries_fetus_id_fk")
+  fetusId String @map("fetus_id")
+  measuredAt DateTime @db.Timestamp(3) @map("measured_at")
+  bpdMm Decimal? @db.Decimal(12, 4) @map("bpd_mm")
+  hcMm Decimal? @db.Decimal(12, 4) @map("hc_mm")
+  acMm Decimal? @db.Decimal(12, 4) @map("ac_mm")
+  flMm Decimal? @db.Decimal(12, 4) @map("fl_mm")
+  crlMm Decimal? @db.Decimal(12, 4) @map("crl_mm")
+  efwGrams Decimal? @db.Decimal(12, 4) @map("efw_grams")
+  efwFormula String? @db.Text @map("efw_formula")
+  efwFormulaVersion String? @db.Text @map("efw_formula_version")
+  gestationalAgeDays Int? @map("gestational_age_days")
+  presentation String? @db.Text
+  placentaLocation String? @db.Text @map("placenta_location")
+  amnioticFluidMethod String? @db.Text @map("amniotic_fluid_method")
+  amnioticFluidCm Decimal? @db.Decimal(12, 4) @map("amniotic_fluid_cm")
+  heartRateBpm Int? @map("heart_rate_bpm")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnFetalBiometry_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_biometries_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnFetalBiometry_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetal_biometries_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([ultrasoundReportId], map: "e02_cln_fetal_biometries_ultrasound_report_id_ix")
+  @@index([fetusId], map: "e02_cln_fetal_biometries_fetus_id_ix")
+  @@index([createdById], map: "e02_cln_fetal_biometries_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_fetal_biometries_updated_by_id_ix")
+  @@map("cln_fetal_biometries")
+}
+
+
+model ClnGynecologyAssessment {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnGynecologyAssessment_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_gynecology_assessments_encounter_id_fk")
+  encounterId String @unique(map: "e02_cln_gynecology_assessments_encounter_id_uq") @map("encounter_id")
+  assessmentType String @db.Text @map("assessment_type")
+  lmp DateTime? @db.Date
+  cycleHistory String? @db.Text @map("cycle_history")
+  bleedingHistory String? @db.Text @map("bleeding_history")
+  obstetricHistoryNote String? @db.Text @map("obstetric_history_note")
+  pelvicExam String? @db.Text @map("pelvic_exam")
+  contraceptionMethod String? @db.Text @map("contraception_method")
+  fertilityHistory String? @db.Text @map("fertility_history")
+  screeningHistory String? @db.Text @map("screening_history")
+  symptoms String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnGynecologyAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_gynecology_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnGynecologyAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_gynecology_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([createdById], map: "e02_cln_gynecology_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_gynecology_assessments_updated_by_id_ix")
+  @@map("cln_gynecology_assessments")
+}
+
+
+model ClnPostnatalAssessment {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnPostnatalAssessment_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_postnatal_assessments_encounter_id_fk")
+  encounterId String @unique(map: "e02_cln_postnatal_assessments_encounter_id_uq") @map("encounter_id")
+  postpartumDay Int? @map("postpartum_day")
+  deliveryDate DateTime? @db.Date @map("delivery_date")
+  uterineFindings String? @db.Text @map("uterine_findings")
+  lochia String? @db.Text
+  woundFindings String? @db.Text @map("wound_findings")
+  lactation String? @db.Text
+  mentalHealthScreening String? @db.Text @map("mental_health_screening")
+  dangerSigns String? @db.Text @map("danger_signs")
+  counseling String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnPostnatalAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_postnatal_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPostnatalAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_postnatal_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([createdById], map: "e02_cln_postnatal_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_postnatal_assessments_updated_by_id_ix")
+  @@map("cln_postnatal_assessments")
+}
+
+
+model ClnBirthHistory {
+  id String @id @default(uuid())
+  patient PatPatient @relation("E02_ClnBirthHistory_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_patient_id_fk")
+  patientId String @unique(map: "e02_cln_birth_histories_patient_id_uq") @map("patient_id")
+  maternalRelatedPerson PatPatientRelatedPerson? @relation("E02_ClnBirthHistory_maternalRelatedPersonId", fields: [maternalRelatedPersonId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_maternal_related_person_id_fk")
+  maternalRelatedPersonId String? @db.Uuid @map("maternal_related_person_id")
+  fetus ClnFetus? @relation("E02_ClnBirthHistory_fetusId", fields: [fetusId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_fetus_id_fk")
+  fetusId String? @unique(map: "e02_cln_birth_histories_fetus_id_uq") @map("fetus_id")
+  sourceDocument ClnClinicalDocument? @relation("E02_ClnBirthHistory_sourceDocumentId", fields: [sourceDocumentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_source_document_id_fk")
+  sourceDocumentId String? @map("source_document_id")
+  birthDate DateTime? @db.Date @map("birth_date")
+  gestationalAgeDays Int? @map("gestational_age_days")
+  birthWeightGrams Int? @map("birth_weight_grams")
+  birthLengthCm Decimal? @db.Decimal(12, 4) @map("birth_length_cm")
+  birthHeadCircumferenceCm Decimal? @db.Decimal(12, 4) @map("birth_head_circumference_cm")
+  deliveryMethod String? @db.Text @map("delivery_method")
+  apgar1 Int?
+  apgar5 Int?
+  apgar10 Int?
+  resuscitation String? @db.Text
+  complications String? @db.Text
+  relevantMaternalHistory String? @db.Text @map("relevant_maternal_history")
+  source String @db.Text
+  verificationStatus String @db.Text @map("verification_status")
+  verifiedBy CoreUser? @relation("E02_ClnBirthHistory_verifiedById", fields: [verifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_verified_by_id_fk")
+  verifiedById String? @map("verified_by_id")
+  verifiedAt DateTime? @db.Timestamp(3) @map("verified_at")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnBirthHistory_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnBirthHistory_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_birth_histories_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([maternalRelatedPersonId], map: "e02_cln_birth_histories_maternal_related_person_id_ix")
+  @@index([sourceDocumentId], map: "e02_cln_birth_histories_source_document_id_ix")
+  @@index([verifiedById], map: "e02_cln_birth_histories_verified_by_id_ix")
+  @@index([createdById], map: "e02_cln_birth_histories_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_birth_histories_updated_by_id_ix")
+  @@map("cln_birth_histories")
+}
+
+
+model ClnPediatricAssessment {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnPediatricAssessment_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pediatric_assessments_encounter_id_fk")
+  encounterId String @unique(map: "e02_cln_pediatric_assessments_encounter_id_uq") @map("encounter_id")
+  assessmentType String @db.Text @map("assessment_type")
+  caregiverRelatedPerson PatPatientRelatedPerson? @relation("E02_ClnPediatricAssessment_caregiverRelatedPersonId", fields: [caregiverRelatedPersonId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pediatric_assessments_caregiver_related_person_id_fk")
+  caregiverRelatedPersonId String? @db.Uuid @map("caregiver_related_person_id")
+  historySource String? @db.Text @map("history_source")
+  neonatalFeeding String? @db.Text @map("neonatal_feeding")
+  neonatalJaundice String? @db.Text @map("neonatal_jaundice")
+  elimination String? @db.Text
+  sleepHistory String? @db.Text @map("sleep_history")
+  activity String? @db.Text
+  schoolHistory String? @db.Text @map("school_history")
+  neonatalScreening String? @db.Text @map("neonatal_screening")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnPediatricAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pediatric_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnPediatricAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_pediatric_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([caregiverRelatedPersonId], map: "e02_cln_pediatric_assessments_caregiver_related_person_id_ix")
+  @@index([createdById], map: "e02_cln_pediatric_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_pediatric_assessments_updated_by_id_ix")
+  @@map("cln_pediatric_assessments")
+}
+
+
+model ClnGrowthAssessment {
+  id String @id @default(uuid())
+  vitalSign ClnVitalSign @relation("E02_ClnGrowthAssessment_vitalSignId", fields: [vitalSignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_assessments_vital_sign_id_fk")
+  vitalSignId String @map("vital_sign_id")
+  referenceName String @db.Text @map("reference_name")
+  referenceVersion String @db.Text @map("reference_version")
+  algorithmVersion String @db.Text @map("algorithm_version")
+  sexForReference String @db.Text @map("sex_for_reference")
+  ageDays Int @map("age_days")
+  correctedAgeDays Int? @map("corrected_age_days")
+  calculatedAt DateTime @db.Timestamp(3) @map("calculated_at")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnGrowthAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnGrowthAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([vitalSignId], map: "e02_cln_growth_assessments_vital_sign_id_ix")
+  @@index([createdById], map: "e02_cln_growth_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_growth_assessments_updated_by_id_ix")
+  @@unique([vitalSignId, referenceName, referenceVersion, algorithmVersion], map: "e02_cln_growth_assessments_key_uq")
+  e02ClnGrowthIndicatorGrowthAssessmentId ClnGrowthIndicator[] @relation("E02_ClnGrowthIndicator_growthAssessmentId")
+  @@map("cln_growth_assessments")
+}
+
+
+model ClnGrowthIndicator {
+  id String @id @default(uuid())
+  growthAssessment ClnGrowthAssessment @relation("E02_ClnGrowthIndicator_growthAssessmentId", fields: [growthAssessmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_indicators_growth_assessment_id_fk")
+  growthAssessmentId String @map("growth_assessment_id")
+  indicator String @db.Text
+  zScore Decimal? @db.Decimal(12, 4) @map("z_score")
+  percentile Decimal? @db.Decimal(12, 4)
+  interpretation String? @db.Text
+  absentReason String? @db.Text @map("absent_reason")
+  createdBy CoreUser @relation("E02_ClnGrowthIndicator_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_indicators_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnGrowthIndicator_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_growth_indicators_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([growthAssessmentId], map: "e02_cln_growth_indicators_growth_assessment_id_ix")
+  @@index([createdById], map: "e02_cln_growth_indicators_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_growth_indicators_updated_by_id_ix")
+  @@unique([growthAssessmentId, indicator], map: "e02_cln_growth_indicators_growth_assessment_id_indicator_uq")
+  @@map("cln_growth_indicators")
+}
+
+
+model ClnDevelopmentScreening {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnDevelopmentScreening_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_development_screenings_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  toolName String @db.Text @map("tool_name")
+  toolVersion String @db.Text @map("tool_version")
+  ageDays Int @map("age_days")
+  correctedAgeDays Int? @map("corrected_age_days")
+  performedAt DateTime @db.Timestamp(3) @map("performed_at")
+  totalScore Decimal? @db.Decimal(12, 4) @map("total_score")
+  outcome String? @db.Text
+  responses Json? @db.JsonB
+  recommendation String? @db.Text
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnDevelopmentScreening_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_development_screenings_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnDevelopmentScreening_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_development_screenings_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_development_screenings_encounter_id_ix")
+  @@index([createdById], map: "e02_cln_development_screenings_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_development_screenings_updated_by_id_ix")
+  @@map("cln_development_screenings")
+}
+
+
+model ClnNutritionAssessment {
+  id String @id @default(uuid())
+  encounter ClnEncounter @relation("E02_ClnNutritionAssessment_encounterId", fields: [encounterId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_nutrition_assessments_encounter_id_fk")
+  encounterId String @map("encounter_id")
+  assessedAt DateTime @db.Timestamp(3) @map("assessed_at")
+  feedingMode String? @db.Text @map("feeding_mode")
+  breastfeedingStatus String? @db.Text @map("breastfeeding_status")
+  complementaryFeeding String? @db.Text @map("complementary_feeding")
+  feedingFrequency String? @db.Text @map("feeding_frequency")
+  intakeHistory String? @db.Text @map("intake_history")
+  dietaryRestrictions String? @db.Text @map("dietary_restrictions")
+  nutritionRisk String? @db.Text @map("nutrition_risk")
+  clinicalAssessment String? @db.Text @map("clinical_assessment")
+  counseling String? @db.Text
+  followUp String? @db.Text @map("follow_up")
+  notes String? @db.Text
+  createdBy CoreUser @relation("E02_ClnNutritionAssessment_createdById", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_nutrition_assessments_created_by_id_fk")
+  createdById String @map("created_by_id")
+  updatedBy CoreUser? @relation("E02_ClnNutritionAssessment_updatedById", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_nutrition_assessments_updated_by_id_fk")
+  updatedById String? @map("updated_by_id")
+  createdAt DateTime @db.Timestamp(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamp(3) @default(now()) @updatedAt @map("updated_at")
+  @@index([encounterId], map: "e02_cln_nutrition_assessments_encounter_id_ix")
+  @@index([createdById], map: "e02_cln_nutrition_assessments_created_by_id_ix")
+  @@index([updatedById], map: "e02_cln_nutrition_assessments_updated_by_id_ix")
+  @@map("cln_nutrition_assessments")
 }
