@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { ClinicalSummary, EncounterItem } from '../lib/cln-api';
 import { PatientContextProvider, EncounterContextProvider, usePatientContext, useEncounterContext } from './clinical-context';
 export type ProfileTab = 'overview'|'encounter'|'documents'|'family';
-const tabs: {id:ProfileTab;label:string}[]=[{id:'overview',label:'Overview'},{id:'encounter',label:'Active Encounter'},{id:'documents',label:'Penunjang & Dokumen'},{id:'family',label:'Keluarga & Neonatus'}];
+const tabs: {id:ProfileTab;label:string}[]=[{id:'overview',label:'Overview'},{id:'encounter',label:'Kunjungan Aktif'},{id:'documents',label:'Penunjang & Dokumen'},{id:'family',label:'Keluarga & Neonatus'}];
 function Overview(){
  const patient=usePatientContext(), context=useEncounterContext();
  if(!patient||!context)return null;
