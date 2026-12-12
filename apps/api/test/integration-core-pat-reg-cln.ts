@@ -1500,7 +1500,7 @@ async function run() {
       const oldVersion=(await read()).updatedAt;
       const parallelBody={registrationId:mine.id,vitalSign:{heartRate:87}};
       const initialCount=await prisma.clnVitalSign.count({where:{encounterId:note.id}});
-      const request=(body:object,token=doctorToken,key=parallelKey)=>api('/cln/encounters',{method:'POST',token,headers:{'Idempotency-Key':key,'If-Match':oldVersion},body});
+      const request=(body:object,token=doctorToken,key:string=parallelKey)=>api('/cln/encounters',{method:'POST',token,headers:{'Idempotency-Key':key,'If-Match':oldVersion},body});
       const parallel=await Promise.all(Array.from({length:5},()=>request(parallelBody)));
       for(const response of parallel)assert.equal(response.status,201,'IDEM-03 parallel replay status');
       const inserted=await prisma.clnVitalSign.findMany({where:{encounterId:note.id,heartRate:87}});
