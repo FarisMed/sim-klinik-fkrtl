@@ -2,6 +2,7 @@
 
 import { clinicDateString, CLINIC_TIME_ZONE } from '../lib/clinic-date';
 import React, { useCallback, useEffect, useState } from 'react';
+import { ClinicalPatientBanner } from './clinical-patient-banner';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
 import type { MedicineItem } from '../lib/pha-api';
@@ -29,7 +30,7 @@ interface ClinicalEmrPanelProps {
 export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: ClinicalEmrPanelProps) {
   const todayStr = clinicDateString();
   const canEditClinical = roleCode === 'DOCTOR' || roleCode === 'NURSE';
-  const canEditDoctorSections = roleCode === 'ADMIN' || roleCode === 'DOCTOR';
+  const canEditDoctorSections = roleCode === 'DOCTOR';
 
   const [queues, setQueues] = useState<QueueItem[]>([]);
   const [selectedRegId, setSelectedRegId] = useState('');
@@ -98,7 +99,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         (roleCode === 'NURSE' ? item.stage === 'TRIAGE' : item.stage === 'DOCTOR'));
       setQueues(list);
       setSelectedRegId((id) => list.some(({ registration }) => registration.id === id)
-        ? id : (list[0]?.registration.id ?? ''));
+        ? id : '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat daftar kunjungan poli');
     } finally {
@@ -112,6 +113,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
 
   useEffect(() => {
     setLoadedRegistrationId('');
+    setSuccessMsg(null);
+    setAddendumReason('');
+    setAddendumNote('');
+    setTicketResult(null);
     setUnsavedClinical(false);
     setPendingPrescription(false);
     setEncounter(null);
@@ -129,6 +134,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
 
     void fetchEncounterByRegistration(token, selectedRegId).then((data) => {
       if (!active) return;
+      if (data && data.registrationId !== selectedRegId) throw new Error('Konteks encounter tidak cocok.');
       setEncounter(data);
       setSubjective(data?.subjective ?? '');
       setObjective(data?.objective ?? '');
@@ -167,6 +173,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
     }
 
     if (loadedRegistrationId !== selectedRegId || !canRecord) return;
+    if (canEditDoctorSections && ((encounter?.diagnoses.length ?? 0) > 1 || (encounter?.procedures.length ?? 0) > 1)) {
+      setError('Encounter memiliki beberapa diagnosis atau tindakan. Editor saat ini belum mendukung penyuntingan multi-entri; penyimpanan diblokir untuk melindungi data.');
+      return;
+    }
     const form = new FormData(e.currentTarget);
     setSaving(true);
     setError(null);
@@ -268,6 +278,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         <h2 style={{ margin: 0 }}>Modul CLN — Rekam Medis Elektronik / SOAP &amp; TTV (Dummy)</h2>
         <button
           type="button"
+          disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
           onClick={() => void loadQueues()}
           style={{
             padding: '6px 12px',
@@ -281,7 +292,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         </button>
       </div>
 
-      <ClinicBarcodeInput label="Pindai struk poli" types={['visit']} disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription}
+      <ClinicBarcodeInput label="Pindai struk poli" types={['visit']} disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
         onLookup={({ id }) => {
           const item = queues.find((queue) => queue.registration.id === id);
           if (!item || item.registration.status === 'CANCELLED' || (item.stage && !item.admittedAt)) {
@@ -295,7 +306,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
           <span>Pilih Kunjungan / Antrean Hari Ini ({todayStr})</span>
           <select
             value={selectedRegId}
-            disabled={saving || sendingPrescription}
+            disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
             onChange={(e) => setSelectedRegId(e.target.value)}
             style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
           >
@@ -322,35 +333,20 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines }: Clinica
         </div>
       )}
       {selectedQueue && (
-        <div
-          style={{
-            background: selectedQueue.registration.patient.allergiesNote ? '#fef2f2' : '#f1f5f9',
-            border: `1px solid ${selectedQueue.registration.patient.allergiesNote ? '#fecaca' : '#cbd5e1'}`,
-            padding: 12,
-            borderRadius: 6,
-            marginBottom: 16,
-            fontSize: 14,
-          }}
-        >
-          <strong>Ringkasan Pasien:</strong> {selectedQueue.registration.patient.fullName} (
-          <code>{selectedQueue.registration.patient.mrn}</code>) — Penjamin:{' '}
-          <code>{selectedQueue.registration.payerType}</code> |{' '}
-          <strong style={{ color: selectedQueue.registration.patient.allergiesNote ? '#b91c1c' : '#0f172a' }}>
-            Alert Alergi: {selectedQueue.registration.patient.allergiesNote || 'Tidak ada catatan alergi'}
-          </strong>
-          {encounter && (
-            <div style={{ marginTop: 6 }}>
-              <strong>Encounter:</strong> <code>{encounter.encounterNumber}</code> — Status RME:{' '}
-              <code>{encounter.status}</code>
-            </div>
-          )}
-        </div>
+        <ClinicalPatientBanner
+          queue={selectedQueue}
+          encounter={loadedRegistrationId === selectedRegId && encounter?.registration.patient.id === selectedQueue.registration.patient.id ? encounter : null}
+          contextReady={loadedRegistrationId === selectedRegId}
+        />
+      )}
+      {(unsavedClinical || pendingPrescription || addendumReason || addendumNote) && (
+        <p role="status" className="mb-3 text-sm text-amber-800">Simpan catatan, kirim atau kosongkan resep, dan selesaikan addendum sebelum berpindah pasien.</p>
       )}
 
-      {loading ? (
+      {loading || (selectedQueue && loadedRegistrationId !== selectedRegId && !error) ? (
         <p style={{ color: '#64748b' }}>Memuat data RME...</p>
       ) : (
-        selectedRegId && (
+        selectedQueue && loadedRegistrationId === selectedRegId && (
           <>
             <form
               onSubmit={handleSaveEncounter}
