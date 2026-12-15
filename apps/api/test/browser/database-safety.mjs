@@ -151,22 +151,33 @@ export async function verifyFixtures(prisma, bcrypt, directory) {
         patients.length !== 1 || registrations.length === 0 || queues.length !== registrations.length) reject();
     for (const code of roles) {
       const role = roleRows.find((row) => row.code === code);
-      if (!role || !matches(role, { code, name: code, description: null, permissions: [] })) reject();
+      if (!role || !matches(role, { code, name: code, description: null, permissions: [], is_active: true, is_system: false })) reject();
       const user = users.find((row) => row.username === usernameFor(code));
       if (!user) reject();
       const { password_hash: hash, ...fields } = user;
       if (!matches(fields, {
         username: usernameFor(code), email: null, full_name: `Synthetic Browser ${code}`, role_id: role.id,
         sip_number: null, ihs_practitioner_id: null, bpjs_doctor_code: null, is_active: true, is_dummy: true, last_login_at: null,
+        account_type: null, locked_until: null, password_changed_at: null, must_change_password: false, failed_login_attempts: 0,
       }) || typeof hash !== 'string' || !/^\$2[aby]\$10\$[./A-Za-z0-9]{53}$/.test(hash) || !await bcrypt.compare(fixturePassword, hash)) reject();
     }
     const [unit] = units;
     const [patient] = patients;
-    if (!matches(unit, { code: 'BROWSER-UAT', name: 'Synthetic UAT Clinic', unit_type: 'POLYCLINIC', bpjs_code: null, location_ihs_id: null, physical_location: null, is_active: true }) ||
+    if (!matches(unit, {
+      code: 'BROWSER-UAT', name: 'Synthetic UAT Clinic', unit_type: 'POLYCLINIC', bpjs_code: null,
+      location_ihs_id: null, physical_location: null, is_active: true, pcare_code: null, description: null,
+      queue_prefix: null, display_order: 0, queue_enabled: null, parent_unit_id: null, organization_id: null,
+      accepts_registration: null,
+    }) ||
         !matches(patient, {
           mrn: 'UAT-000001', full_name: patientName, gender: 'FEMALE', birth_date: '1990-01-01',
           phone: null, email: null, address_line: null, city: null, blood_type: null, rhesus: null,
           allergies_note: null, is_active: true, deactivated_reason: null, is_dummy: true, created_by: null, updated_by: null,
+          rt: null, rw: null, religion: null, ethnicity: null, alias_name: null, mother_nik: null,
+          birth_place: null, citizenship: 'WNI', deceased_at: null, postal_code: null, country_code: null,
+          regency_code: null, village_code: null, district_code: null, language_code: null, occupation_id: null,
+          province_code: null, ihs_patient_id: null, marital_status: null, patient_status: 'ACTIVE',
+          education_level: null, is_unidentified: false, domicile_address: null, family_card_number: null,
         })) reject();
     for (const registration of registrations) {
       const date = registration.registration_date;
@@ -175,6 +186,7 @@ export async function verifyFixtures(prisma, bcrypt, directory) {
         polyclinic_id: unit.id, practitioner_id: null, registration_date: date, visit_type: 'NEW_VISIT',
         care_type: 'OUTPATIENT', payer_type: 'SELF_PAY', bpjs_sep_number: null, chief_complaint: null,
         status: 'REGISTERED', cancel_reason: null, is_dummy: true, created_by: null, updated_by: null,
+        payer_snapshot: null, payer_snapshot_at: null, patient_coverage_id: null,
       })) reject();
       const queue = queues.find((row) => row.registration_id === registration.id);
       if (!queue || !matches(queue, {

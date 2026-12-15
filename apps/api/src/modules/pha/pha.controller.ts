@@ -69,6 +69,18 @@ export class PhaController {
     return this.phaService.receiveStock(id, dto, req.user.sub, ip);
   }
 
+  @Get('batches')
+  @Roles('ADMIN', 'PHARMACY')
+  listBatches(
+    @Query('medicineId') medicineId?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.phaService.listBatches({ medicineId, q, status, page, pageSize });
+  }
+
   @Post('batches/stock-in')
   @Roles('ADMIN', 'PHARMACY')
   stockIn(@Body() dto: StockInDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {

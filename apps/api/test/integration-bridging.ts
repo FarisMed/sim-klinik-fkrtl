@@ -1,3 +1,4 @@
+import { browserTarget, verifyBrowserTarget } from './browser/verified-target';
 import * as assert from 'node:assert/strict';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -13,7 +14,7 @@ import { fixtureBooking, fixtureCard, fixtureIhs, startBridgingProvider } from '
 
 const database = new URL(process.env.DATABASE_URL ?? 'postgresql://invalid/disabled');
 if (database.protocol !== 'postgresql:' || !['127.0.0.1', 'localhost', '[::1]'].includes(database.hostname) ||
-    !/^\/[a-z0-9_]+_test$/i.test(database.pathname)) {
+    (!/^\/[a-z0-9_]+_test$/i.test(database.pathname) && !browserTarget(database))) {
   throw new Error('Uji bridging memerlukan PostgreSQL lokal dengan nama database berakhiran _test.');
 }
 
@@ -29,6 +30,7 @@ const eventTime = Date.now();
 const originalFetch = globalThis.fetch;
 
 async function run() {
+  await verifyBrowserTarget(prisma, database);
   const fixture = await startBridgingProvider(nik, eventTime);
   let app: NestExpressApplication | undefined;
   let roleId: string | undefined;
@@ -171,7 +173,7 @@ async function run() {
   } finally {
     try {
       if (app) await app.close();
-      if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) {
+      if (!browserTarget(database) && !(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) {
       await prisma.intOutboxEvent.deleteMany({ where: { aggregateId: { in: [registrationId, patientId] } } });
       await prisma.intSsMapping.deleteMany({ where: { localResourceId: patientId } });
       await prisma.coreAuditLog.deleteMany({ where: { actorId: userId } });

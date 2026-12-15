@@ -1,3 +1,4 @@
+import { browserTarget, verifyBrowserTarget } from './browser/verified-target';
 import * as assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -18,7 +19,7 @@ const databaseName = parsedDatabaseUrl.pathname.replace(/^\//, '');
 if (
   parsedDatabaseUrl.protocol !== 'postgresql:' ||
   !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsedDatabaseUrl.hostname) ||
-  !databaseName.endsWith('_test')
+  (!databaseName.endsWith('_test') && !browserTarget(parsedDatabaseUrl))
 ) {
   throw new Error(
     'PENGAMAN: integration test hanya boleh dijalankan pada PostgreSQL lokal dengan nama database berakhiran _test.',
@@ -185,6 +186,7 @@ async function run() {
   let connected = false;
   try {
     await prisma.$connect();
+    await verifyBrowserTarget(prisma, parsedDatabaseUrl);
     connected = true;
 
     for (const code of ['ADMIN', 'REGISTRATION', 'NURSE', 'DOCTOR', 'PHARMACY', 'CASHIER']) {
@@ -1531,7 +1533,7 @@ async function run() {
     } finally {
       if (connected) {
         try {
-          if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
+          if (!browserTarget(parsedDatabaseUrl) && !(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
         } finally {
           await prisma.$disconnect();
         }

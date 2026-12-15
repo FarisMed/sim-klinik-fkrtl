@@ -220,6 +220,8 @@ model CoreUser {
   patientRelatedPersonsCreated PatPatientRelatedPerson[] @relation("PatientRelatedPersonCreator")
   patientRelatedPersonsUpdated PatPatientRelatedPerson[] @relation("PatientRelatedPersonUpdater")
 
+  pharmacyReceipts PhaStockReceipt[]
+
   @@map("core_users")
 
   // EMR-02 clinical data additions
@@ -1382,6 +1384,7 @@ model PhaMedicine {
   batches           PhaStockBatch[]
   stockMovements    PhaStockMovement[]
   prescriptionItems PhaPrescriptionItem[]
+  stockReceipts     PhaStockReceipt[]
 
   @@index([name])
   coreMedicineExternalMappingRecords CoreMedicineExternalMapping[]
@@ -1406,6 +1409,7 @@ model PhaStockBatch {
   createdAt      DateTime           @default(now()) @map("created_at")
   updatedAt      DateTime           @updatedAt @map("updated_at")
   stockMovements PhaStockMovement[]
+  stockReceipts  PhaStockReceipt[]
 
   @@unique([medicineId, batchNumber])
   @@index([medicineId, expiredDate])
@@ -1427,8 +1431,36 @@ model PhaStockMovement {
   createdBy     String?        @map("created_by")
   createdAt     DateTime       @default(now()) @map("created_at")
 
+  stockReceipt  PhaStockReceipt?
+
   @@index([medicineId, createdAt])
   @@map("pha_stock_movements")
+}
+
+model PhaStockReceipt {
+  requestId              String           @id @db.Uuid @map("request_id")
+  requestHash            String           @db.Char(64) @map("request_hash")
+  canonicalVersion       Int              @default(1) @db.SmallInt @map("canonical_version")
+  medicineId             String           @map("medicine_id")
+  batchId                String           @map("batch_id")
+  movementId             String           @unique @map("movement_id")
+  batchNumber            String           @map("batch_number")
+  expiredDate            DateTime         @db.Date @map("expired_date")
+  quantity               Int
+  submittedPurchasePrice Decimal?         @db.Decimal(12, 2) @map("submitted_purchase_price")
+  notes                  String?
+  balanceAfter           Int              @map("balance_after")
+  actorId                String           @map("actor_id")
+  createdAt              DateTime         @default(now()) @db.Timestamp(3) @map("created_at")
+  medicine               PhaMedicine      @relation(fields: [medicineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  batch                  PhaStockBatch    @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  movement               PhaStockMovement @relation(fields: [movementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor                  CoreUser         @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([medicineId, createdAt, requestId])
+  @@index([batchId, createdAt, requestId])
+  @@index([actorId])
+  @@map("pha_stock_receipts")
 }
 
 model PhaPrescription {

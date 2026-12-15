@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDateString,
@@ -7,10 +7,19 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
+import { MAX_PURCHASE_PRICE, MAX_STOCK_QUANTITY } from '../inventory-validation';
+
+export function hasInitialStock(dto: CreateMedicineDto): boolean {
+  return dto.initialBatchNumber !== undefined || dto.initialExpiredDate !== undefined ||
+    dto.initialQty !== undefined || dto.purchasePrice !== undefined;
+}
 
 export class CreateMedicineDto {
   @IsOptional()
@@ -89,24 +98,28 @@ export class CreateMedicineDto {
   @IsBoolean()
   isDummy?: boolean;
 
-  @IsOptional()
+  @ValidateIf(hasInitialStock)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
   @IsString()
+  @MinLength(2)
   @MaxLength(64)
   initialBatchNumber?: string;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf(hasInitialStock)
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true, strictSeparator: true })
   initialExpiredDate?: string;
 
-  @IsOptional()
-  @Type(() => Number)
+  @ValidateIf(hasInitialStock)
   @IsInt()
   @Min(1)
+  @Max(MAX_STOCK_QUANTITY)
   initialQty?: number;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MAX_PURCHASE_PRICE)
   purchasePrice?: number;
 }

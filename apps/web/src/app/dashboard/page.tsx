@@ -13,6 +13,7 @@ import { RegistrationQueuePanel } from '../../components/registration-queue-pane
 import { ClinicalEmrPanel } from '../../components/clinical-emr-panel';
 import { ServiceQueuePanel } from '../../components/service-queue-panel';
 import { PharmacyPanel } from '../../components/pharmacy-panel';
+import { PharmacyInventoryPanel } from '../../components/pharmacy-inventory-panel';
 import { BillingPanel } from '../../components/billing-panel';
 import { BpjsPanel } from '../../components/bpjs-panel';
 import { SatuSehatPanel } from '../../components/satusehat-panel';
@@ -74,6 +75,7 @@ export default function ClinicDashboardPage() {
 
 function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
   const [selectedTab, setSelectedTab] = useState<DashboardTab>('overview');
+  const [pharmacySection, setPharmacySection] = useState<'prescriptions' | 'inventory'>('prescriptions');
   const activeTab = canAccess(roleCode, selectedTab) ? selectedTab : 'overview';
   const [clinicalDirty,setClinicalDirty]=useState(false);
   function setActiveTab(tab: DashboardTab) {
@@ -303,14 +305,24 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
           {activeTab === 'pharmacy' && (
             <>
-            {canAccess(roleCode, 'dispense') && <ServiceQueuePanel token={token} service="PHARMACY" onChanged={refreshAll} />}
-            <PharmacyPanel
-              token={token}
-              roleCode={roleCode}
-              medicines={medicines}
-              prescriptions={prescriptions}
-              onRefresh={() => refreshAll()}
-            />
+            <nav aria-label="Bagian modul farmasi" className="mb-5 flex gap-2 border-b border-slate-200">
+              <button type="button" aria-current={pharmacySection === 'prescriptions' ? 'page' : undefined} onClick={() => setPharmacySection('prescriptions')} className="border-b-2 border-transparent px-4 py-3 text-sm font-medium aria-[current=page]:border-teal-700 aria-[current=page]:text-teal-800">Layanan resep</button>
+              {canAccess(roleCode, 'inventory') && <button type="button" aria-current={pharmacySection === 'inventory' ? 'page' : undefined} onClick={() => setPharmacySection('inventory')} className="border-b-2 border-transparent px-4 py-3 text-sm font-medium aria-[current=page]:border-teal-700 aria-[current=page]:text-teal-800">Inventori</button>}
+            </nav>
+            {pharmacySection === 'inventory' && canAccess(roleCode, 'inventory') ? (
+              <PharmacyInventoryPanel token={token} roleCode={roleCode} actorId={userId} />
+            ) : (
+              <>
+                {canAccess(roleCode, 'dispense') && <ServiceQueuePanel token={token} service="PHARMACY" onChanged={refreshAll} />}
+                <PharmacyPanel
+                  token={token}
+                  roleCode={roleCode}
+                  medicines={medicines}
+                  prescriptions={prescriptions}
+                  onRefresh={() => refreshAll()}
+                />
+              </>
+            )}
             </>
           )}
 

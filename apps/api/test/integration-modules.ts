@@ -1,3 +1,4 @@
+import { browserTarget, verifyBrowserTarget } from './browser/verified-target';
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
@@ -15,7 +16,7 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL wajib menunjuk database integration test lokal.');
 const parsedDatabaseUrl = new URL(databaseUrl);
 const databaseName = parsedDatabaseUrl.pathname.replace(/^\//, '');
-if (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !databaseName.endsWith('_test')) {
+if (!browserTarget(parsedDatabaseUrl) && (!['127.0.0.1', 'localhost', '::1'].includes(parsedDatabaseUrl.hostname) || !databaseName.endsWith('_test'))) {
   throw new Error('PENGAMAN: integration test hanya boleh dijalankan pada PostgreSQL lokal dengan nama database berakhiran _test.');
 }
 
@@ -58,6 +59,7 @@ async function cleanup() {
     await prisma.regRegistration.deleteMany({ where: { id: { in: registrationIds } } });
   }
   if (medicineId) {
+    await prisma.phaStockReceipt.deleteMany({ where: { medicineId } });
     await prisma.phaStockMovement.deleteMany({ where: { medicineId } });
     await prisma.phaStockBatch.deleteMany({ where: { medicineId } });
     await prisma.phaMedicine.deleteMany({ where: { id: medicineId } });
@@ -70,6 +72,7 @@ async function cleanup() {
 
 async function run() {
   await prisma.$connect();
+  await verifyBrowserTarget(prisma, parsedDatabaseUrl);
   try {
     const currentDoctorRole = await prisma.coreRole.findUnique({ where: { code: 'DOCTOR' } });
     const role = currentDoctorRole ?? await prisma.coreRole.create({ data: { code: 'DOCTOR', name: 'Integration Test', permissions: [] } });
@@ -103,6 +106,7 @@ async function run() {
     }, actor.id);
     medicineId = medicine.id;
     await pha.receiveStock(medicine.id, {
+      requestId: randomUUID(),
       batchNumber: `EARLY-${suffix}`,
       expiredDate: futureDate(30),
       quantity: 5,
@@ -358,7 +362,7 @@ async function run() {
     console.log('PASS: PHA FEFO/stok/audit; BIL invoice/idempotensi pembayaran/pembayaran parsial-lunas/void/konkurensi.');
   } finally {
     try {
-      if (!(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
+      if (!browserTarget(parsedDatabaseUrl) && !(process.env.EMR_DISPOSABLE_TEST === '1' && new URL(process.env.DATABASE_URL!).pathname === '/sim_klinik_emr_regression_test')) await cleanup();
     } finally {
       await prisma.$disconnect();
     }

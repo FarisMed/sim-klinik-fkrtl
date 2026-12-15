@@ -12,6 +12,7 @@ const access = {
   registration: ['ADMIN', ...clinicalRoles, 'REGISTRATION'],
   clinical: clinicalRoles,
   pharmacy: dispensaryRoles,
+  inventory: ['ADMIN', 'PHARMACY'],
   billing: [...analyticsRoles, 'CASHIER'],
   bpjs: bpjsTaskRoles,
   satusehat: [...satusehatRoles, 'REGISTRATION'],
