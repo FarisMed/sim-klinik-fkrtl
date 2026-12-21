@@ -8,7 +8,7 @@ import {
 } from '../lib/pat-api';
 
 type Option = readonly [string, string];
-const genderOptions: Option[] = [['FEMALE', 'Perempuan (FEMALE)'], ['MALE', 'Laki-laki (MALE)'], ['UNKNOWN', 'Tidak Diketahui (UNKNOWN)'], ['UNDETERMINED', 'Belum dapat ditentukan']];
+const genderOptions: Option[] = [['FEMALE', 'Perempuan'], ['MALE', 'Laki-laki'], ['UNKNOWN', 'Tidak diketahui'], ['UNDETERMINED', 'Belum dapat ditentukan']];
 const statusOptions: Option[] = [['ACTIVE', 'Aktif'], ['INACTIVE', 'Nonaktif'], ['DECEASED', 'Meninggal']];
 const maritalOptions: Option[] = [['SINGLE', 'Belum menikah'], ['MARRIED', 'Menikah'], ['DIVORCED', 'Cerai hidup'], ['WIDOWED', 'Cerai mati'], ['UNKNOWN', 'Tidak diketahui']];
 const religionOptions: Option[] = [['ISLAM', 'Islam'], ['KRISTEN', 'Kristen'], ['KATOLIK', 'Katolik'], ['HINDU', 'Hindu'], ['BUDDHA', 'Buddha'], ['KHONGHUCU', 'Khonghucu'], ['KEPERCAYAAN', 'Kepercayaan']];
@@ -81,8 +81,8 @@ export function PatientSelect({ name, label, options, current, required, onChang
   </label>;
 }
 
-export function PatientProfileForm({ token, patient, onSaved, onCancel }: {
-  token: string; patient?: PatientDetail; onSaved: (id: string, mrn: string) => Promise<void>; onCancel?: () => void;
+export function PatientProfileForm({ token, patient, onSaved, onCancel, onSavingChange }: {
+  token: string; patient?: PatientDetail; onSaved: (id: string, mrn: string) => Promise<void>; onCancel?: () => void; onSavingChange?: (saving: boolean) => void;
 }) {
   const [region, setRegion] = useState(() => regionFields.map(([name]) => patient?.[name] ?? ''));
   const [status, setStatus] = useState(patient?.patientStatus ?? (patient?.isActive === false ? 'INACTIVE' : 'ACTIVE'));
@@ -124,6 +124,7 @@ export function PatientProfileForm({ token, patient, onSaved, onCancel }: {
     };
     savingRef.current = true;
     setSaving(true);
+    onSavingChange?.(true);
     setError('');
     try {
       const reason = read('deactivatedReason');
@@ -150,6 +151,7 @@ export function PatientProfileForm({ token, patient, onSaved, onCancel }: {
     } finally {
       savingRef.current = false;
       setSaving(false);
+      onSavingChange?.(false);
     }
   }
 
@@ -159,7 +161,7 @@ export function PatientProfileForm({ token, patient, onSaved, onCancel }: {
         <legend>Identitas dan demografi</legend>
         <PatientText name="fullName" label="Nama lengkap" value={patient?.fullName} maxLength={160} required />
         <PatientText name="aliasName" label="Nama alias" value={patient?.aliasName} maxLength={100} />
-        <PatientSelect name="gender" label="Jenis Kelamin" options={genderOptions} current={patient?.gender ?? 'UNKNOWN'} required />
+        <PatientSelect name="gender" label="Jenis kelamin" options={genderOptions} current={patient?.gender ?? 'UNKNOWN'} required />
         <PatientText name="birthPlace" label="Tempat lahir" value={patient?.birthPlace} maxLength={100} />
         <PatientText name="birthDate" label="Tanggal lahir" type="date" value={dateInput(patient?.birthDate)} required={!unidentified} />
         <label className="patient-flag">
@@ -189,7 +191,7 @@ export function PatientProfileForm({ token, patient, onSaved, onCancel }: {
       <fieldset className="patient-fields" disabled={saving}>
         <legend>Kontak dan alamat</legend>
         <PatientText name="phone" label="Telepon" type="tel" value={patient?.phone} maxLength={32} />
-        <PatientText name="email" label="Email" type="email" value={patient?.email} maxLength={100} />
+        <PatientText name="email" label="Surel" type="email" value={patient?.email} maxLength={100} />
         <PatientText name="addressLine" label="Alamat" value={patient?.addressLine} maxLength={300} />
         <PatientText name="domicileAddress" label="Alamat domisili" value={patient?.domicileAddress} maxLength={1000} />
         <PatientText name="rt" label="RT" value={patient?.rt} maxLength={5} />

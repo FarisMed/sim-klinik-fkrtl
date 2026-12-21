@@ -95,7 +95,7 @@ Gunakan skala spasi existing (4, 8, 12, 16, 24, 32 px); ukuran kontrol mengikuti
 | 0 | Halaman masuk | Referensi visual resmi; validasi fungsi terpisah |
 | 1 | Dashboard Administrator dan shell aplikasi | Desain disetujui, implementasi tersedia; UAT lokal belum diverifikasi |
 | 2 | Master Pengaturan | Desain disetujui, implementasi tersedia; UAT lokal belum diverifikasi |
-| 3 | Master Pasien | Redesign diusulkan |
+| 3 | Master Pasien | Desain disetujui, implementasi tersedia; UAT lokal belum diverifikasi |
 | 4 | Pendaftaran dan Antrean | Redesign diusulkan |
 | 5 | Dashboard Dokter dan EMR/SOAP | Redesign diusulkan |
 | 6 | Farmasi, Inventori, Kasir, Billing | Redesign diusulkan |
@@ -104,3 +104,6 @@ Urutan ini merupakan rekomendasi kerja dan tidak otomatis mengotorisasi perubaha
 
 ### Master Pengaturan — rancangan disetujui
 Pemilik proyek menyetujui prototipe FarisMed Master Pengaturan. Implementasi memakai shell administrator existing, enam kelompok navigasi lipat dengan pencarian lintas kategori, profil fasilitas dalam tiga bagian, tabel katalog dengan status dan pencarian, serta dialog tambah/ubah data. Formulir, validasi, audit, sumber data domain, perizinan, dan konfigurasi integrasi tetap mengikuti API existing. Data contoh prototipe tidak dipindahkan ke aplikasi.
+
+### Master Pasien — rancangan disetujui
+Pemilik proyek menyetujui desain patient-centric workspace. Daftar pasien difokuskan pada pencarian dan filter status hasil (maksimal 30 hasil API), serta pindai dan cetak stiker sesuai izin existing. Profil individual memakai banner identitas ringkas, ringkasan, dan tab identitas, kontak, kepesertaan, penanggung jawab, dan klinis sesuai peran. Formulir tambah/ubah dan relasi menggunakan dialog dengan konfirmasi pembatalan perubahan. Tidak ada perubahan kontrak API atau skema database. Riwayat kunjungan masih berupa pemberitahuan bahwa integrasi belum tersedia, bukan data simulasi. Data contoh prototipe tidak dipindahkan ke aplikasi.

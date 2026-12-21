@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   searchPatients, updatePatient, type PatientCoverageInput, type PatientDetail,
   type PatientItem, type PatientRelatedPersonInput, type UpdatePatientPayload,
@@ -15,12 +15,12 @@ const relationshipOptions = [
 
 type Coverage = NonNullable<PatientDetail['coverages']>[number];
 type RelatedPerson = NonNullable<PatientDetail['relatedPersons']>[number];
-type DetailsProps = { token: string; patient: PatientDetail; reload: () => Promise<void> };
+type DetailsProps = { token: string; patient: PatientDetail; reload: () => Promise<void>; onSavingChange?: (saving: boolean) => void };
 const verificationLabels: Record<string, string> = {
   UNVERIFIED: 'Belum diverifikasi', PENDING: 'Dalam proses', VERIFIED: 'Terverifikasi', FAILED: 'Verifikasi gagal',
 };
 
-function useRelatedSave(token: string, patientId: string, reload: () => Promise<void>) {
+function useRelatedSave(token: string, patientId: string, reload: () => Promise<void>, onSavingChange?: (saving: boolean) => void) {
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -28,26 +28,28 @@ function useRelatedSave(token: string, patientId: string, reload: () => Promise<
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
+    onSavingChange?.(true);
     setError('');
     try {
       await updatePatient(token, patientId, payload);
-      done();
       await reload();
+      done();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan');
     } finally {
       busy.current = false;
       setSaving(false);
+      onSavingChange?.(false);
     }
   }
   return { saving, error, save };
 }
 
-function CoverageEditor({ token, patient, initial, reload, close }: DetailsProps & { initial?: Coverage; close: () => void }) {
+function CoverageEditor({ token, patient, initial, reload, close, onSaved, onSavingChange }: DetailsProps & { initial?: Coverage; close: () => void; onSaved: () => void }) {
   const payers = usePatientReferences(token, 'payers');
-  const { saving, error, save } = useRelatedSave(token, patient.id, reload);
+  const { saving, error, save } = useRelatedSave(token, patient.id, reload, onSavingChange);
   const [payerId, setPayerId] = useState(initial?.payerId ?? '');
-  const payerType = payers.items.find((payer) => payer.id === payerId)?.payerType ?? (payerId === initial?.payerId ? initial.payer.payerType : undefined);
+  const payerType = payers.items.find((payer) => payer.id === payerId)?.payerType ?? (payerId === initial?.payerId ? initial?.payer.payerType : undefined);
   const isJkn = payerType === 'JKN';
   const options = payers.items.map(({ id, name }) => [String(id), name] as const);
   if (initial && !options.some(([id]) => id === initial.payerId)) {
@@ -66,7 +68,7 @@ function CoverageEditor({ token, patient, initial, reload, close }: DetailsProps
       validFrom: read('validFrom'), validUntil: read('validUntil'), notes: read('notes'),
       isDefault: data.has('isDefault'), isActive: data.has('isActive'),
     };
-    void save({ coverage }, close);
+    void save({ coverage }, onSaved);
   }
 
   return <form className="patient-editor" onSubmit={submit}>
@@ -85,9 +87,9 @@ function CoverageEditor({ token, patient, initial, reload, close }: DetailsProps
       <PatientText name="validUntil" label="Berlaku sampai" type="date" value={dateInput(initial?.validUntil)} />
       <PatientText name="notes" label="Catatan" value={initial?.notes} maxLength={2000} />
       <PatientFlag name="isActive" label="Kepesertaan aktif" checked={initial?.isActive ?? true} />
-      <PatientFlag name="isDefault" label="Penjamin default" checked={initial?.isDefault} />
+      <PatientFlag name="isDefault" label="Penjamin utama" checked={initial?.isDefault} />
     </fieldset>
-    {initial && <p>Verifikasi: {verificationLabels[initial.verificationStatus] ?? initial.verificationStatus}
+    {initial && <p>Verifikasi: {verificationLabels[initial.verificationStatus] ?? 'Status belum dikenali'}
       {initial.lastVerifiedAt ? ' · ' + dateInput(initial.lastVerifiedAt) : ''}</p>}
     {error && <p role="alert" className="patient-error">{error}</p>}
     <div className="patient-actions">
@@ -97,8 +99,8 @@ function CoverageEditor({ token, patient, initial, reload, close }: DetailsProps
   </form>;
 }
 
-function RelatedEditor({ token, patient, initial, reload, close }: DetailsProps & { initial?: RelatedPerson; close: () => void }) {
-  const { saving, error, save } = useRelatedSave(token, patient.id, reload);
+function RelatedEditor({ token, patient, initial, reload, close, onSaved, onSavingChange }: DetailsProps & { initial?: RelatedPerson; close: () => void; onSaved: () => void }) {
+  const { saving, error, save } = useRelatedSave(token, patient.id, reload, onSavingChange);
   const [link, setLink] = useState(initial?.relatedPatientId ?? '');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PatientItem[]>([]);
@@ -133,7 +135,7 @@ function RelatedEditor({ token, patient, initial, reload, close }: DetailsProps 
       isEmergencyContact: emergency, isActive: active, isPrimary: data.has('isPrimary'),
       isLegalGuardian: data.has('isLegalGuardian'), isFinancialGuarantor: data.has('isFinancialGuarantor'),
     };
-    void save({ relatedPerson }, close);
+    void save({ relatedPerson }, onSaved);
   }
 
   return <form className="patient-editor" onSubmit={submit}>
@@ -144,7 +146,7 @@ function RelatedEditor({ token, patient, initial, reload, close }: DetailsProps 
       <PatientText name="relationshipOther" label="Hubungan lainnya" value={initial?.relationshipOther} maxLength={100} />
       <PatientText name="nik" label="NIK penanggung jawab" value={initial?.nik} maxLength={16} pattern="[0-9]{16}" />
       <PatientText name="phone" label="Telepon penanggung jawab" type="tel" value={initial?.phone} maxLength={20} required={emergency && active} />
-      <PatientText name="email" label="Email penanggung jawab" type="email" value={initial?.email} maxLength={100} />
+      <PatientText name="email" label="Surel penanggung jawab" type="email" value={initial?.email} maxLength={100} />
       <PatientText name="address" label="Alamat penanggung jawab" value={initial?.address} maxLength={1000} />
       <PatientText name="notes" label="Catatan" value={initial?.notes} maxLength={2000} />
       <label className="patient-flag"><input type="checkbox" checked={emergency} onChange={(event) => setEmergency(event.target.checked)} />Kontak darurat</label>
@@ -176,39 +178,81 @@ function RelatedEditor({ token, patient, initial, reload, close }: DetailsProps 
   </form>;
 }
 
-export function PatientRelations(props: DetailsProps) {
-  const { patient } = props;
+export function PatientRelations(props: DetailsProps & { section: 'coverage' | 'person' }) {
+  const { patient, section } = props;
   const [editing, setEditing] = useState<{ kind: 'coverage'; initial?: Coverage } | { kind: 'person'; initial?: RelatedPerson }>();
-  const close = () => setEditing(undefined);
-
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const editingOpen = Boolean(editing);
+  useEffect(() => {
+    if (editingOpen && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!editingOpen && dialog.current?.open) dialog.current.close();
+  }, [editingOpen]);
+  function begin(next: NonNullable<typeof editing>, button: HTMLButtonElement) {
+    trigger.current = button;
+    setDirty(false);
+    setEditing(next);
+  }
+  function close() {
+    if (saving) return;
+    if (dirty && !window.confirm('Perubahan belum disimpan. Batalkan perubahan?')) return;
+    setDirty(false);
+    setEditing(undefined);
+  }
+  function finished() {
+    setDirty(false);
+    setEditing(undefined);
+  }
+  function savingChanged(next: boolean) {
+    setSaving(next);
+    props.onSavingChange?.(next);
+  }
   return <>
-    <section className="patient-section">
-      <div className="patient-section-heading">
-        <h3>Kepesertaan penjamin</h3>
-        <button type="button" disabled={Boolean(editing)} onClick={() => setEditing({ kind: 'coverage' })}>Tambah kepesertaan</button>
+    {section === 'coverage' ? <section className="patient-card">
+      <div className="patient-card-head"><div><h3>Kepesertaan Penjamin</h3><p>Status pencatatan kepesertaan, bukan verifikasi koneksi langsung BPJS.</p></div>
+        <button type="button" className="patient-primary" disabled={editingOpen || saving} onClick={event => begin({ kind: 'coverage' }, event.currentTarget)}>Tambah kepesertaan</button>
       </div>
-      {!patient.coverages?.length && <p>Belum ada kepesertaan penjamin.</p>}
-      {patient.coverages?.map((coverage) => <div className="patient-relation-row" key={coverage.id}>
-        <span><strong>{coverage.payer.name}</strong><br />{coverage.memberNumber} · {coverage.isActive ? 'Aktif' : 'Nonaktif'}{coverage.isDefault ? ' · Default' : ''}</span>
-        <button type="button" disabled={Boolean(editing)} onClick={() => setEditing({ kind: 'coverage', initial: coverage })}>Ubah kepesertaan</button>
-      </div>)}
-      {editing?.kind === 'coverage' && <CoverageEditor {...props} initial={editing.initial} close={close} />}
-    </section>
-
-    <section className="patient-section">
-      <div className="patient-section-heading">
-        <h3>Penanggung jawab dan kontak darurat</h3>
-        <button type="button" disabled={Boolean(editing)} onClick={() => setEditing({ kind: 'person' })}>Tambah penanggung jawab</button>
+      <div className="patient-card-body">
+        {!patient.coverages?.length && <p className="patient-muted">Belum ada kepesertaan penjamin yang tercatat.</p>}
+        {patient.coverages?.map(coverage => <div className="patient-relation-row" key={coverage.id}>
+          <div><strong>{coverage.payer.name}</strong><p className="patient-muted">Nomor peserta: {coverage.memberNumber}</p>
+            <p className="patient-muted">{verificationLabels[coverage.verificationStatus] ?? 'Status verifikasi belum dikenali'}{coverage.lastVerifiedAt ? ' · ' + dateInput(coverage.lastVerifiedAt) : ''}</p>
+            {coverage.coverageClass && <p className="patient-muted">Kelas: {coverage.coverageClass}</p>}
+          </div>
+          <div className="patient-actions">
+            <span className={`patient-badge${coverage.isActive ? '' : ' patient-badge-neutral'}`}>{coverage.isActive ? 'Tercatat aktif' : 'Nonaktif'}</span>
+            {coverage.isDefault && <span className="patient-badge patient-badge-neutral">Utama</span>}
+            <button type="button" disabled={editingOpen || saving} onClick={event => begin({ kind: 'coverage', initial: coverage }, event.currentTarget)}>Ubah kepesertaan</button>
+          </div>
+        </div>)}
       </div>
-      {!patient.relatedPersons?.length && <p>Belum ada penanggung jawab.</p>}
-      {patient.relatedPersons?.map((person) => <div className="patient-relation-row" key={person.id}>
-        <span><strong>{person.fullName}</strong><br />
-          {relationshipOptions.find(([value]) => value === person.relationship)?.[1] ?? person.relationship}
-          {person.phone && ' · ' + person.phone}{person.isPrimary ? ' · Utama' : ''}{person.isActive === false ? ' · Nonaktif' : ''}
-        </span>
-        <button type="button" disabled={Boolean(editing)} onClick={() => setEditing({ kind: 'person', initial: person })}>Ubah penanggung jawab</button>
-      </div>)}
-      {editing?.kind === 'person' && <RelatedEditor {...props} initial={editing.initial} close={close} />}
-    </section>
+    </section> : <section className="patient-card">
+      <div className="patient-card-head"><div><h3>Penanggung Jawab dan Kontak Darurat</h3><p>Hubungan, kontak darurat, wali sah, dan penjamin biaya.</p></div>
+        <button type="button" className="patient-primary" disabled={editingOpen || saving} onClick={event => begin({ kind: 'person' }, event.currentTarget)}>Tambah penanggung jawab</button>
+      </div>
+      <div className="patient-card-body">
+        {!patient.relatedPersons?.length && <p className="patient-muted">Belum ada penanggung jawab yang tercatat.</p>}
+        {patient.relatedPersons?.map(person => <div className="patient-relation-row" key={person.id}>
+          <div><strong>{person.fullName}</strong><p className="patient-muted">{relationshipOptions.find(([value]) => value === person.relationship)?.[1] ?? 'Hubungan belum dikenali'}
+            {person.phone && ' · ' + person.phone}</p><p className="patient-muted">
+            {[person.isEmergencyContact && 'Kontak darurat', person.isPrimary && 'Utama', person.isLegalGuardian && 'Wali sah', person.isFinancialGuarantor && 'Penjamin biaya'].filter(Boolean).join(' · ')}</p></div>
+          <div className="patient-actions"><span className={`patient-badge${person.isActive === false ? ' patient-badge-neutral' : ''}`}>{person.isActive === false ? 'Nonaktif' : 'Aktif'}</span>
+            <button type="button" disabled={editingOpen || saving} onClick={event => begin({ kind: 'person', initial: person }, event.currentTarget)}>Ubah penanggung jawab</button></div>
+        </div>)}
+      </div>
+    </section>}
+    <dialog ref={dialog} className="patient-dialog" aria-labelledby="patient-relation-title"
+      onChange={() => setDirty(true)} onCancel={event => { event.preventDefault(); close(); }} onClose={() => trigger.current?.focus()}>
+      {editing && <>
+        <div className="patient-dialog-header"><h2 id="patient-relation-title">{editing.initial ? 'Ubah' : 'Tambah'} {editing.kind === 'coverage' ? 'kepesertaan penjamin' : 'penanggung jawab'}</h2>
+          <button type="button" aria-label="Tutup formulir" disabled={saving} onClick={close}>×</button></div>
+        <div className="patient-dialog-content">
+          {editing.kind === 'coverage' ? <CoverageEditor {...props} initial={editing.initial} close={close} onSaved={finished} onSavingChange={savingChanged} /> :
+            <RelatedEditor {...props} initial={editing.initial} close={close} onSaved={finished} onSavingChange={savingChanged} />}
+        </div>
+      </>}
+    </dialog>
   </>;
 }

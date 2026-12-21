@@ -100,7 +100,8 @@ test('patient search, table and form stay usable at 320px', async ({ page, signI
   const table = page.getByRole('table');
   await expect(table.getByRole('cell', { name: patientName })).toBeVisible();
   await table.getByRole('row').last().getByRole('cell').last().scrollIntoViewIfNeeded();
-  const form = page.getByRole('combobox', { name: /^Jenis Kelamin/ });
+  await page.getByRole('button', { name: /Tambah pasien/i }).click();
+  const form = page.getByRole('dialog', { name: 'Tambah Pasien Baru' }).getByRole('combobox', { name: /^Jenis kelamin/i });
   await expect(form).toBeVisible();
   await form.selectOption('MALE');
   await expect(form).toHaveValue('MALE');
@@ -185,4 +186,26 @@ test('administrator period changes use API query and module search respects role
   await dialog.getByLabel('Nama modul').fill('Farmasi');
   await dialog.getByRole('button', { name: 'Farmasi dan Inventori' }).click();
   await expect(navigation(page).getByRole('button', { name: 'Farmasi dan Inventori' })).toHaveAttribute('aria-current', 'page');
+});
+
+test('patient directory opens a separate profile and preserves search on return', async ({ page, signIn }) => {
+  await signIn('REGISTRATION');
+  await navigation(page).getByRole('button', { name: /02-PAT Master Pasien/ }).click();
+  await page.getByPlaceholder(/Cari No\. RM/).fill(patientName);
+  await page.getByRole('button', { name: 'Cari', exact: true }).click();
+  await expect(page.getByRole('cell', { name: patientName, exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Buka detail pasien ' + patientName }).click();
+  await expect(page.getByRole('heading', { name: patientName, exact: true })).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Penjamin', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Kepesertaan Penjamin' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Riwayat Kunjungan' }).click();
+  await expect(page.getByText(/Riwayat kunjungan belum terintegrasi/)).toBeVisible();
+  await page.getByRole('button', { name: 'Ubah profil pasien' }).click();
+  await expect(page.getByRole('dialog', { name: 'Ubah Profil Pasien' })).toBeVisible();
+  await page.getByRole('button', { name: 'Tutup formulir' }).click();
+  await page.getByRole('button', { name: /Kembali ke daftar pasien/ }).click();
+  await expect(page.getByPlaceholder(/Cari No\. RM/)).toHaveValue(patientName);
+  await expect(page.getByRole('cell', { name: patientName, exact: true })).toBeVisible();
 });
