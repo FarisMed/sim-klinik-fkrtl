@@ -128,3 +128,11 @@ export async function downloadBiCsv(
   }
   return response.text();
 }
+
+export interface BiPerformanceResponse {
+  stockAlerts: Array<{ medicineId: string; isLowStock: boolean; expiringBatches: Array<{ batchNumber: string; expiredDate: string; quantity: number }> }>;
+}
+
+export function fetchBiPerformance(token: string, params: BiPeriodParams = {}): Promise<BiPerformanceResponse> {
+  return getJson(`/bi/performance${makeQuery(params)}`, token, 'Gagal memuat kondisi inventori');
+}

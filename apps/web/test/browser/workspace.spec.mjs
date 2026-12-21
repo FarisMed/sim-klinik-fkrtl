@@ -3,7 +3,7 @@ import { test, expect } from './fixtures.mjs';
 import { patientName, queueNumber, roles } from './environment.mjs';
 
 const modules = {
-  ADMIN: [/Ringkasan Operasional/, 'Ringkasan Operasional Klinik'],
+  ADMIN: [/^Dasbor$/, 'Ringkasan Operasional'],
   REGISTRATION: [/03-REG Pendaftaran/, 'Modul Pendaftaran & Antrean (03-REG)'],
   DOCTOR: [/04-CLN Rekam Medis/, 'Rekam Medis Elektronik & SOAP (04-CLN)'],
   NURSE: [/04-CLN Rekam Medis/, 'Rekam Medis Elektronik & SOAP (04-CLN)'],
@@ -51,7 +51,8 @@ test('browser restores the session and logout revokes it', async ({ page, signIn
   await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
   await signIn();
   await page.reload();
-  await expect(page.getByText('Sesi tervalidasi: ADMIN')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu akun administrator' })).toBeVisible();
+  await page.getByRole('button', { name: 'Menu akun administrator' }).click();
   await page.getByRole('button', { name: 'Keluar', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
   await page.goto('/dashboard');
@@ -161,4 +162,27 @@ for (const width of [375, 1440]) {
 test('prototype route is excluded from the operational application', async ({ page }) => {
   const response = await page.goto('/prototype');
   expect(response?.status()).toBe(404);
+});
+
+test('administrator period changes use API query and module search respects role', async ({ page, signIn }) => {
+  await signIn('ADMIN');
+  await expect(page.getByRole('status')).toHaveText('Ringkasan dari API klinik');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' }).format(new Date());
+  const response = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname.endsWith('/bi/executive-summary') && url.searchParams.get('fromDate') === today && url.searchParams.get('toDate') === today;
+  });
+  await page.getByRole('combobox', { name: 'Periode laporan' }).selectOption('today');
+  const summary = await response;
+  expect(summary.status()).toBe(200);
+  const { kpis } = await summary.json();
+  await expect(page.getByRole('status')).toHaveText('Ringkasan dari API klinik');
+  await expect(page.locator('.fm-admin-kpi').filter({ hasText: 'Kunjungan terdaftar' }).locator('strong')).toHaveText(new Intl.NumberFormat('id-ID').format(kpis.activeRegistrations));
+  await page.getByRole('button', { name: 'Cari modul', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cari modul' });
+  await dialog.getByLabel('Nama modul').fill('Rekam Medis');
+  await expect(dialog.getByText('Modul tidak ditemukan.')).toBeVisible();
+  await dialog.getByLabel('Nama modul').fill('Farmasi');
+  await dialog.getByRole('button', { name: 'Farmasi dan Inventori' }).click();
+  await expect(navigation(page).getByRole('button', { name: 'Farmasi dan Inventori' })).toHaveAttribute('aria-current', 'page');
 });

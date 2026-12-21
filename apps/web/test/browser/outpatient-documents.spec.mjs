@@ -53,7 +53,7 @@ test('struk poli mencetak Code 128 yang dapat diterima pemindai di RME', async (
 
 test('administrator dapat mengunduh paket ZIP Finance dari dashboard', async ({ page, signIn }) => {
   await signIn('ADMIN');
-  await navigation(page).getByRole('button', { name: /09-BI Intelligence/ }).click();
+  await navigation(page).getByRole('button', { name: 'Laporan dan Analitik' }).click();
   await page.getByLabel('Lingkungan data').selectOption('SYNTHETIC');
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Unduh CSV Finance' }).click();

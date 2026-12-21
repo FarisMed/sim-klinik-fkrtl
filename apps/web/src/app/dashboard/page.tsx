@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './workspace.css';
+import './admin-workspace.css';
+import { AdminSidebar, AdminHeader, AdminOverview } from '../../components/admin-dashboard';
 import { canAccess } from '../../lib/dashboard-access';
 import { useCoreSession } from '../../lib/use-core-session';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
@@ -70,13 +72,14 @@ export default function ClinicDashboardPage() {
       </main>
     );
   }
-  return <ClinicDashboard key={JSON.stringify([session.sessionId, session.user.id, session.user.roleCode])} token={session.accessToken} roleCode={session.user.roleCode} userId={session.user.id} logout={endSession} />;
+  return <ClinicDashboard key={JSON.stringify([session.sessionId, session.user.id, session.user.roleCode])} token={session.accessToken} roleCode={session.user.roleCode} userId={session.user.id} fullName={session.user.fullName} logout={endSession} />;
 }
 
-function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; roleCode: string; userId: string; logout: () => Promise<void> }) {
+function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token: string; roleCode: string; userId: string; fullName: string; logout: () => Promise<void> }) {
   const [selectedTab, setSelectedTab] = useState<DashboardTab>('overview');
   const [pharmacySection, setPharmacySection] = useState<'prescriptions' | 'inventory'>('prescriptions');
   const activeTab = canAccess(roleCode, selectedTab) ? selectedTab : 'overview';
+  const isAdminOverview = roleCode === 'ADMIN' && activeTab === 'overview';
   const [clinicalDirty,setClinicalDirty]=useState(false);
   function setActiveTab(tab: DashboardTab) {
     if(activeTab==='clinical'&&tab!=='clinical'&&clinicalDirty)return;
@@ -187,13 +190,15 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
       load('bpjsTask', () => fetchBpjsTasks(token), setTasks, []),
       load('bpjsLog', () => fetchBpjsLogs(token), setBpjsLogs, []),
       load('ssRead', () => fetchSatuSehatSyncs(token), setSsSyncs, []),
-      load('bi', async () => (await fetchExecutiveSummary(token)).kpis, setKpis, null, () => setSummaryFailed(true)),
-      load('bi', () => fetchPolyclinicVisits(token), setPolyclinics, []),
+      ...(isAdminOverview ? [] : [
+        load('bi', async () => (await fetchExecutiveSummary(token)).kpis, setKpis, null, () => setSummaryFailed(true)),
+        load('bi', () => fetchPolyclinicVisits(token), setPolyclinics, []),
+      ]),
       load('bi', () => fetchTopDiagnoses(token), setTopDiagnoses, []),
       load('bi', () => fetchRevenueBreakdown(token), setRevenue, null),
     ]);
     if (generation === requestGeneration.current) setLoading(false);
-  }, [token, roleCode]);
+  }, [token, roleCode, isAdminOverview]);
 
   const [brandingRevision, setBrandingRevision] = useState(0);
   const refreshMasters = useCallback(() => {
@@ -209,13 +214,13 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
 
   return (
     <PrintProfileProvider token={roleCode === 'MANAGEMENT' ? '' : token} revision={brandingRevision}>
-    <div className="clinical-workspace">
+    <div className={roleCode === 'ADMIN' ? 'clinical-workspace admin-workspace' : 'clinical-workspace'}>
       <div className="workspace-layout">
-        <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />
+        {roleCode === 'ADMIN' ? <AdminSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} /> : <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />}
 
         <main className="workspace-main">
           {activeTab==='clinical'&&clinicalDirty&&<p role="status">Selesaikan atau buang draft klinis sebelum berpindah modul.</p>}
-          <header className="workspace-header">
+          {roleCode === 'ADMIN' ? <AdminHeader activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} fullName={fullName} copilotTrigger={copilotTrigger} copilotOpen={copilotOpen} openCopilot={openCopilot} loggingOut={loggingOut} logout={handleLogout} reload={refreshAll} loading={loading} /> : <header className="workspace-header">
             <div>
               {roleCode && <span className="workspace-session">Sesi tervalidasi: {roleCode}</span>}
               <h2>
@@ -243,7 +248,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 {loading ? 'Memuat...' : 'Muat Data'}
               </button>
             </div>
-          </header>
+          </header>}
 
           {authError && (
             <div role="alert" className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-sm">
@@ -251,7 +256,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
             </div>
           )}
 
-          {activeTab === 'overview' && (
+          {activeTab === 'overview' && (roleCode === 'ADMIN' ? <AdminOverview token={token} onSelectTab={setActiveTab} openInventory={() => { if (canAccess(roleCode, 'inventory')) { setPharmacySection('inventory'); setActiveTab('pharmacy'); } }} /> : (
             <div className="workspace-overview">
               {canAccess(roleCode, 'bi') && (
                 <section className="workspace-metrics" aria-labelledby="workspace-metrics-title">
@@ -293,7 +298,7 @@ function ClinicDashboard({ token, roleCode, userId, logout }: { token: string; r
                 </div>
               </section>
             </div>
-          )}
+          ))}
 
           {activeTab === 'patients' && roleCode && <PatientPanel token={token} roleCode={roleCode} />}
 

@@ -26,7 +26,8 @@ export const test = base.extend({
       await page.getByRole('button', { name: 'Masuk', exact: true }).click();
       await page.getByRole('link', { name: 'Buka Dashboard', exact: true }).click();
       await expect(page).toHaveURL(/\/dashboard$/);
-      await expect(page.getByText(`Sesi tervalidasi: ${role}`, { exact: true })).toBeVisible();
+      if (role === 'ADMIN') await expect(page.getByRole('button', { name: 'Menu akun administrator' })).toBeVisible();
+      else await expect(page.getByText(`Sesi tervalidasi: ${role}`, { exact: true })).toBeVisible();
     });
   },
 });

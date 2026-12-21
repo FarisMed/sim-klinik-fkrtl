@@ -19,6 +19,7 @@ const dashboardReads = {
   '/bi/visits/by-polyclinic': management,
   '/bi/diagnoses/top': management,
   '/bi/revenue/breakdown': management,
+  '/bi/performance': management,
 };
 
 for (const role of roles) {
@@ -33,7 +34,7 @@ for (const role of roles) {
       if (endpoint && endpoint in dashboardReads && response.request().method() === 'GET') observed.set(endpoint, response);
     });
     await signIn(role);
-    const authorizedEndpoints = Object.keys(dashboardReads).filter((endpoint) => dashboardReads[endpoint].includes(role));
+    const authorizedEndpoints = Object.keys(dashboardReads).filter((endpoint) => dashboardReads[endpoint].includes(role) && (endpoint !== '/bi/performance' || role === 'ADMIN'));
     await expect.poll(() => [...observed.keys()].sort()).toEqual(authorizedEndpoints.sort());
     const login = await request.post(`${apiBase}/core/auth/login`, { data: { username: usernameFor(role), password: fixturePassword } });
     expect(login.status()).toBe(201);
@@ -41,7 +42,10 @@ for (const role of roles) {
     for (const [endpoint, allowed] of Object.entries(dashboardReads)) {
       const authorized = allowed.includes(role);
       if (authorized) {
-        expect(observed.get(endpoint).status(), endpoint).toBe(200);
+        if (endpoint === '/bi/performance' && role === 'MANAGEMENT') {
+          expect(requested.has(endpoint)).toBe(false);
+          expect((await request.get(apiBase + endpoint, { headers: { Authorization: `Bearer ${accessToken}` } })).status()).toBe(200);
+        } else expect(observed.get(endpoint).status(), endpoint).toBe(200);
       } else {
         expect(requested.has(endpoint), endpoint).toBe(false);
         const response = await request.get(`${apiBase}${endpoint}`, { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -52,16 +56,21 @@ for (const role of roles) {
         expect(JSON.stringify(body).includes(patientName), endpoint).toBe(false);
       }
     }
-    await expect(page.getByText('Kunjungan Aktif', { exact: true })).toHaveCount(Number(management.includes(role)));
+    await expect(page.getByText(role === 'ADMIN' ? 'Kunjungan terdaftar' : 'Kunjungan Aktif', { exact: true })).toHaveCount(Number(management.includes(role)));
     const nav = page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' });
+    const adminLabels = { '02-PAT': 'Master Pasien', '03-REG': 'Pendaftaran dan Antrean', '04-CLN': 'Rekam Medis', '05-PHA': 'Farmasi dan Inventori', '06-BIL': 'Kasir dan Penagihan', '07-INT-BPJS': 'BPJS Kesehatan', '08-INT-SS': 'SATUSEHAT', '09-BI': 'Laporan dan Analitik' };
+    const navName = (name) => role === 'ADMIN' ? adminLabels[name.source] : name;
+    const shortcutLabels = { '02-PAT': 'Master Pasien', '03-REG': 'Pendaftaran dan Antrean', '04-CLN': 'Rekam Medis', '05-PHA': 'Farmasi', '06-BIL': 'Kasir dan Billing', '07-INT-BPJS': 'BPJS Kesehatan', '08-INT-SS': 'SATUSEHAT', '09-BI': 'Business Intelligence' };
     for (const [name, allowed] of [
       [/02-PAT/, [...dispensary, 'REGISTRATION']], [/03-REG/, ['ADMIN', ...clinical, 'REGISTRATION']],
       [/04-CLN/, clinical], [/05-PHA/, dispensary], [/06-BIL/, [...management, 'CASHIER']], [/07-INT-BPJS/, dashboardReads['/int-bpjs/antrean/tasks']],
       [/08-INT-SS/, [...dashboardReads['/int-ss/syncs'], 'REGISTRATION']], [/09-BI/, management],
     ]) {
-      await expect(nav.getByRole('button', { name })).toHaveCount(Number(allowed.includes(role)));
-      await expect(page.getByRole('button', { name: new RegExp(`^Buka ${name.source}`) }))
-        .toHaveCount(Number(allowed.includes(role)));
+      await expect(nav.getByRole('button', { name: navName(name) })).toHaveCount(Number(allowed.includes(role)));
+      if (role !== 'ADMIN') await expect(page.locator('.workspace-shortcuts').getByRole('button', { name: new RegExp('^' + shortcutLabels[name.source]) })).toHaveCount(Number(allowed.includes(role)));
+    }
+    if (role === 'ADMIN') {
+      for (const name of ['Kelola pendaftaran', 'Cari pasien', 'Pengaturan klinik']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     }
     for (const [module, allowed, actions] of [
       [/06-BIL/, dashboardReads['/bil/invoices'], [[/Catat Pembayaran Kasir/, ['ADMIN', 'CASHIER']]]],
@@ -75,7 +84,7 @@ for (const role of roles) {
       ]],
     ]) {
       if (!allowed.includes(role)) continue;
-      await nav.getByRole('button', { name: module }).click();
+      await nav.getByRole('button', { name: navName(module) }).click();
       for (const [name, actionRoles] of actions) {
         await expect(page.getByRole('heading', { name })).toHaveCount(Number(actionRoles.includes(role)));
       }
@@ -91,8 +100,9 @@ for (const failure of [401, 403, 'offline']) {
     await page.route(`${apiBase}/bi/executive-summary*`, (route) => failure === 'offline'
       ? route.abort('internetdisconnected')
       : route.fulfill({ status: failure, json: { statusCode: failure } }));
-    await page.getByRole('button', { name: 'Muat Data', exact: true }).click();
+    await page.getByRole('button', { name: 'Muat ulang', exact: true }).click();
     await expect(summary).toHaveText('Ringkasan tidak tersedia atau akses dibatasi.');
+    await expect(page.locator('.fm-admin-kpi').filter({ hasText: 'Kunjungan terdaftar' }).locator('strong')).toHaveText('—');
   });
 }
 
@@ -126,7 +136,7 @@ test('SEC-UI-03 cross-tab logout clears workspace while a dataset response is in
   await signIn('ADMIN');
   const sibling = await context.newPage();
   await sibling.goto('/dashboard');
-  await expect(sibling.getByText('Sesi tervalidasi: ADMIN')).toBeVisible();
+  await expect(sibling.getByRole('button', { name: 'Menu akun administrator' })).toBeVisible();
 
   let release;
   let intercept;
@@ -138,8 +148,9 @@ test('SEC-UI-03 cross-tab logout clears workspace while a dataset response is in
     await route.fulfill({ json: { kpis: { activeRegistrations: 987654 } } });
   });
   try {
-    await page.getByRole('button', { name: 'Muat Data', exact: true }).click();
+    await page.getByRole('button', { name: 'Muat ulang', exact: true }).click();
     await ready;
+    await sibling.getByRole('button', { name: 'Menu akun administrator' }).click();
     await sibling.getByRole('button', { name: 'Keluar', exact: true }).click();
     await expect(page.getByRole('link', { name: 'Masuk untuk membuka dashboard' })).toBeVisible();
   } finally {
