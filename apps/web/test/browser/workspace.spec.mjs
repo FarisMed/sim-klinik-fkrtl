@@ -37,6 +37,7 @@ for (const role of roles) {
     await expect(control).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     if (role === 'REGISTRATION') {
+      await page.getByRole('tab', { name: 'Antrean Poliklinik' }).click();
       await expect(page.getByRole('cell', { name: queueNumber, exact: true })).toBeVisible();
     }
     if (role === 'DOCTOR' || role === 'NURSE') {
@@ -208,4 +209,24 @@ test('patient directory opens a separate profile and preserves search on return'
   await page.getByRole('button', { name: /Kembali ke daftar pasien/ }).click();
   await expect(page.getByPlaceholder(/Cari No\. RM/)).toHaveValue(patientName);
   await expect(page.getByRole('cell', { name: patientName, exact: true })).toBeVisible();
+});
+
+test('registration workflow requires explicit selection and exposes separate tabs', async ({ page, signIn }) => {
+  await signIn('REGISTRATION');
+  await navigation(page).getByRole('button', {name:/03-REG Pendaftaran/}).click();
+  const workspace = page.getByRole('region', {name:'Pendaftaran dan Antrean'});
+  await expect(workspace.getByRole('button',{name:/Daftarkan kunjungan/i})).toBeDisabled();
+  await workspace.getByRole('searchbox',{name:'Cari pasien'}).fill(patientName);
+  await workspace.getByRole('button',{name:'Cari',exact:true}).click();
+  await expect(workspace.getByRole('region',{name:'Hasil pencarian pasien'}).getByText(patientName,{exact:true})).toBeVisible();
+  await workspace.getByRole('region',{name:'Hasil pencarian pasien'}).getByRole('button',{name:'Pilih pasien'}).first().click();
+  await expect(workspace.getByRole('button',{name:/Daftarkan kunjungan/i})).toBeDisabled();
+  await workspace.getByRole('button',{name:'Check-in booking',exact:true}).click();
+  await expect(workspace.getByLabel(/Kode booking aplikasi klinik/)).toBeVisible();
+  await workspace.getByRole('tab',{name:'Antrean Poliklinik'}).click();
+  await expect(workspace.getByRole('cell',{name:queueNumber,exact:true})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Janji Temu'}).click();
+  await expect(workspace.getByRole('heading',{name:'Pasien dan Tujuan Janji Temu'})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Jadwal dan Kuota'}).click();
+  await expect(workspace.getByRole('heading',{name:'Jadwal Sesi Dokter dan Kuota'})).toBeVisible();
 });

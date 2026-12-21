@@ -7,6 +7,7 @@ const navigation = (page) => page.getByRole('navigation', { name: 'Navigasi Modu
 test('struk poli mencetak Code 128 yang dapat diterima pemindai di RME', async ({ page, signIn }) => {
   await signIn('REGISTRATION');
   await navigation(page).getByRole('button', { name: /03-REG Pendaftaran/ }).click();
+  await page.getByRole('tab', { name: 'Antrean Poliklinik' }).click();
   await page.evaluate(() => {
     const originalAppend = document.body.append;
     document.body.append = function (...nodes) {

@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { fetchClinicSessions, type ClinicSession } from '../lib/queue-flow-api';
 import { AppointmentItem, cancelBookedAppointment, createAppointment, fetchAppointments, PayerType } from '../lib/reg-api';
 
@@ -10,9 +10,12 @@ interface AppointmentRemindersProps {
   polyclinicId: string;
   payerType: PayerType;
   sessionRevision: number;
+  onChanged?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  disabled?: boolean;
 }
 
-export function AppointmentReminders({ token, patientId, polyclinicId, payerType, sessionRevision }: AppointmentRemindersProps) {
+export function AppointmentReminders({ token, patientId, polyclinicId, payerType, sessionRevision, onChanged, onBusyChange, disabled = false }: AppointmentRemindersProps) {
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' }).format(new Date());
   const [date, setDate] = useState(today);
   const [sessions, setSessions] = useState<ClinicSession[]>([]);
@@ -23,19 +26,22 @@ export function AppointmentReminders({ token, patientId, polyclinicId, payerType
   const [selectedId, setSelectedId] = useState('');
   const [permission, setPermission] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
+    setLoading(true); setAppointments([]); setSessions([]); setPermission(false);
     void Promise.all([fetchAppointments(token, date), fetchClinicSessions(token, date)]).then(([rows, clinicSessions]) => {
       if (active) {
         setAppointments(rows);
-        setSessions(clinicSessions);
+        setSessions(clinicSessions); setLoading(false);
       }
     }).catch(() => {
-      if (active) setError('Gagal memuat janji temu');
+      if (active) { setError('Gagal memuat janji temu'); setLoading(false); }
     });
     return () => { active = false; };
   }, [token, date, revision, sessionRevision]);
@@ -52,8 +58,8 @@ export function AppointmentReminders({ token, patientId, polyclinicId, payerType
 
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedSession || (source === 'MOBILE_JKN' && payerType !== 'BPJS')) return;
-    setSaving(true);
+    if (savingRef.current || disabled || loading || !patientId || !selectedSession || selectedSession._count.appointments+selectedSession._count.queues>=selectedSession.capacity || (source === 'MOBILE_JKN' && payerType !== 'BPJS')) return;
+    savingRef.current = true; setSaving(true); onBusyChange?.(true);
     setError('');
     setFeedback('');
     try {
@@ -64,28 +70,30 @@ export function AppointmentReminders({ token, patientId, polyclinicId, payerType
       setSelectedId(appointment.id);
       setPermission(false);
       setRevision((value) => value + 1);
+      onChanged?.();
       setFeedback(`Janji temu tersimpan. Kode check-in: ${appointment.externalBookingCode ?? appointment.appointmentCode}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membuat janji temu');
     } finally {
-      setSaving(false);
+      savingRef.current = false; setSaving(false); onBusyChange?.(false);
     }
   }
 
   async function releaseBooking() {
-    if (!selected || saving || !window.confirm(`Batalkan booking ${selected.appointmentCode} dan lepaskan kuota sesinya?`)) return;
-    setSaving(true);
+    if (!selected || savingRef.current || disabled || loading || !window.confirm(`Batalkan booking ${selected.appointmentCode} dan lepaskan kuota sesinya?`)) return;
+    savingRef.current = true; setSaving(true); onBusyChange?.(true);
     setError('');
     setFeedback('');
     try {
       await cancelBookedAppointment(token, selected.id);
       setSelectedId('');
       setRevision((current) => current + 1);
+      onChanged?.();
       setFeedback('Booking dibatalkan dan kuota tersedia kembali.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Booking gagal dibatalkan.');
     } finally {
-      setSaving(false);
+      savingRef.current = false; setSaving(false); onBusyChange?.(false);
     }
   }
 
@@ -102,12 +110,12 @@ export function AppointmentReminders({ token, patientId, polyclinicId, payerType
   }
 
   return (
-    <section className="my-4 space-y-3 rounded-lg border border-slate-300 p-4">
-      <h3 className="font-semibold">Janji Temu dan Pengingat WhatsApp</h3>
+    <section className="reg-card reg-card-body reg-stack">
+      <h3>Janji Temu dan Pengingat WhatsApp</h3><div className="reg-table-scroll" role="region" tabIndex={0} aria-label="Tabel janji temu"><table className="reg-table"><thead><tr><th>Kode booking</th><th>Pasien</th><th>Poliklinik</th><th>Status</th></tr></thead><tbody>{loading||!appointments.length?<tr><td colSpan={4}>{loading?'Memuat janji temu…':'Belum ada janji temu yang ditampilkan.'}</td></tr>:appointments.map(a=><tr key={a.id}><td>{a.externalBookingCode??a.appointmentCode}</td><td>{a.patient.fullName} · {a.patient.mrn}</td><td>{a.polyclinic.name}</td><td>{({BOOKED:'Terjadwal',CHECKED_IN:'Sudah check-in',CANCELLED:'Dibatalkan',EXPIRED:'Kedaluwarsa'} as Record<string,string>)[a.status]??'Status belum dikenali'}</td></tr>)}</tbody></table></div>
       <form onSubmit={saveAppointment} className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
           Tanggal janji temu
-          <input type="date" required min={today} value={date} disabled={saving} onChange={(event) => {
+          <input type="date" required min={today} value={date} disabled={saving || disabled} onChange={(event) => {
             setDate(event.target.value || today);
             setSelectedId('');
             setSessionId('');
@@ -140,11 +148,11 @@ export function AppointmentReminders({ token, patientId, polyclinicId, payerType
             <input required maxLength={64} value={externalCode} onChange={(event) => setExternalCode(event.target.value)} className="rounded border p-2" />
           </label>
         )}
-        <button type="submit" disabled={saving || !patientId || !selectedSession || (source === 'MOBILE_JKN' && payerType !== 'BPJS')} className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50">
+        <button type="submit" disabled={saving || disabled || loading || !patientId || !selectedSession || (source === 'MOBILE_JKN' && payerType !== 'BPJS')} className="reg-primary rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50">
           Simpan janji temu
         </button>
       </form>
-      <p className="text-sm text-slate-600">Janji temu baru memakai pasien, poli, dan penjamin yang dipilih pada formulir pendaftaran di atas.</p>
+      <p className="text-sm text-slate-600">Janji temu memakai pasien, poli, dan penjamin yang dipilih di atas.</p>
       <label className="flex flex-col gap-1">
         Janji temu untuk pengingat
         <select value={selectedId} onChange={(event) => {

@@ -22,13 +22,18 @@ const statusNames: Record<StationTicket['status'], string> = {
 };
 
 export function ServiceQueuePanel({
-  token, service, revision = 0, onSelect, onChanged,
+  token, service, revision = 0, onSelect, onChanged, admissionWorkspace = false, selectedTicketId, disabled = false, onSnapshot, onBusyChange,
 }: {
   token: string;
   service: Station;
   revision?: number;
   onSelect?: (ticket: StationTicket) => void;
   onChanged?: () => Promise<void>;
+  admissionWorkspace?: boolean;
+  selectedTicketId?: string;
+  disabled?: boolean;
+  onSnapshot?: (service: Station, tickets: StationTicket[] | null) => void;
+  onBusyChange?: (service: Station, busy: boolean) => void;
 }) {
   const [tickets, setTickets] = useState<StationTicket[]>([]);
   const [busy, setBusy] = useState(false);
@@ -47,16 +52,16 @@ export function ServiceQueuePanel({
     const version = ++loadVersion.current;
     try {
       const rows = await fetchStationTickets(token, service);
-      if (active.current && version === loadVersion.current) { setTickets(rows); setError(''); }
+      if (active.current && version === loadVersion.current) { setTickets(rows); setError(''); onSnapshot?.(service, rows); }
     } catch (err) {
       if (active.current && version === loadVersion.current) {
-        setTickets([]);
+        setTickets([]); onSnapshot?.(service, null);
         setError(err instanceof Error ? err.message : 'Daftar antrean tidak tersedia.');
       }
     } finally {
       if (active.current && version === loadVersion.current) setLoading(false);
     }
-  }, [token, service]);
+  }, [token, service, onSnapshot]);
 
   useEffect(() => {
     active.current = true;
@@ -66,9 +71,9 @@ export function ServiceQueuePanel({
   }, [load, revision]);
 
   async function run(action: () => Promise<void>) {
-    if (mutation.current) return;
+    if (mutation.current || disabled) return;
     mutation.current = true;
-    setBusy(true);
+    setBusy(true); onBusyChange?.(service, true);
     setError('');
     try {
       await action();
@@ -78,7 +83,7 @@ export function ServiceQueuePanel({
       setError(err instanceof Error ? err.message : 'Antrean gagal diperbarui.');
     } finally {
       mutation.current = false;
-      setBusy(false);
+      setBusy(false); onBusyChange?.(service, false);
     }
   }
 
@@ -97,13 +102,13 @@ export function ServiceQueuePanel({
   const scanTypes = isAdmission ? ['ticket'] as const : service === 'PHARMACY' ? ['prescription', 'visit'] as const : ['visit'] as const;
 
   return (
-    <section className="my-3 space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+    <section className={admissionWorkspace ? 'reg-station' : 'my-3 space-y-3 rounded-lg border border-slate-200 bg-white p-4'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-semibold">Antrean {stationNames[service]}</h3>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} onClick={() => void load()}>Segarkan</button>
-          <QueueCallDisplay token={token} />
-          {isAdmission && <button type="button" disabled={busy} className={button} onClick={issue}>Ambil nomor {stationNames[service]}</button>}
+          <button type="button" className={button} disabled={busy || disabled} onClick={() => void load()}>Segarkan</button>
+          {!admissionWorkspace && <QueueCallDisplay token={token} />}
+          {isAdmission && <button type="button" disabled={busy || disabled} className={button} onClick={issue}>Ambil nomor {stationNames[service]}</button>}
         </div>
       </div>
       {issued && (
@@ -112,11 +117,11 @@ export function ServiceQueuePanel({
           <PrintDocumentButton label="Cetak tiket loket" makeDocument={() => stationSlip(issued)} />
         </div>
       )}
-      <ClinicBarcodeInput label={isAdmission ? 'Pindai tiket loket' : 'Pindai struk antrean'} types={[...scanTypes]} disabled={busy}
+      <ClinicBarcodeInput label={isAdmission ? 'Pindai tiket loket' : 'Pindai struk antrean'} types={[...scanTypes]} disabled={busy || disabled}
         onLookup={async ({ type, id }) => {
           setMatched(null);
           const rows = await fetchStationTickets(token, service);
-          setTickets(rows);
+          setTickets(rows); onSnapshot?.(service, rows);
           const match = rows.find((ticket) => type === 'ticket' ? ticket.id === id :
             type === 'prescription' ? ticket.prescriptionId === id : ticket.registrationId === id);
           if (!match) throw new Error('Tidak ada tiket aktif pada layanan ini.');
@@ -138,7 +143,7 @@ export function ServiceQueuePanel({
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       {loading && <p role="status" className="text-sm">Memuat antrean…</p>}
       {!loading && !visible.length && !error && <p className="text-sm text-slate-600">Belum ada antrean aktif.</p>}
-      <ul className="divide-y divide-slate-200">
+      <ul className={admissionWorkspace ? 'reg-ticket-list' : 'divide-y divide-slate-200'}>
         {visible.map((ticket) => {
           const laneLocked = !['WAITING', 'SKIPPED'].includes(ticket.status);
           const actions: StationAction[] = {
@@ -150,9 +155,9 @@ export function ServiceQueuePanel({
             CANCELLED: [],
           }[ticket.status] as StationAction[];
           return (
-            <li key={ticket.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <li key={ticket.id} className={admissionWorkspace ? 'reg-ticket-row' + (ticket.id === selectedTicketId ? ' reg-selected' : '') : 'flex flex-wrap items-center justify-between gap-2 py-2'}>
               <div className="text-sm">
-                <strong>{ticket.displayNumber}</strong> · {statusNames[ticket.status]}
+                <strong>{ticket.displayNumber}</strong>{admissionWorkspace ? <span className="reg-badge">{statusNames[ticket.status]}</span> : <> · {statusNames[ticket.status]}</>}
                 {ticket.ticketDate.slice(0, 10) !== clinicDateString() && <div>Tanggal tiket {ticket.ticketDate.slice(0, 10)}</div>}
                 {ticket.registration && <div>{ticket.registration.registrationNumber}</div>}
                 {ticket.prescription && <div>Resep {ticket.prescription.prescriptionNumber}</div>}
@@ -175,15 +180,18 @@ export function ServiceQueuePanel({
                 )}
                 <PrintDocumentButton label={`Cetak tiket ${ticket.displayNumber}`} makeDocument={() => stationSlip(ticket)} />
                 {actions.map((status) => (
-                  <button key={status} type="button" className={button} disabled={busy || (status === 'CALLED' && service === 'PHARMACY' && !ticket.lane)} onClick={() => {
+                  <button key={status} type="button" className={button} disabled={busy || disabled || (status === 'CALLED' && service === 'PHARMACY' && !ticket.lane)} onClick={() => {
                     void run(async () => {
                       const updated = await updateStationTicket(token, ticket.id, status);
-                      if (status === 'IN_SERVICE' && !updated.registrationId) onSelect?.(updated);
+                      if (status === 'IN_SERVICE' && !updated.registrationId) {
+                        if (admissionWorkspace) { const rows = tickets.map(row => row.id === updated.id ? updated : row); setTickets(rows); onSnapshot?.(service, rows); }
+                        onSelect?.(updated);
+                      }
                     });
                   }}>{actionNames[status]}</button>
                 ))}
                 {onSelect && isAdmission && ticket.status === 'IN_SERVICE' && !ticket.registrationId && (
-                  <button type="button" className={button} onClick={() => onSelect(ticket)}>Pakai nomor</button>
+                  <button type="button" className={button} disabled={busy || disabled} aria-pressed={ticket.id === selectedTicketId} onClick={() => onSelect(ticket)}>{ticket.id === selectedTicketId ? 'Nomor dipilih' : 'Pakai nomor'}</button>
                 )}
               </div>
             </li>

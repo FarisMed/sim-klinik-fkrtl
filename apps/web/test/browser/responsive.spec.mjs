@@ -5,8 +5,7 @@ import { patientName, queueNumber } from './environment.mjs';
 const cases = [
   ['REGISTRATION', /03-REG Pendaftaran/, 375, (page) =>
     [page.getByRole('cell', { name: queueNumber, exact: true }),
-      page.getByRole('combobox', { name: 'Filter antrean berdasarkan poliklinik' }),
-      page.getByRole('button', { name: /Daftarkan Kunjungan/ })]],
+      page.getByRole('combobox', { name: 'Filter antrean berdasarkan poliklinik' })]],
   ['DOCTOR', /04-CLN Rekam Medis/, 768, (page) =>
     [page.getByRole('combobox', { name: /Pilih Kunjungan/ }), page.getByLabel('Subjective (Anamnesis)'),
       page.getByRole('button', { name: /Simpan Draft RME/ })]],
@@ -24,6 +23,10 @@ for (const [role, moduleName, width, controls] of cases) {
     await signIn(role);
     await page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })
       .getByRole('button', { name: moduleName }).click();
+    if (role === 'REGISTRATION') {
+      await expect(page.getByRole('button', { name: /Daftarkan kunjungan/i })).toBeDisabled();
+      await page.getByRole('tab', { name: 'Antrean Poliklinik' }).click();
+    }
     if (role === 'DOCTOR') {
       const encounter = page.getByRole('combobox', { name: /Pilih Kunjungan/ });
       const option = encounter.getByRole('option', { name: new RegExp(patientName) });

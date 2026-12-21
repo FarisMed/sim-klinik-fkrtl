@@ -17,6 +17,7 @@ test('QUEUE-01 through QUEUE-07 queue stabilizes and refreshes on demand', async
     await page.getByRole('navigation', { name: 'Navigasi Modul Dashboard' })
       .getByRole('button', { name: /03-REG Pendaftaran/ }).click();
     expect((await initial).status()).toBe(200);
+    await page.getByRole('tab', { name: 'Antrean Poliklinik' }).click();
     await expect(row).toBeVisible();
     await expect(loading).toBeHidden();
     await expect.poll(() => requests).toBeGreaterThan(0);
@@ -32,7 +33,7 @@ test('QUEUE-01 through QUEUE-07 queue stabilizes and refreshes on demand', async
   });
   await test.step('manual refresh completes', async () => {
     const manual = page.waitForResponse(isQueueGet);
-    await page.getByRole('button', { name: 'Muat Ulang Data' }).click();
+    await page.getByRole('button', { name: /^Muat ulang data$/i }).click();
     expect((await manual).status()).toBe(200);
     await expect(loading).toBeHidden();
     await expect(row).toBeVisible();
@@ -62,6 +63,7 @@ test('QUEUE-01 through QUEUE-07 queue stabilizes and refreshes on demand', async
 test('QUEUE delayed response does not overwrite the latest filter', async ({ page, signIn }) => {
   await signIn('REGISTRATION');
   await page.getByRole('navigation').getByRole('button', { name: /03-REG Pendaftaran/ }).click();
+  await page.getByRole('tab', { name: 'Antrean Poliklinik' }).click();
   const row = page.getByRole('cell', { name: queueNumber, exact: true });
   await expect(row).toBeVisible();
   const filter = page.getByRole('combobox', { name: 'Filter antrean berdasarkan poliklinik' });
@@ -81,7 +83,7 @@ test('QUEUE delayed response does not overwrite the latest filter', async ({ pag
     return route.fulfill({ response });
   });
   try {
-    await page.getByRole('button', { name: 'Muat Ulang Data' }).click();
+    await page.getByRole('button', { name: /^Muat ulang data$/i }).click();
     await ready;
     await filter.selectOption({ index: 1 });
     await expect(page.getByRole('heading', { name: `${filterLabel} (0)` })).toBeVisible();
