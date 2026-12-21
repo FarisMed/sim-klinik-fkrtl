@@ -14,9 +14,9 @@ async function authorization(request, role) {
 test('admin saves a profile and edits or deactivates an audited master entry', async ({ page, signIn, request }) => {
   await signIn('ADMIN');
   await nav(page).getByRole('button', { name: 'Master Pengaturan' }).click();
-  await expect(page.getByRole('navigation', { name: 'Kelompok master pengaturan' }).getByRole('button')).toHaveCount(6);
-  await page.getByLabel('Nama faskes', { exact: true }).fill('Klinik UAT Master');
-  await page.getByLabel('Alamat', { exact: true }).fill('Alamat sintetis');
+  await expect(page.getByRole('navigation', { name: 'Kelompok master pengaturan' }).locator('.master-group-toggle')).toHaveCount(6);
+  await page.getByLabel(/^Nama fasilitas kesehatan/).fill('Klinik UAT Master');
+  await page.getByLabel(/^Alamat fasilitas kesehatan/).fill('Alamat sintetis');
   await page.getByLabel('Kode PPK BPJS', { exact: true }).fill('PPK-SIM');
   await page.getByRole('button', { name: 'Simpan pengaturan' }).click();
   await expect(page.getByText('Pengaturan tersimpan.', { exact: true })).toBeVisible();
@@ -25,14 +25,17 @@ test('admin saves a profile and edits or deactivates an audited master entry', a
   const profile = await request.get(apiBase + '/master/print-profile', { headers });
   expect(await profile.json()).toEqual({ name: 'Klinik UAT Master', address: 'Alamat sintetis' });
 
-  await page.getByRole('button', { name: 'Klinis & Rekam Medis' }).click();
-  await page.getByLabel('Kode', { exact: true }).fill('UAT-DX');
-  await page.getByLabel('Nama', { exact: true }).fill('Diagnosis sintetis');
+  await page.getByRole('button', { name: 'Klinis dan Rekam Medis', exact: true }).click();
+  await page.getByRole('button', { name: 'Diagnosis (ICD-10)', exact: true }).click();
+  await page.getByRole('button', { name: 'Tambah data', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByLabel(/^Kode(?:\s*\*)?$/).fill('UAT-DX');
+  await page.getByRole('dialog').getByLabel(/^Nama(?:\s*\*)?$/).fill('Diagnosis sintetis');
   await page.getByLabel('Flag pemetaan BPJS', { exact: true }).fill('UAT');
   await page.getByRole('button', { name: 'Simpan pengaturan' }).click();
   await expect(page.getByRole('cell', { name: 'Diagnosis sintetis', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Ubah Diagnosis sintetis', exact: true }).click();
-  await page.getByLabel('Nama', { exact: true }).fill('Diagnosis sintetis diperbarui');
+  await page.getByRole('dialog').getByLabel(/^Nama(?:\s*\*)?$/).fill('Diagnosis sintetis diperbarui');
   await page.getByRole('checkbox', { name: 'Status Aktif', exact: true }).uncheck();
   await page.getByRole('button', { name: 'Simpan pengaturan' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Diagnosis sintetis diperbarui' })).toContainText('Nonaktif');
@@ -115,4 +118,32 @@ test('native unit, account, employee and medicine masters write to their domain 
   expect(drug.status()).toBe(201);
   const drugs = await request.get(apiBase + '/master/medicines?q=UAT-MASTER-OBAT', { headers });
   expect((await drugs.json())[0]).toMatchObject({ unitsPerPackage: 10, dphoCode: 'UAT-DPHO' });
+});
+
+test('master settings search, dialog cancellation and mobile layout preserve unsaved data', async ({ page, signIn }) => {
+  await signIn('ADMIN');
+  await nav(page).getByRole('button', { name: 'Master Pengaturan' }).click();
+  const profileName = page.getByLabel(/^Nama fasilitas kesehatan/);
+  await expect(profileName).toBeVisible();
+  const previous = await profileName.inputValue();
+  await profileName.fill('Perubahan UAT tidak disimpan');
+  page.once('dialog', dialog => dialog.dismiss());
+  await nav(page).getByRole('button', { name: 'Dasbor', exact: true }).click();
+  await expect(profileName).toHaveValue('Perubahan UAT tidak disimpan');
+  await page.getByLabel('Cari pengaturan').fill('diagnosis');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button', { name: 'Diagnosis (ICD-10)', exact: true }).click();
+  await expect(profileName).toHaveValue('Perubahan UAT tidak disimpan');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Batalkan', exact: true }).click();
+  await expect(profileName).toHaveValue(previous);
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.getByRole('button', { name: 'Diagnosis (ICD-10)', exact: true }).click();
+  const add = page.getByRole('button', { name: 'Tambah data', exact: true });
+  await add.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(add).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });

@@ -81,9 +81,18 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
   const activeTab = canAccess(roleCode, selectedTab) ? selectedTab : 'overview';
   const isAdminOverview = roleCode === 'ADMIN' && activeTab === 'overview';
   const [clinicalDirty,setClinicalDirty]=useState(false);
+  const [masterDirty, setMasterDirty] = useState(false);
+  const [masterBusy, setMasterBusy] = useState(false);
   function setActiveTab(tab: DashboardTab) {
     if(activeTab==='clinical'&&tab!=='clinical'&&clinicalDirty)return;
-    if (canAccess(roleCode, tab)) setSelectedTab(tab);
+    if (!canAccess(roleCode, tab)) return;
+    if (activeTab === 'master' && tab !== 'master') {
+      if (masterBusy) return;
+      if (masterDirty && !window.confirm('Perubahan pengaturan belum disimpan. Pindah modul dan batalkan perubahan?')) return;
+      setMasterDirty(false);
+      setMasterBusy(false);
+    }
+    setSelectedTab(tab);
   }
   const [copilotOpen, setCopilotOpen] = useState(false);
   const copilotDialog = useRef<HTMLDialogElement>(null);
@@ -151,6 +160,8 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
 
   async function handleLogout() {
     if(clinicalDirty&&!window.confirm('Draft klinis belum disimpan. Keluar dan buang perubahan?'))return;
+    if (activeTab === 'master' && masterBusy) return;
+    if (activeTab === 'master' && masterDirty && !window.confirm('Perubahan pengaturan belum disimpan. Keluar dan batalkan perubahan?')) return;
     setLoggingOut(true);
     setAuthError(null);
     try {
@@ -220,6 +231,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
 
         <main className="workspace-main">
           {activeTab==='clinical'&&clinicalDirty&&<p role="status">Selesaikan atau buang draft klinis sebelum berpindah modul.</p>}
+          {activeTab === 'master' && masterBusy && <p role="status">Tunggu hingga proses pengaturan selesai sebelum berpindah modul.</p>}
           {roleCode === 'ADMIN' ? <AdminHeader activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} fullName={fullName} copilotTrigger={copilotTrigger} copilotOpen={copilotOpen} openCopilot={openCopilot} loggingOut={loggingOut} logout={handleLogout} reload={refreshAll} loading={loading} /> : <header className="workspace-header">
             <div>
               {roleCode && <span className="workspace-session">Sesi tervalidasi: {roleCode}</span>}
@@ -367,7 +379,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
             <FinanceExportPanel token={token} />
           )}
 
-          {activeTab === 'master' && <MasterSettings token={token} onChange={refreshMasters} />}
+          {activeTab === 'master' && <MasterSettings token={token} onChange={refreshMasters} onDraftStateChange={setMasterDirty} onMutationStateChange={setMasterBusy} />}
 
           {activeTab === 'bi' && (
             <BiPanel

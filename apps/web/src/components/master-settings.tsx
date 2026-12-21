@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { clinicDateString } from '../lib/clinic-date';
 import { masterRequest, type Directory, type Field, type MasterRow, type MasterSchema } from '../lib/master-api';
 import { IntegrationReadiness } from './integration-readiness';
+import { Button } from './ui/button';
 import './master-settings.css';
 
 const groups = [
-  'Organisasi, SDM & Hak Akses', 'Unit Layanan & Fasilitas', 'Klinis & Rekam Medis',
-  'Farmasi, Alkes & Inventori', 'Tarif, Penjamin & Keuangan', 'Sistem & Bridging',
+  'Organisasi, SDM dan Hak Akses', 'Unit Layanan dan Fasilitas', 'Klinis dan Rekam Medis',
+  'Farmasi, Alkes dan Inventori', 'Tarif, Penjamin dan Keuangan', 'Sistem dan Integrasi',
 ];
 const nativeGroups = [
   [{ key: 'staff', label: 'SDM dan pegawai' }, { key: 'accounts', label: 'Akun dan peran' },
@@ -19,6 +20,20 @@ const nativeGroups = [
   [],
   [{ key: 'bridging', label: 'Status konfigurasi bridging' }],
 ];
+const groupIcons = ['♙', '▤', '✚', '▣', 'Rp', '↔'];
+const preferredEntries = [
+  ['profile', 'staff', 'accounts', 'assignments', 'practice', 'audit'],
+  ['units', 'rooms', 'beds', 'counters'],
+  ['diagnoses', 'procedures', 'examinations', 'referenceRanges', 'templates'],
+  ['medicines', 'signa', 'routes', 'suppliers'],
+  ['payers', 'paymentMethods', 'services', 'tariffs', 'packages'],
+  ['printers', 'bridging'],
+];
+const displayLabels: Record<string, string> = {
+  profile: 'Profil fasilitas kesehatan', units: 'Instalasi, poli, dan ruangan',
+  templates: 'Templat rekam medis dan edukasi', suppliers: 'Pemasok dan PBF',
+  bridging: 'Status konfigurasi integrasi',
+};
 const emptyDirectory: Directory = { units: [], users: [], refs: [] };
 const humanUnit: Record<string, string> = {
   POLYCLINIC: 'Poli Rawat Jalan', SUPPORT: 'Unit Penunjang', ADMIN: 'Administrasi', EMERGENCY: 'IGD',
@@ -47,7 +62,7 @@ function nativeForm(key: string, schema: MasterSchema): { title: string; fields:
       ] };
     case 'accounts':
       return { title: 'Akun dan peran', fields: [
-        field('username', 'Username', true, 128), field('fullName', 'Nama akun', true),
+        field('username', 'Nama pengguna', true, 128), field('fullName', 'Nama akun', true),
         options('roleCode', 'Peran SIM', schema.accountRoles), { key: 'password', label: 'Kata sandi baru', type: 'password', min: 16, max: 72 },
         { key: 'isDummy', label: 'Akun sintetis', type: 'checkbox', lockOnEdit: true },
       ] };
@@ -88,8 +103,8 @@ function FormField({ spec, value, directory, editing }: {
   const required = spec.required || (spec.type === 'password' && !editing);
   const disabled = editing && spec.lockOnEdit;
   return (
-    <label className="master-field">
-      <span>{spec.label}</span>
+    <label className={`master-field${spec.type === 'textarea' || spec.type === 'file' || spec.key === 'name' && spec.label === 'Nama fasilitas kesehatan' ? ' master-field-wide' : ''}`}>
+      <span>{spec.label}{required && <span className="master-required" aria-hidden="true"> *</span>}</span>
       {spec.ref ? (
         <select name={spec.key} required={required} defaultValue={defaultValue}>
           <option value="">Pilih</option>
@@ -108,7 +123,7 @@ function FormField({ spec, value, directory, editing }: {
         <textarea name={spec.key} required={required} defaultValue={defaultValue} maxLength={spec.max} rows={3} />
       ) : spec.type === 'file' ? (
         <><input name={spec.key} type="file" accept="image/png,image/jpeg" />
-          {defaultValue && <span className="master-helper">Logo sudah tersimpan. Unggah file untuk mengganti.</span>}</>
+          {defaultValue && <span className="master-helper">Logo sudah tersimpan. Unggah berkas untuk mengganti.</span>}</>
       ) : spec.type === 'checkbox' ? (
         <input name={spec.key} type="checkbox" defaultChecked={value === true} disabled={disabled} />
       ) : (
@@ -158,13 +173,14 @@ function toNativePayload(kind: string, data: Record<string, unknown>, editing: b
   return result;
 }
 
-function MasterEditor({ kind, schema, token, directory, onChange }: {
+function MasterEditor({ kind, schema, token, directory, onChange, onDirtyChange, onBusyChange }: {
   kind: string; schema: MasterSchema; token: string; directory: Directory; onChange: () => void;
+  onDirtyChange: (dirty: boolean) => void; onBusyChange: (busy: boolean) => void;
 }) {
   const catalog = schema.catalogs[kind];
   const native = catalog ? null : nativeForm(kind, schema);
   const definitions: Field[] = catalog
-    ? [...(catalog.single ? [] : [{ ...field('code', 'Kode', true, 64), lockOnEdit: true }]), field('name', catalog.single ? 'Nama faskes' : 'Nama', true), ...catalog.fields]
+    ? [...(catalog.single ? [] : [{ ...field('code', 'Kode', true, 64), lockOnEdit: true }]), field('name', catalog.single ? 'Nama fasilitas kesehatan' : 'Nama', true), ...catalog.fields.map(spec => kind === 'profile' && spec.key === 'address' ? { ...spec, label: 'Alamat fasilitas kesehatan' } : spec)]
     : native!.fields;
   const [rows, setRows] = useState<MasterRow[]>([]);
   const [current, setCurrent] = useState<MasterRow | null>(null);
@@ -179,6 +195,23 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const inFlight = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [listError, setListError] = useState('');
+  const title = displayLabels[kind] ?? catalog?.label ?? native!.title;
+  const single = Boolean(catalog?.single);
+  const changeDirty = (next: boolean) => { setDirty(next); onDirtyChange(next); };
+  useEffect(() => {
+    onBusyChange(working);
+    return () => onBusyChange(false);
+  }, [working, onBusyChange]);
+  useEffect(() => {
+    if (editorOpen && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!editorOpen && dialog.current?.open) dialog.current.close();
+  }, [editorOpen]);
   const listing = catalog ? '/master/catalogs/' + kind : route(kind);
   const isStaff = kind === 'staff';
   const isAccount = kind === 'accounts';
@@ -192,6 +225,7 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
+    setListError('');
     const parameters = new URLSearchParams();
     if (withQuery) parameters.set('q', search);
     if (catalog) parameters.set('page', String(page));
@@ -204,8 +238,8 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
       const result = Array.isArray(data) ? data : data.rows;
       setRows(result);
       setTotal(Array.isArray(data) ? data.length : data.total);
-      if (catalog?.single) setCurrent(result[0] ?? null);
-    }).catch((failure) => { if (!abort.signal.aborted) setError(message(failure)); })
+      if (catalog?.single) { setCurrent(result[0] ?? null); setFormKey((key) => key + 1); }
+    }).catch((failure) => { if (!abort.signal.aborted) setListError(message(failure)); })
       .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
   }, [catalog, directory, isAccount, isUnit, listing, page, search, token, version, withQuery]);
@@ -215,13 +249,38 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
     setError('');
     setFeedback('');
     setFormKey((key) => key + 1);
+    changeDirty(false);
   }
 
-  async function selectRow(row: MasterRow) {
-    if (!isStaff) { edit(row); return; }
+  function startCreate(button: HTMLButtonElement) {
+    trigger.current = button;
+    edit(null);
+    setEditorOpen(true);
+  }
+
+  function cancelEditor() {
+    if (working) return;
+    if (dirty && !window.confirm('Perubahan belum disimpan. Batalkan perubahan?')) return;
+    changeDirty(false);
+    setError('');
+    setEditorOpen(false);
+  }
+
+  function cancelProfile() {
+    if (working) return;
+    if (dirty && !window.confirm('Perubahan belum disimpan. Batalkan perubahan?')) return;
+    setFormKey((key) => key + 1);
+    changeDirty(false);
+    setError('');
+    setFeedback('');
+  }
+
+  async function selectRow(row: MasterRow, button: HTMLButtonElement) {
+    trigger.current = button;
+    if (!isStaff) { edit(row); setEditorOpen(true); return; }
     setWorking(true);
     setError('');
-    try { edit(await masterRequest<MasterRow>(token, '/master/staff/' + row.id)); }
+    try { edit(await masterRequest<MasterRow>(token, '/master/staff/' + row.id)); setEditorOpen(true); }
     catch (failure) { setError(message(failure)); }
     finally { setWorking(false); }
   }
@@ -246,6 +305,7 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
       const result = await masterRequest<MasterRow>(token, endpoint + (current ? '/' + current.id : ''),
         current ? 'PATCH' : 'POST', payload);
       edit(result);
+      setEditorOpen(false);
       setFeedback('Pengaturan tersimpan.');
       reload((count) => count + 1);
       onChange();
@@ -253,61 +313,120 @@ function MasterEditor({ kind, schema, token, directory, onChange }: {
     finally { inFlight.current = false; setWorking(false); }
   }
 
+  const visibleRows = withQuery || !search ? rows : rows.filter(row => [row.code, row.username, row.profession, row.name, row.fullName]
+    .some(value => String(value ?? '').toLocaleLowerCase('id').includes(search.toLocaleLowerCase('id'))));
+  const renderFields = (fields: Field[]) => fields.map((spec) => (
+    <FormField key={spec.key} spec={kind === 'practice' && spec.key === 'unitId' ? { ...spec, ref: 'polyclinics' } : spec}
+      value={value[spec.key]} directory={directory} editing={Boolean(current)} />
+  ));
+  const formActions = (cancel: () => void) => <div className="master-form-footer">
+    <small><span className="master-required">*</span> Wajib diisi{dirty && ' · Perubahan belum disimpan'}</small>
+    <div className="master-row">
+      <button type="button" disabled={working} onClick={cancel}>Batalkan</button>
+      <Button type="submit" disabled={working} className="master-primary">{working ? 'Menyimpan…' : 'Simpan pengaturan'}</Button>
+    </div>
+  </div>;
+  const loadStatus = loading ? <p role="status" className="master-panel-note">Memuat data…</p> : listError ? (
+    <div role="alert" className="master-error master-panel-note">{listError} <button type="button" onClick={() => reload(v => v + 1)}>Coba lagi</button></div>
+  ) : null;
+  const resultStatus = <>{error && <p role="alert" className="master-error master-panel-note">{error}</p>}{feedback && <p role="status" className="master-success">{feedback}</p>}</>;
+
+  if (single) return (
+    <>
+      <section className="master-section master-profile">
+        <div className="master-panel-heading"><div><h2>Profil Fasilitas Kesehatan</h2><p>Identitas resmi klinik dan pemetaan fasilitas ke layanan eksternal.</p></div></div>
+        {loadStatus}
+        {!loading && !listError && <form key={formKey} onSubmit={save} onChange={() => changeDirty(true)}>
+          <fieldset disabled={working} className="master-fieldset">
+            <div className="master-form-section">
+              <div className="master-section-title"><span aria-hidden="true" className="master-symbol">⌂</span><div><h3>Identitas Klinik</h3><p>Identitas yang digunakan pada dokumen dan tampilan aplikasi.</p></div></div>
+              <div className="master-grid">{renderFields(definitions.filter(spec => ['name', 'address'].includes(spec.key)))}</div>
+            </div>
+            <div className="master-form-section">
+              <div className="master-section-title"><span aria-hidden="true" className="master-symbol">↔</span><div><h3>Identitas Integrasi</h3><p>Kode pemetaan fasilitas untuk BPJS dan SATUSEHAT.</p></div></div>
+              <div className="master-grid">{renderFields(definitions.filter(spec => !['name', 'address', 'logo'].includes(spec.key)))}</div>
+            </div>
+            <div className="master-form-section">
+              <div className="master-section-title"><span aria-hidden="true" className="master-symbol">▧</span><div><h3>Logo Klinik</h3><p>Digunakan untuk identitas pada dokumen cetak. PNG atau JPEG, maksimal 64 KB.</p></div></div>
+              <div className="master-logo-area">
+                <div className="master-logo-preview">{typeof value.logo === 'string' && /^data:image\/(png|jpeg);base64,/i.test(value.logo)
+                  ? <img src={value.logo} alt="Logo klinik tersimpan" /> : <span aria-hidden="true" className="master-logo-mark">+</span>}</div>
+                <div>{renderFields(definitions.filter(spec => spec.key === 'logo'))}</div>
+              </div>
+            </div>
+          </fieldset>
+          {resultStatus}
+          {formActions(cancelProfile)}
+        </form>}
+      </section>
+      <aside className="master-info"><span className="master-symbol" aria-hidden="true">ⓘ</span><div><strong>Konfigurasi layanan eksternal</strong><p>Identitas fasilitas bukan kredensial akses. Kredensial dan URL integrasi tetap dikelola oleh tim IT melalui konfigurasi server.</p></div></aside>
+    </>
+  );
+
   return (
-    <section className="master-section">
-      <h3>{catalog?.label ?? native!.title}</h3>
-      {catalog?.description && <p className="master-helper">{catalog.description}</p>}
+    <section className="master-section master-records">
+      <div className="master-panel-heading"><div><h2 ref={listHeading} tabIndex={-1}>{title}</h2><p>{catalog?.description ?? 'Kelola daftar data induk dan status penggunaannya.'}</p></div>
+        <button type="button" className="master-primary" disabled={working || loading || Boolean(listError)} onClick={event => startCreate(event.currentTarget)}><span aria-hidden="true">＋ </span>Tambah data</button>
+      </div>
       {['diagnoses', 'procedures', 'examinations', 'referenceRanges', 'templates', 'signa', 'routes', 'tariffs', 'packages', 'paymentMethods'].includes(kind) &&
-        <p className="master-helper">Data master ini tersimpan sebagai referensi. Modul transaksi perlu memakai katalog ini untuk menerapkannya.</p>}
-      {isAccount && <p className="master-helper">Akun administrator dikelola lewat provisioning. Peran SIM tersedia sesuai kewenangan sistem.</p>}
-      {error && <p role="alert" className="master-error">{error}</p>}
-      {feedback && <p role="status">{feedback}</p>}
-      {withQuery && (
-        <form className="master-row" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); setPage(1); }}>
-          <label>Cari kode atau nama <input value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} /></label>
+        <p className="master-helper master-panel-note">Data master ini tersimpan sebagai referensi. Modul transaksi perlu memakai katalog ini untuk menerapkannya.</p>}
+      {isAccount && <p className="master-helper master-panel-note">Akun administrator dikelola melalui provisioning. Peran SIM tersedia sesuai kewenangan sistem.</p>}
+      {!editorOpen && resultStatus}
+      <form className="master-row master-list-tools" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); setPage(1); }}>
+          <label className="master-field">Cari kode atau nama <input value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} /></label>
           <button type="submit">Cari</button>
         </form>
-      )}
-      {loading && <p role="status">Memuat data…</p>}
-      {!catalog?.single && !loading && (
+      {loadStatus}
+      {!loading && !listError && (
         <>
-          {rows.length ? <div className="master-table"><table>
-            <thead><tr><th scope="col">{isAccount ? 'Username' : 'Kode'}</th><th scope="col">Nama</th><th scope="col">Status</th><th scope="col">Tindakan</th></tr></thead>
-            <tbody>{rows.map((row) => (
+          {visibleRows.length ? <div className="master-table"><table>
+            <thead><tr><th scope="col">{isAccount ? 'Nama pengguna' : isStaff ? 'Profesi' : 'Kode'}</th><th scope="col">Nama</th><th scope="col">Status</th><th scope="col">Tindakan</th></tr></thead>
+            <tbody>{visibleRows.map((row) => (
               <tr key={row.id}>
                 <td>{String(row.code ?? row.username ?? row.profession ?? '—')}</td>
-                <td>{String(row.name ?? row.fullName ?? '')}</td><td>{row.isActive ? 'Aktif' : 'Nonaktif'}</td>
+                <td>{String(row.name ?? row.fullName ?? '')}</td><td><span className={`master-badge${row.isActive ? '' : ' master-badge-off'}`}>{row.isActive ? 'Aktif' : 'Nonaktif'}</span></td>
                 <td>{isAccount && (row.role as { code: string }).code === 'ADMIN' ? 'Provisioning' :
-                  <button type="button" disabled={working} onClick={() => void selectRow(row)} aria-label={'Ubah ' + String(row.name ?? row.fullName)}>Ubah</button>}</td>
+                  <button type="button" className="master-edit" disabled={working} onClick={(event) => void selectRow(row, event.currentTarget)} aria-label={'Ubah ' + String(row.name ?? row.fullName)}>Ubah</button>}</td>
               </tr>
             ))}</tbody>
-          </table></div> : <p>Belum ada data yang cocok.</p>}
-          {catalog && total > 50 && <div className="master-row">
-            <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Sebelumnya</button>
-            <span>Halaman {page} dari {Math.ceil(total / 50)}</span>
-            <button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Berikutnya</button>
-          </div>}
-          {isMedicines && total === 100 && <p className="master-helper">100 hasil pertama ditampilkan. Gunakan pencarian untuk menemukan item lain.</p>}
-          {current && <button type="button" disabled={working} onClick={() => edit(null)}>Tambah baru</button>}
+          </table></div> : <div className="master-empty"><strong>Belum ada data yang cocok.</strong><p>Gunakan pencarian atau Tambah data untuk mengelola katalog.</p></div>}
+          <div className="master-table-footer">
+            <span>{visibleRows.length} dari {total} data ditampilkan</span>
+            {catalog && total > 50 && <div className="master-row">
+              <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Sebelumnya</button>
+              <span>Halaman {page} dari {Math.ceil(total / 50)}</span>
+              <button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Berikutnya</button>
+            </div>}
+          </div>
+          {isMedicines && total === 100 && <p className="master-helper master-panel-note">100 hasil pertama ditampilkan. Gunakan pencarian untuk menemukan item lain.</p>}
         </>
       )}
-      {!loading && <form key={formKey} className="master-grid" onSubmit={save}>
-        <h4>{current ? 'Ubah data' : 'Tambah data'}</h4>
-        {definitions.map((spec) => (
-          <FormField key={spec.key} spec={kind === 'practice' && spec.key === 'unitId' ? { ...spec, ref: 'polyclinics' } : spec}
-            value={value[spec.key]} directory={directory} editing={Boolean(current)} />
-        ))}
-        {current && !catalog?.single && (
-          <label className="master-field">Status
-            <span><input type="checkbox" name="isActive" defaultChecked={current.isActive} /> Aktif</span>
-          </label>
-        )}
-        <div className="master-row">
-          <button type="submit" disabled={working} className="master-primary">{working ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
-        </div>
-      </form>}
-      {kind === 'practice' && current?.isActive && <SessionPublisher token={token} id={current.id} onChange={onChange} />}
-      {isStaff && <p className="master-helper">NIK ditampilkan pada formulir admin saat data petugas dipilih.</p>}
+      <dialog ref={dialog} className="master-editor-dialog" aria-labelledby="master-editor-title"
+        onCancel={event => { event.preventDefault(); cancelEditor(); }}
+        onClose={() => {
+          setEditorOpen(false);
+          if (trigger.current?.isConnected && !trigger.current.disabled) trigger.current.focus();
+          else listHeading.current?.focus();
+        }}>
+        {editorOpen && <>
+          <div className="master-dialog-heading"><h2 id="master-editor-title">{current ? 'Ubah data' : 'Tambah data'} — {title}</h2><button type="button" disabled={working} aria-label="Tutup formulir" onClick={cancelEditor}>×</button></div>
+          <form key={formKey} onSubmit={save} onChange={() => changeDirty(true)}>
+            <fieldset disabled={working} className="master-fieldset master-dialog-fields">
+              <div className="master-grid">
+                {renderFields(definitions)}
+                {current && <label className="master-field">Status
+                  <span><input type="checkbox" name="isActive" defaultChecked={current.isActive} /> Aktif</span>
+                </label>}
+              </div>
+            </fieldset>
+            {error && <p role="alert" className="master-error master-panel-note">{error}</p>}
+            {formActions(cancelEditor)}
+          </form>
+          {kind === 'practice' && current?.isActive && !dirty && <div className="master-form-section"><h3>Buat sesi dari {String(current.name ?? 'jadwal')}</h3><SessionPublisher token={token} id={current.id} onChange={onChange} /></div>}
+        </>}
+      </dialog>
+      {!editorOpen && kind === 'practice' && current?.isActive && <div className="master-form-section"><h3>Buat sesi dari {String(current.name ?? 'jadwal')}</h3><SessionPublisher token={token} id={current.id} onChange={onChange} /></div>}
+      {isStaff && <p className="master-helper master-panel-note">NIK ditampilkan pada formulir admin saat data petugas dipilih.</p>}
     </section>
   );
 }
@@ -429,10 +548,18 @@ function MasterAudit({ token }: { token: string }) {
   </section>;
 }
 
-export function MasterSettings({ token, onChange }: { token: string; onChange: () => void }) {
+export function MasterSettings({ token, onChange, onDraftStateChange, onMutationStateChange }: {
+  token: string; onChange: () => void; onDraftStateChange?: (dirty: boolean) => void; onMutationStateChange?: (busy: boolean) => void;
+}) {
   const [schema, setSchema] = useState<MasterSchema | null>(null);
   const [directory, setDirectory] = useState(emptyDirectory);
-  const [active, setActive] = useState(0);
+  const [expanded, setExpanded] = useState<number[]>([0]);
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const workRef = useRef<HTMLDivElement>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { onDraftStateChange?.(dirty); }, [dirty, onDraftStateChange]);
+  useEffect(() => { onMutationStateChange?.(busy); }, [busy, onMutationStateChange]);
   const [selected, setSelected] = useState('profile');
   const [version, reload] = useState(0);
   const [error, setError] = useState('');
@@ -449,36 +576,70 @@ export function MasterSettings({ token, onChange }: { token: string; onChange: (
   }, [token, version]);
   const entries = (group: number) => [
     ...Object.entries(schema?.catalogs ?? {}).filter(([, catalog]) => catalog.group === group)
-      .map(([key, catalog]) => ({ key, label: catalog.label })),
-    ...nativeGroups[group],
-  ];
+      .map(([key, catalog]) => ({ key, label: displayLabels[key] ?? catalog.label })),
+    ...nativeGroups[group].map(entry => ({ ...entry, label: displayLabels[entry.key] ?? entry.label })),
+  ].sort((a, b) => {
+    const rank = (key: string) => {
+      const index = preferredEntries[group].indexOf(key);
+      return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return rank(a.key) - rank(b.key);
+  });
+
+  const query = settingsQuery.trim().toLocaleLowerCase('id');
+  const matches = groups.map((group, index) => entries(index).filter(entry =>
+    !query || group.toLocaleLowerCase('id').includes(query) || entry.label.toLocaleLowerCase('id').includes(query)));
+  function choose(key: string, group: number) {
+    if (key === selected || busy) return;
+    if (dirty && !window.confirm('Perubahan belum disimpan. Pindah bagian dan batalkan perubahan?')) return;
+    setDirty(false);
+    setSelected(key);
+    setExpanded(old => old.includes(group) ? old : [...old, group]);
+    if (window.matchMedia('(max-width: 1000px)').matches) window.requestAnimationFrame(() => workRef.current?.scrollIntoView({ block: 'start' }));
+  }
+
   return (
     <div className="master-settings">
+      <div className="master-page-heading"><h1>Master Pengaturan</h1><p>Kelola data induk, konfigurasi layanan, dan pengaturan operasional klinik.</p></div>
       {error && <p role="alert" className="master-error">{error} <button type="button" onClick={changed}>Coba lagi</button></p>}
       {!schema && !error && <p role="status">Memuat Master Pengaturan…</p>}
       {schema && (
-        <>
-          <nav aria-label="Kelompok master pengaturan" className="master-groups">
-            {groups.map((group, index) => (
-              <button key={group} type="button" aria-pressed={index === active} onClick={() => {
-                setActive(index); setSelected(entries(index)[0].key);
-              }}>{group}</button>
-            ))}
-          </nav>
-          <label className="master-field">Bagian pengaturan
-            <select value={selected} onChange={(event) => setSelected(event.target.value)}>
-              {entries(active).map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
-            </select>
-          </label>
-          {selected === 'assignments' ? <Assignments token={token} directory={directory} /> :
-            selected === 'audit' ? <MasterAudit token={token} /> :
-            selected === 'bridging' ? <div className="master-section">
-              <p>Kredensial, URL, dan profil lingkungan dimasukkan oleh tim IT pada konfigurasi server.</p>
-              <IntegrationReadiness token={token} provider="BPJS" />
-              <IntegrationReadiness token={token} provider="SATUSEHAT" />
-            </div> :
-            <MasterEditor key={selected} kind={selected} schema={schema} token={token} directory={directory} onChange={changed} />}
-        </>
+        <div className="master-layout">
+          <aside className="master-navigation">
+            <h2>Pengaturan klinik</h2>
+            <label className="master-navigation-search"><span aria-hidden="true">⌕</span><input value={settingsQuery} onChange={event => setSettingsQuery(event.target.value)} aria-label="Cari pengaturan" placeholder="Cari pengaturan…" /></label>
+            <nav aria-label="Kelompok master pengaturan" className="master-groups">
+              {groups.map((group, index) => {
+                const items = matches[index];
+                if (!items.length) return null;
+                const open = Boolean(query) || expanded.includes(index);
+                const isActive = entries(index).some(entry => entry.key === selected);
+                return <div className={`master-category${isActive ? ' master-category-active' : ''}`} key={group}>
+                  <button className="master-group-toggle" type="button" aria-expanded={open} aria-controls={`master-group-${index}`}
+                    disabled={Boolean(query)} onClick={() => setExpanded(old => old.includes(index) ? old.filter(item => item !== index) : [...old, index])}>
+                    <span className="master-symbol" aria-hidden="true">{groupIcons[index]}</span><span>{group}</span><span aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+                  </button>
+                  <div className="master-subgroups" id={`master-group-${index}`} hidden={!open}>
+                    {items.map(entry => <button type="button" key={entry.key} aria-current={selected === entry.key ? 'page' : undefined}
+                      disabled={busy} onClick={() => choose(entry.key, index)}>{entry.label}</button>)}
+                  </div>
+                </div>;
+              })}
+              {matches.every(items => !items.length) && <p className="master-helper">Tidak ada pengaturan yang cocok.</p>}
+            </nav>
+          </aside>
+          <div className="master-work" ref={workRef}>
+            {selected === 'assignments' ? <Assignments token={token} directory={directory} /> :
+              selected === 'audit' ? <MasterAudit token={token} /> :
+              selected === 'bridging' ? <div className="master-section master-special">
+                <h2>Status konfigurasi integrasi</h2>
+                <p className="master-helper">Kredensial, URL, dan profil lingkungan dimasukkan oleh tim IT pada konfigurasi server.</p>
+                <IntegrationReadiness token={token} provider="BPJS" />
+                <IntegrationReadiness token={token} provider="SATUSEHAT" />
+              </div> :
+              <MasterEditor key={selected} kind={selected} schema={schema} token={token} directory={directory} onChange={changed} onDirtyChange={setDirty} onBusyChange={setBusy} />}
+          </div>
+        </div>
       )}
     </div>
   );
