@@ -2,6 +2,10 @@
 
 Status: design approved by owner, 2026-12-07; implementation staged, not approved for merge or deployment.
 
+## Official visual reference
+
+The owner-approved login page is the official visual baseline for subsequent modernization. See [FarisMed Design System](farismed-design-system.md). This visual reference does not supersede the scope, authorization, safety, or acceptance requirements below.
+
 ## Scope
 Faris Intelligence: navy/medical teal enterprise workspace, responsive navigation, central operational area and collapsible contextual Copilot. Existing Next.js/NestJS/Prisma/PostgreSQL runtime remains authoritative. No backend, database, API, RBAC or integration changes in Phase 2A.
 
