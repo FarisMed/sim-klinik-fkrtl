@@ -1,0 +1,273 @@
+/* Hybrid CSS: preserve legacy application styles. */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+
+    /* FarisMed semantic utilities */
+    --color-primary-hover: var(--farismed-primary-hover);
+    --color-info: var(--farismed-info);
+    --color-success: var(--farismed-success);
+    --color-warning: var(--farismed-warning);
+
+    --text-fm-body: var(--farismed-text-body);
+    --text-fm-small: var(--farismed-text-small);
+    --text-fm-caption: var(--farismed-text-caption);
+    --text-fm-h3: var(--farismed-text-h3);
+
+    --spacing-control-sm: var(--farismed-control-sm);
+    --spacing-control-md: var(--farismed-control-md);
+    --spacing-control-lg: var(--farismed-control-lg);
+    --spacing-table-row: var(--farismed-table-row);
+
+    --color-clinical-draft: var(--clinical-draft);
+    --color-clinical-draft-bg: var(--clinical-draft-bg);
+    --color-clinical-saved: var(--clinical-saved);
+    --color-clinical-saved-bg: var(--clinical-saved-bg);
+    --color-clinical-signed: var(--clinical-signed);
+    --color-clinical-signed-bg: var(--clinical-signed-bg);
+    --color-clinical-amended: var(--clinical-amended);
+    --color-clinical-amended-bg: var(--clinical-amended-bg);
+    --color-clinical-locked: var(--clinical-locked);
+    --color-clinical-locked-bg: var(--clinical-locked-bg);
+    --color-clinical-allergy: var(--clinical-allergy);
+    --color-clinical-allergy-bg: var(--clinical-allergy-bg);
+    --color-clinical-unknown: var(--clinical-unknown);
+    --color-clinical-unknown-bg: var(--clinical-unknown-bg);
+    --color-clinical-pending: var(--clinical-pending);
+    --color-clinical-pending-bg: var(--clinical-pending-bg);
+    --color-clinical-error: var(--clinical-error);
+    --color-clinical-error-bg: var(--clinical-error-bg);
+
+    --font-heading: var(--farismed-font-sans);
+    --font-sans: var(--farismed-font-sans);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: var(--farismed-radius-sm);
+    --radius-md: var(--farismed-radius-md);
+    --radius-lg: var(--farismed-radius-lg);
+    --radius-xl: var(--farismed-radius-xl);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --farismed-font-sans: system-ui, sans-serif;
+    --background: #F3F7F6;
+    --foreground: #152B2B;
+    --card: #FFFFFF;
+    --card-foreground: #152B2B;
+    --popover: #FFFFFF;
+    --popover-foreground: #152B2B;
+    --primary: #11665C;
+    --primary-foreground: #FFFFFF;
+    --secondary: #E8F4F0;
+    --secondary-foreground: #152B2B;
+    --muted: #F1F5F4;
+    --muted-foreground: #516564;
+    --accent: #E8F4F0;
+    --accent-foreground: #11665C;
+    --destructive: #DC2626;
+    --border: #DAE5E2;
+    --input: #829794;
+    --ring: #087C70;
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.5rem;
+    --sidebar: #FFFFFF;
+    --sidebar-foreground: #152B2B;
+    --sidebar-primary: #11665C;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-accent: #E8F4F0;
+    --sidebar-accent-foreground: #11665C;
+    --sidebar-border: #DAE5E2;
+    --sidebar-ring: #087C70;
+
+    /* FarisMed semantic colors */
+    --farismed-primary-hover: #0D5149;
+    --farismed-info: #2563EB;
+    --farismed-success: #15803D;
+    --farismed-warning: #B45309;
+
+    /* Clinical presentation tokens */
+    --clinical-draft: #92400E;
+    --clinical-draft-bg: #FEF3C7;
+
+    --clinical-saved: #1D4ED8;
+    --clinical-saved-bg: #DBEAFE;
+
+    --clinical-signed: #166534;
+    --clinical-signed-bg: #DCFCE7;
+
+    --clinical-amended: #7E22CE;
+    --clinical-amended-bg: #F3E8FF;
+
+    --clinical-locked: #475569;
+    --clinical-locked-bg: #E2E8F0;
+
+    --clinical-allergy: #B91C1C;
+    --clinical-allergy-bg: #FEE2E2;
+
+    --clinical-unknown: #475569;
+    --clinical-unknown-bg: #F1F5F9;
+
+    --clinical-pending: #92400E;
+    --clinical-pending-bg: #FEF3C7;
+
+    --clinical-error: #B91C1C;
+    --clinical-error-bg: #FEE2E2;
+
+    /* Typography */
+    --farismed-text-display: 1.75rem;
+    --farismed-text-h1: 1.5rem;
+    --farismed-text-h2: 1.25rem;
+    --farismed-text-h3: 1rem;
+    --farismed-text-body: 0.875rem;
+    --farismed-text-small: 0.75rem;
+    --farismed-text-caption: 0.6875rem;
+
+    --farismed-weight-normal: 400;
+    --farismed-weight-medium: 500;
+    --farismed-weight-semibold: 600;
+    --farismed-weight-bold: 700;
+
+    /* Spacing */
+    --farismed-space-xs: 0.25rem;
+    --farismed-space-sm: 0.5rem;
+    --farismed-space-md: 0.75rem;
+    --farismed-space-lg: 1rem;
+    --farismed-space-xl: 1.5rem;
+    --farismed-space-2xl: 2rem;
+
+    /* Border radius */
+    --farismed-radius-sm: 0.25rem;
+    --farismed-radius-md: 0.375rem;
+    --farismed-radius-lg: 0.5rem;
+    --farismed-radius-xl: 0.75rem;
+
+    /* Component dimensions */
+    --farismed-control-sm: 2rem;
+    --farismed-control-md: 2.25rem;
+    --farismed-control-lg: 2.75rem;
+    --farismed-table-row: 2.5rem;
+
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* Controlled base styles for shared UI components. */
+@layer base {
+
+  :where(
+    [data-slot="button"],
+    [data-slot="card"],
+    [data-slot^="card-"],
+    [data-slot="tabs"],
+    [data-slot^="tabs-"],
+    [data-slot="table"],
+    [data-slot^="table-"],
+    .group\/badge
+  ) {
+    box-sizing: border-box;
+    border: 0 solid var(--border);
+    outline-color: var(--ring);
+  }
+
+  :where(
+    [data-slot="button"],
+    [data-slot="tabs-trigger"]
+  ) {
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    appearance: none;
+  }
+
+  :where([data-slot="table"]) {
+    border-collapse: collapse;
+    border-spacing: 0;
+    text-indent: 0;
+  }
+
+  :where([data-slot="table-head"]) {
+    font-weight: inherit;
+  }
+}
+
+/* Preserve mounted but inactive clinical panels. */
+[hidden]:where(:not([hidden="until-found"])) {
+  display: none !important;
+}

@@ -1,13 +1,13 @@
 .clinical-workspace {
-  --navy: #152b2b;
-  --teal: #11665c;
-  --muted: #516564;
-  --line: #dae5e2;
-  --surface: #fff;
+  --workspace-navy: #152b2b;
+  --workspace-teal: #11665c;
+  --workspace-muted: #516564;
+  --workspace-line: #dae5e2;
+  --workspace-surface: #fff;
   min-height: 100vh;
   padding: clamp(12px, 2.25vw, 32px);
   background: #f3f7f6;
-  color: var(--navy);
+  color: var(--workspace-navy);
   font: 14px/1.5 system-ui, sans-serif;
 }
 
@@ -28,9 +28,9 @@
 .workspace-sidebar {
   min-width: 0;
   padding: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--workspace-line);
   border-radius: 18px;
-  background: var(--surface);
+  background: var(--workspace-surface);
 }
 
 .workspace-brand {
@@ -38,7 +38,7 @@
   align-items: center;
   gap: 11px;
   padding: 8px 6px 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--workspace-line);
 }
 
 .workspace-brand-mark {
@@ -48,13 +48,13 @@
   height: 36px;
   place-items: center;
   border-radius: 10px;
-  background: var(--teal);
+  background: var(--workspace-teal);
   color: white;
   font-size: 23px;
   line-height: 1;
 }
 
-.workspace-brand p { margin: 0 0 2px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.workspace-brand p { margin: 0 0 2px; color: var(--workspace-muted); font-size: 11px; font-weight: 650; }
 .workspace-brand h1 { margin: 0; font-size: 14px; line-height: 1.3; }
 .workspace-sidebar nav { display: grid; gap: 4px; padding-top: 12px; }
 
@@ -68,7 +68,7 @@
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: var(--navy);
+  color: var(--workspace-navy);
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -81,7 +81,7 @@
   color: #0b5149;
 }
 .workspace-nav-label { font-size: 13px; font-weight: 650; line-height: 1.35; }
-.workspace-nav-detail { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.workspace-nav-detail { color: var(--workspace-muted); font-size: 11px; line-height: 1.35; }
 
 .workspace-header {
   display: flex;
@@ -135,7 +135,7 @@
 .workspace-overview { display: grid; gap: 28px; }
 .workspace-section-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 12px; }
 .workspace-section-heading h3 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.015em; }
-.workspace-status { margin: 0; color: var(--muted); font-size: 12px; }
+.workspace-status { margin: 0; color: var(--workspace-muted); font-size: 12px; }
 .workspace-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -150,12 +150,12 @@
   gap: 7px;
   min-width: 0;
   padding: 15px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--workspace-line);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--workspace-surface);
   overflow-wrap: anywhere;
 }
-.workspace-kpi dt { color: var(--muted); font-size: 13px; font-weight: 600; }
+.workspace-kpi dt { color: var(--workspace-muted); font-size: 13px; font-weight: 600; }
 .workspace-kpi dd { margin: 0; font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
 
 .workspace-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -166,10 +166,10 @@
   gap: 12px;
   min-width: 0;
   padding: 15px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--workspace-line);
   border-radius: 12px;
-  background: var(--surface);
-  color: var(--navy);
+  background: var(--workspace-surface);
+  color: var(--workspace-navy);
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -177,8 +177,8 @@
 
 .workspace-shortcuts button:hover { border-color: #81b8ac; background: #f9fdfc; }
 .workspace-shortcuts strong { display: block; font-size: 14px; font-weight: 700; }
-.workspace-shortcuts small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
-.workspace-shortcut-arrow { flex: none; color: var(--teal); font-size: 19px; }
+.workspace-shortcuts small { display: block; margin-top: 3px; color: var(--workspace-muted); font-size: 12px; }
+.workspace-shortcut-arrow { flex: none; color: var(--workspace-teal); font-size: 19px; }
 .clinical-workspace :focus-visible { outline: 3px solid #087c70; outline-offset: 3px; }
 .clinical-workspace .workspace-header :focus-visible { outline-color: #b9eee1; }
 
@@ -200,9 +200,9 @@
 .workspace-copilot { position:fixed; inset:0 0 0 auto; margin:0; width:min(380px,100%); max-width:100%; height:100%; max-height:100%; padding:24px; border:0; background:white; color:#172b3a; overflow:auto; overflow-wrap:anywhere; }
 .workspace-copilot:not([open]) { display:none; }
 .workspace-copilot::backdrop { background:rgba(16,44,66,.42); }
-.workspace-copilot h2 { color:var(--navy); font-size:20px; margin:0 0 12px; }
+.workspace-copilot h2 { color:var(--workspace-navy); font-size:20px; margin:0 0 12px; }
 .workspace-copilot p { color:#475569; margin:0 0 14px; }
-.workspace-copilot button { background:white; color:var(--navy); border:1px solid #cbd5e1; border-radius:7px; padding:10px 14px; min-height:44px; font:inherit; cursor:pointer; }
+.workspace-copilot button { background:white; color:var(--workspace-navy); border:1px solid #cbd5e1; border-radius:7px; padding:10px 14px; min-height:44px; font:inherit; cursor:pointer; }
 @media(max-width:760px) {
   .workspace-copilot { inset:auto 0 0; width:100%; height:auto; max-height:85dvh; border-radius:16px 16px 0 0; padding:20px 20px calc(20px + env(safe-area-inset-bottom)); }
 }
@@ -240,3 +240,292 @@
 .emr-profile-panel :is(input,textarea,select,button){scroll-margin-top:180px}
 @media(min-width:768px){.emr-profile-header{position:sticky;top:0;z-index:30}.emr-banner-details[open]{max-height:30vh;overflow:auto}}
 @media(max-width:767px){.emr-profile-header{position:static}.emr-overview{grid-template-columns:1fr}.emr-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.emr-banner-main{gap:6px}.emr-visit{width:100%}.emr-profile-panel{padding:10px!important}.emr-tabs button{flex:1 1 45%}}
+
+
+/* ========================================
+   FARISMED PATIENT BANNER - UI-SETUP-08C
+   ======================================== */
+
+.fm-patient-banner {
+  min-width: 0;
+  margin: 0;
+  padding: var(--farismed-space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--farismed-radius-xl);
+  background: var(--card);
+  color: var(--card-foreground);
+  font-family: var(--farismed-font-sans);
+  font-size: var(--farismed-text-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.fm-patient-banner-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--farismed-space-md);
+}
+
+.fm-patient-identity {
+  display: flex;
+  flex: 1 1 260px;
+  min-width: 0;
+  align-items: center;
+  gap: var(--farismed-space-md);
+}
+
+.fm-patient-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: var(--farismed-weight-bold);
+  font-size: var(--farismed-text-h3);
+}
+
+.fm-patient-identity-text {
+  min-width: 0;
+}
+
+.fm-patient-identity-text h3 {
+  margin: 0;
+  font-size: var(--farismed-text-h2);
+  font-weight: var(--farismed-weight-bold);
+  line-height: 1.3;
+}
+
+.fm-patient-mrn {
+  margin: 2px 0;
+  font-weight: var(--farismed-weight-semibold);
+  color: var(--card-foreground);
+}
+
+.fm-patient-demography {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--farismed-text-small);
+}
+
+.fm-patient-rme-status {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  justify-items: start;
+  gap: var(--farismed-space-xs);
+}
+
+.fm-patient-rme-status .group\/badge {
+  height: auto;
+  min-height: 20px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow: visible;
+}
+
+.fm-patient-label,
+.fm-patient-banner dt {
+  font-size: var(--farismed-text-small);
+  color: var(--muted-foreground);
+  font-weight: var(--farismed-weight-medium);
+}
+
+.fm-patient-banner dd {
+  margin: 2px 0 0;
+  font-size: var(--farismed-text-body);
+  font-weight: var(--farismed-weight-semibold);
+}
+
+.fm-patient-visit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--farismed-space-sm) var(--farismed-space-md);
+  margin: var(--farismed-space-md) 0;
+  padding: var(--farismed-space-sm) var(--farismed-space-md);
+  background: var(--muted);
+  border-radius: var(--farismed-radius-lg);
+}
+
+.fm-patient-visit-grid > div,
+.fm-patient-details-grid > div {
+  min-width: 0;
+}
+
+.fm-allergy {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--farismed-space-sm);
+  padding: var(--farismed-space-sm) var(--farismed-space-md);
+  border: 1px solid currentColor;
+  border-radius: var(--farismed-radius-lg);
+  font-size: var(--farismed-text-small);
+}
+
+.fm-allergy > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.fm-allergy-content {
+  min-width: 0;
+}
+
+.fm-allergy-alert {
+  background: var(--clinical-allergy-bg);
+  color: var(--clinical-allergy);
+}
+
+.fm-allergy-unknown {
+  background: var(--clinical-pending-bg);
+  color: var(--clinical-pending);
+}
+
+.fm-allergy strong {
+  font-weight: var(--farismed-weight-bold);
+}
+
+.fm-allergy p {
+  margin: 2px 0 0;
+}
+
+.fm-allergy-incomplete {
+  font-weight: var(--farismed-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fm-patient-details {
+  margin-top: var(--farismed-space-sm);
+  font-size: var(--farismed-text-small);
+}
+
+.fm-patient-details summary {
+  min-height: 32px;
+  padding: 6px 4px;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: var(--farismed-weight-semibold);
+}
+
+.fm-patient-details summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--farismed-radius-sm);
+}
+
+.fm-patient-details-content {
+  padding: var(--farismed-space-sm) 0;
+  border-top: 1px solid var(--border);
+}
+
+.fm-patient-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--farismed-space-md);
+  margin: 0;
+}
+
+.fm-patient-details-content p {
+  margin: var(--farismed-space-sm) 0 0;
+}
+
+.fm-patient-allergy-records h4 {
+  margin: var(--farismed-space-md) 0 var(--farismed-space-xs);
+  font-size: var(--farismed-text-body);
+}
+
+.fm-patient-allergy-records ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.fm-patient-allergy-records li {
+  margin-bottom: var(--farismed-space-xs);
+}
+
+/* Default: no sticky obstruction on short or narrow screens. */
+
+.emr-profile-panel .emr-profile-header {
+  position: static;
+  top: auto;
+  z-index: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.emr-profile-panel :is(input, textarea, select, button) {
+  scroll-margin-top: 16px;
+}
+
+/* Sticky header only on sufficiently large viewports. */
+
+@media (min-width: 1000px) and (min-height: 800px) {
+  .emr-profile-panel .emr-profile-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    max-height: 45vh;
+    overflow: auto;
+  }
+
+  .emr-profile-panel :is(input, textarea, select, button) {
+    scroll-margin-top: calc(45vh + 16px);
+  }
+
+  .emr-profile-panel .emr-profile-header:has(.fm-patient-details[open]) {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+@media (min-width: 1280px) {
+  .fm-patient-visit-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1023px) {
+  .fm-patient-visit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .fm-patient-banner {
+    padding: var(--farismed-space-sm);
+  }
+
+  .fm-patient-banner-heading {
+    flex-direction: column;
+  }
+
+  .fm-patient-identity {
+    flex: none;
+    width: 100%;
+  }
+
+  .fm-patient-identity-text h3 {
+    font-size: var(--farismed-text-h3);
+  }
+
+  .fm-patient-rme-status {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .fm-patient-visit-grid,
+  .fm-patient-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* END FARISMED PATIENT BANNER - UI-SETUP-08C */
