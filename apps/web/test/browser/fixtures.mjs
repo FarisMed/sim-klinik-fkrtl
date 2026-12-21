@@ -21,9 +21,9 @@ export const test = base.extend({
   signIn: async ({ page }, use) => {
     await use(async (role = 'ADMIN') => {
       await page.goto('/');
-      await page.getByLabel('Username atau email').fill(usernameFor(role));
-      await page.getByLabel('Password', { exact: true }).fill(fixturePassword);
-      await page.getByRole('button', { name: 'Login', exact: true }).click();
+      await page.getByLabel('Nama pengguna atau surel').fill(usernameFor(role));
+      await page.getByLabel('Kata sandi', { exact: true }).fill(fixturePassword);
+      await page.getByRole('button', { name: 'Masuk', exact: true }).click();
       await page.getByRole('link', { name: 'Buka Dashboard', exact: true }).click();
       await expect(page).toHaveURL(/\/dashboard$/);
       await expect(page.getByText(`Sesi tervalidasi: ${role}`, { exact: true })).toBeVisible();

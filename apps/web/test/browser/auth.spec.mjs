@@ -10,12 +10,12 @@ const login = (request, username, password = fixturePassword) =>
 for (const [id, username] of [['AUTH-N01', usernameFor('NURSE')], ['AUTH-N02', 'unknown-uat@example.invalid']]) {
   test(`${id} denies invalid browser credentials`, async ({ page }) => {
     await page.goto('/');
-    await page.getByLabel('Username atau email').fill(username);
-    await page.getByLabel('Password', { exact: true }).fill('synthetic-incorrect-password');
+    await page.getByLabel('Nama pengguna atau surel').fill(username);
+    await page.getByLabel('Kata sandi', { exact: true }).fill('synthetic-incorrect-password');
     const response = page.waitForResponse(`${auth}/login`);
-    await page.getByRole('button', { name: 'Login', exact: true }).click();
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
     expect((await response).status()).toBe(401);
-    await expect(page.getByRole('main').getByRole('alert')).toHaveText('Username atau password tidak valid');
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText('Nama pengguna atau kata sandi tidak valid.');
     await expect(page.getByRole('link', { name: 'Buka Dashboard' })).toHaveCount(0);
   });
 }
@@ -139,4 +139,23 @@ test('SEC-RBAC-30 pre-upgrade opaque refresh cookie can still revoke the rotated
   } finally {
     await prisma.$disconnect();
   }
+});
+
+test('LOGIN-UI-01 Indonesian login form fits mobile and supports password visibility', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/');
+  const username = page.getByLabel('Nama pengguna atau surel');
+  const password = page.getByLabel('Kata sandi', { exact: true });
+  await expect(username).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Masuk ke akun Anda' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Masuk', exact: true })).toBeEnabled();
+  await expect(password).toHaveAttribute('type', 'password');
+  await password.fill('synthetic-visibility-check');
+  await page.getByRole('button', { name: 'Tampilkan', exact: true }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Sembunyikan', exact: true }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('synthetic-visibility-check');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await password.clear();
 });

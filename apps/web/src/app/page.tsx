@@ -15,6 +15,7 @@ import { useCoreSession } from '../lib/use-core-session';
 import { PatientPanel } from '../components/patient-panel';
 import { RegistrationQueuePanel } from '../components/registration-queue-panel';
 import { ClinicalEmrPanel } from '../components/clinical-emr-panel';
+import { LoginScreen } from '../components/login-screen';
 
 export default function HomePage() {
   const [username, setUsername] = useState('');
@@ -82,6 +83,21 @@ export default function HomePage() {
     }
   }
 
+  if (restoring || !user) {
+    return (
+      <LoginScreen
+        restoring={restoring}
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onSubmit={handleLogin}
+        loading={loading}
+        error={error === 'Username atau password tidak valid' ? 'Nama pengguna atau kata sandi tidak valid.' : error}
+      />
+    );
+  }
+
   return (
     <main style={{ maxWidth: 1080, margin: '36px auto', padding: 24 }}>
       <header style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 20 }}>
@@ -91,51 +107,6 @@ export default function HomePage() {
         </p>
       </header>
 
-      {restoring ? <p>Memulihkan sesi…</p> : !user ? (
-        <section style={{ background: '#fff', padding: 24, borderRadius: 8, border: '1px solid #e2e8f0', maxWidth: 420 }}>
-          <h2 style={{ marginTop: 0 }}>Masuk Sistem</h2>
-          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span>Username atau email</span>
-              <input
-                type="text"
-                autoComplete="username"
-                placeholder="Masukkan username atau email"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span>Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </label>
-            {error && <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>{error}</p>}
-            <button
-              type="submit"
-              disabled={loading}
-              style={{
-                padding: '10px 14px',
-                borderRadius: 6,
-                border: 'none',
-                background: '#0f172a',
-                color: '#fff',
-                cursor: 'pointer',
-              }}
-            >
-              {loading ? 'Memproses...' : 'Login'}
-            </button>
-          </form>
-        </section>
-      ) : (
         <div key={contextKey} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {error && <p role="alert" style={{ color: '#b91c1c' }}>{error}</p>}
           <section
@@ -228,7 +199,6 @@ export default function HomePage() {
             </section>
           )}
         </div>
-      )}
     </main>
   );
 }

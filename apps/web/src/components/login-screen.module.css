@@ -1,0 +1,117 @@
+/* Login-only styles: preserve all existing legacy and clinical workspace CSS. */
+.shell {
+  --login-teal: #0b7469;
+  --login-navy: #102e32;
+  --login-muted: #526770;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(380px, 44%) minmax(0, 1fr);
+  background: #f6f9f8;
+  color: var(--login-navy);
+  font: 15px/1.5 var(--farismed-font-sans, system-ui, sans-serif);
+  color-scheme: light;
+}
+.shell *, .shell *::before, .shell *::after { box-sizing: border-box; }
+.shell input, .shell button { font: inherit; }
+.shell button:focus-visible, .shell input:focus-visible {
+  outline: 3px solid #36a59b;
+  outline-offset: 3px;
+}
+.brand {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: 100vh; min-height: 100svh;
+  padding: 48px clamp(32px, 5vw, 80px) 36px;
+  background: linear-gradient(155deg, #133b3c 0%, #0b5955 67%, #0a7065 100%);
+  color: white;
+}
+.brand::before, .brand::after {
+  content: ""; position: absolute; z-index: -1; border: 1px solid #ffffff19;
+  border-radius: 50%; pointer-events: none;
+}
+.brand::before {
+  width: 690px; height: 690px; bottom: -410px; right: -180px;
+  box-shadow: 0 0 0 55px #ffffff08, 0 0 0 110px #ffffff05;
+}
+.brand::after {
+  width: 490px; height: 490px; top: -350px; left: -260px;
+  box-shadow: 0 0 0 50px #ffffff07;
+}
+.brandLockup, .mobileBrand { display: flex; align-items: center; gap: 14px; }
+.mark {
+  width: 52px; height: 52px; background: #e5f4ed; border-radius: 15px;
+  display: grid; place-items: center; position: relative; flex: none;
+}
+.mark::before, .mark::after {
+  content: ""; display: block; position: absolute; border-radius: 3px; background: #0b625a;
+}
+.mark::before { width: 28px; height: 9px; }
+.mark::after { width: 9px; height: 28px; }
+.brandLockup strong { font-size: 19px; letter-spacing: -.4px; display: block; }
+.brandLockup small { font-size: 13px; color: #c7e1d9; }
+.brandCopy { max-width: 490px; padding: 65px 0 75px; }
+.brandTitle {
+  font-size: clamp(34px, 4vw, 58px); line-height: 1.15; letter-spacing: -2px;
+  margin: 0 0 22px; font-weight: 680; overflow-wrap: anywhere;
+}
+.brandDescription {
+  font-size: 18px; color: #d1e9e1; max-width: 390px; margin: 0; line-height: 1.65;
+}
+.brandLine { width: 48px; height: 4px; border-radius: 6px; background: #9ee3c2; margin-bottom: 28px; }
+.brandFooter { font-size: 13px; color: #cee5df; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 100vh; min-height: 100svh; padding: 36px clamp(24px, 5vw, 76px) 28px; }
+.top { display: flex; justify-content: flex-end; min-height: 32px; }
+.environment { display: flex; align-items: center; gap: 7px; border: 1px solid #d9e7e2; background: #eaf3ef; border-radius: 999px; color: #215c51; padding: 6px 12px; font-size: 12px; font-weight: 650; }
+.dot { width: 7px; height: 7px; flex: none; border-radius: 100%; background: #14836f; }
+.center { flex: 1; display: grid; place-items: center; padding: 28px 0; }
+.formbox { width: min(100%, 420px); min-width: 0; }
+.mobileBrand { display: none; }
+.eyebrow { color: var(--login-teal); font-size: 13px; font-weight: 700; letter-spacing: .045em; margin: 0 0 10px; }
+.formbox h1 { font-size: 36px; line-height: 1.18; letter-spacing: -1.4px; margin: 0 0 10px; font-weight: 680; }
+.intro { color: var(--login-muted); margin: 0 0 34px; font-size: 15px; }
+.field { margin-bottom: 20px; }
+.field label { display: block; font-weight: 650; font-size: 14px; margin-bottom: 8px; }
+.field input { display: block; width: 100%; min-width: 0; border: 1px solid #bccdca; border-radius: 9px; background: white; color: #15343a; height: 51px; padding: 0 14px; outline: none; }
+.field input::placeholder { color: #687b7e; }
+.field input:focus { border-color: var(--login-teal); }
+.field input.password { padding-right: 116px; }
+.shell button.toggle {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  min-height: 40px; height: auto; background: transparent; border: 0;
+  color: #156b60; font-size: 13px; font-weight: 680; padding: 7px 7px; border-radius: 4px;
+}
+.shell button.toggle:hover { background: #eaf3ef; }
+.shell button.submit {
+  width: 100%; height: 52px; border: none; border-radius: 9px;
+  background: var(--login-teal); color: white; font-weight: 650;
+  margin-top: 7px; box-shadow: 0 4px 10px #0b746919; cursor: pointer;
+}
+.shell button.submit:hover { background: #075f57; }
+.shell button.submit:disabled { cursor: wait; opacity: .68; }
+.alert { border-radius: 8px; border: 1px solid #f5c7c2; background: #fff4f2; color: #b42318; padding: 11px 14px; margin: 0 0 18px; font-size: 14px; overflow-wrap: anywhere; }
+.help { margin: 24px 0 0; font-size: 13px; color: var(--login-muted); text-align: center; }
+.help strong { color: #284f50; font-weight: 650; }
+.footer { display: flex; justify-content: center; align-items: center; text-align: center; gap: 8px; color: #526770; font-size: 12px; }
+.lock { height: 12px; width: 10px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; position: relative; display: inline-block; margin-top: 4px; }
+.lock::before { content: ""; position: absolute; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 7px 7px 0 0; width: 6px; height: 6px; left: .5px; top: -7px; }
+@media (max-width: 820px) {
+  .shell { display: block; }
+  .brand { display: none; }
+  .main { min-height: 100svh; padding: 24px 24px 22px; }
+  .center { padding: 25px 0; }
+  .mobileBrand { display: flex; align-items: center; gap: 12px; margin-bottom: 38px; }
+  .mobileBrand .mark { background: #d7ebe5; width: 44px; height: 44px; }
+  .mobileBrand strong { font-size: 16px; display: block; letter-spacing: -.2px; }
+  .mobileBrand small { color: var(--login-muted); font-size: 12px; }
+  .formbox h1 { font-size: 32px; }
+  .footer { font-size: 11px; }
+}
+@media (max-height: 630px) and (min-width: 821px) {
+  .brandCopy { padding: 30px 0; }
+  .brand { padding-top: 26px; padding-bottom: 24px; }
+  .main { padding-top: 22px; }
+  .center { padding: 18px 0; }
+  .intro { margin-bottom: 20px; }
+  .field { margin-bottom: 16px; }
+}
