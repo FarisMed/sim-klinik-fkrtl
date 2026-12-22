@@ -48,6 +48,14 @@ export class ClnController {
     return this.clnService.getClinicalSummary(patientId, registrationId, req.user.sub, req.user.role);
   }
 
+  @Get('patients/:patientId/registrations/:registrationId/specialty-context')
+  @Roles('DOCTOR')
+  getSpecialtyContext(@Param('patientId', new ParseUUIDPipe()) patientId: string,
+    @Param('registrationId', new ParseUUIDPipe()) registrationId: string, @Req() req: AuthenticatedRequest) {
+    if (!req.user?.sub) throw new UnauthorizedException('Token tidak valid');
+    return this.clnService.getSpecialtyContext(patientId, registrationId, req.user.sub, req.user.role);
+  }
+
   @Get('encounters/:id/pharmacy-tickets')
   @Roles('DOCTOR')
   getPharmacyTickets(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {

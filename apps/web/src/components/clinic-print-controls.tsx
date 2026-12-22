@@ -77,7 +77,7 @@ export function ClinicBarcodeInput({ label, types, onLookup, disabled }: {
     <form onSubmit={(event) => void handleScan(event)} className="my-2 flex flex-wrap items-end gap-2">
       <label htmlFor={id} className="grid gap-1 text-sm">
         {label}
-        <input id={id} ref={input} type="text" inputMode="numeric" autoComplete="off" required maxLength={48}
+        <input id={id} ref={input} type="text" inputMode="numeric" autoComplete="off" maxLength={48}
           disabled={disabled} className="rounded border border-slate-300 px-2 py-1.5" value={code}
           onChange={(event) => { setCode(event.target.value); setError(''); }} />
       </label>

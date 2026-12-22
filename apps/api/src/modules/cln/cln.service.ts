@@ -169,7 +169,7 @@ export class ClnService {
     });
     if (!row) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
     const p = row.patient;
-    const mask = (value: string | null | undefined) => value ? '••••' + (value.length > 4 ? value.slice(-4) : '') : null;
+    const mask = (value: string | null | undefined) => value ? 'â€¢â€¢â€¢â€¢' + (value.length > 4 ? value.slice(-4) : '') : null;
     // Never return raw identity numbers; no reveal permission is introduced here.
     const identity = p as typeof p & { identities?: { identityNumber: string }[]; ihsPatientId?: string | null };
     return {
@@ -185,6 +185,123 @@ export class ClnService {
       allergies: { records: p.e02ClnAllergyPatientId.slice(0, 50),
         truncated: p.e02ClnAllergyPatientId.length > 50, latestReview: p.e02ClnAllergyReviewPatientId[0] ?? null },
     };
+  }
+
+  private async hasObstetricAssignment(tx: Prisma.TransactionClient, actorId: string, unitId: string) {
+    const today = clinicDate();
+    const assignment = await tx.coreDoctorUnit.findFirst({
+      where: {
+        unitId, isActive: true, startDate: { lte: today },
+        OR: [{ endDate: null }, { endDate: { gte: today } }],
+        unit: { isActive: true },
+        doctor: {
+          isActive: true, practiceStatus: 'ACTIVE',
+          doctorType: { in: ['SPECIALIST', 'SUBSPECIALIST'] },
+          staffProfile: { userId: actorId, isActive: true },
+          specialty: { isActive: true, code: { in: ['OBGYN', 'OB-GYN', 'SPOG', 'SP-OG', 'OBSTETRICS_GYNECOLOGY'], mode: 'insensitive' } },
+        },
+      },
+      select: { id: true },
+    });
+    return Boolean(assignment);
+  }
+
+  // EMR-05B: specialty and episode are independently resolved.
+  // or a specialty assignment. Never infer ANC from sex or unit name.
+  async getSpecialtyContext(patientId: string, registrationId: string, actorId: string, role: string) {
+    if (role !== 'DOCTOR') throw new ForbiddenException('Otoritas dokter diperlukan');
+    const unit = this.unitAccess.unitScope({ sub: actorId, role });
+    return this.prisma.$transaction(async (tx) => {
+      const actor = await tx.coreUser.findFirst({
+        where: { id: actorId, isActive: true, role: { code: role } }, select: { id: true },
+      });
+      if (!actor) throw new ForbiddenException('Otoritas dokter diperlukan');
+      const registration = await tx.regRegistration.findFirst({
+        where: { id: registrationId, patientId, status: { not: 'CANCELLED' }, AND: [clinicalVisitScope(actorId, role),
+          { polyclinic: { AND: [unit, { isActive: true }] } }] },
+        select: { polyclinicId: true, polyclinic: { select: { code: true } }, encounter: { select: { id: true, practitionerId: true,
+          pregnancyEpisodeId: true, updatedAt: true } } },
+      });
+      if (!registration) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
+      const encounter = registration.encounter;
+      const context = { patientId, registrationId, encounterId: encounter?.id ?? null,
+        encounterVersion: encounter?.updatedAt ?? null };
+      const specialty = await this.hasObstetricAssignment(tx, actorId, registration.polyclinicId) ? 'OBGYN' : 'GENERAL';
+      const episodes = specialty === 'OBGYN' && encounter?.practitionerId === actorId
+        ? await tx.clnPregnancyEpisode.findMany({
+          where: { patientId, status: 'ACTIVE', e02ClnEncounterPregnancyEpisodeId: { some: {
+            practitionerId: actorId, registration: { polyclinicId: registration.polyclinicId, status: { not: 'CANCELLED' } },
+          } } }, select: { id: true, estimatedStartDate: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50,
+        }) : [];
+      const shared = { context, specialty, episodes, mode: 'SHARED_SOAP' as const, pregnancy: null };
+      if (specialty !== 'OBGYN' || !encounter?.pregnancyEpisodeId || encounter.practitionerId !== actorId) return shared;
+
+      // Conservative first slice: only explicitly linked episode, same doctor/unit,
+      // current encounter or finalized historical encounters. No cross-unit history.
+      const visitScope: Prisma.ClnEncounterWhereInput = {
+        pregnancyEpisodeId: encounter.pregnancyEpisodeId, practitionerId: actorId,
+        registration: { patientId, polyclinicId: registration.polyclinicId, status: { not: 'CANCELLED' } },
+        OR: [{ id: encounter.id }, { status: { in: ['SIGNED', 'AMENDED'] }, signedAt: { not: null } }],
+      };
+      const episode = await tx.clnPregnancyEpisode.findFirst({
+        where: { id: encounter.pregnancyEpisodeId, patientId },
+        select: { id: true, status: true, verificationStatus: true, estimatedStartDate: true, endDate: true,
+          e02ClnPregnancyDatingPregnancyEpisodeId: {
+            where: { isCurrent: true, status: 'APPROVED', verifiedAt: { not: null },
+              verifiedById: { not: null }, sourceEncounter: visitScope },
+            take: 2, select: { id: true, method: true, referenceDate: true, gestationalAgeDays: true,
+              estimatedDueDate: true, hpht: true },
+          },
+          e02ClnFetusPregnancyEpisodeId: {
+            orderBy: { fetusNumber: 'asc' }, take: 31,
+            select: { id: true, fetusNumber: true, label: true, status: true },
+          },
+        },
+      });
+      if (!episode) return shared;
+      const visits = await tx.clnEncounter.findMany({
+        where: visitScope, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 51,
+        select: { id: true, registration: { select: { registrationDate: true } },
+          vitalSigns: { orderBy: { recordedAt: 'desc' }, take: 1, select: { recordedAt: true,
+            systolicBp: true, diastolicBp: true, heartRate: true, respiratory: true, temperatureC: true, spo2: true, weightKg: true } },
+          e02ClnFetalAssessmentEncounterId: { where: { fetus: { pregnancyEpisodeId: episode.id } },
+            select: { id: true, fetusId: true, heartRateBpm: true, presentation: true, movement: true, notes: true } },
+          obstetricAssessment: { select: { gravida: true, para: true, abortus: true, hpht: true,
+            gestationalAgeWeeks: true, gestationalAgeDays: true, fundalHeightCm: true,
+            fetalHeartRateBpm: true, fetalMovement: true, maternalSymptoms: true,
+            leopoldFindings: true, edema: true, obstetricExam: true, dangerSigns: true, counseling: true } } },
+      });
+      const reports = await tx.clnUltrasoundReport.findMany({
+        where: { diagnosticReport: { encounter: visitScope,
+          OR: [{ encounterId: encounter.id, status: { in: ['DRAFT', 'PRELIMINARY', 'FINAL', 'CORRECTED'] } },
+            { status: { in: ['FINAL', 'CORRECTED'] }, verifiedAt: { not: null } }] } },
+        orderBy: [{ examAt: 'desc' }, { id: 'asc' }], take: 51,
+        select: { id: true, examType: true, examAt: true, indication: true, approach: true,
+          uterusFindings: true, adnexaFindings: true, cervixLengthMm: true, fetalCount: true,
+          chorionicity: true, amnionicity: true,
+          diagnosticReport: { select: { id: true, encounterId: true, title: true, status: true, conclusion: true, supersedesId: true } },
+          e02ClnFetalBiometryUltrasoundReportId: {
+            where: { fetus: { pregnancyEpisodeId: episode.id } },
+            orderBy: [{ measuredAt: 'desc' }, { id: 'asc' }], take: 31,
+            select: { id: true, fetusId: true, measuredAt: true, gestationalAgeDays: true,
+              bpdMm: true, hcMm: true, acMm: true, flMm: true, crlMm: true,
+              efwGrams: true, efwFormula: true, efwFormulaVersion: true, presentation: true,
+              placentaLocation: true, amnioticFluidMethod: true, amnioticFluidCm: true, heartRateBpm: true },
+          },
+        },
+      });
+      return { context, specialty, episodes, mode: 'PREGNANCY_LINKED' as const, pregnancy: {
+        id: episode.id, status: episode.status, verificationStatus: episode.verificationStatus,
+        estimatedStartDate: episode.estimatedStartDate, endDate: episode.endDate,
+        dating: episode.e02ClnPregnancyDatingPregnancyEpisodeId.length === 1
+          ? episode.e02ClnPregnancyDatingPregnancyEpisodeId[0] : null,
+        fetuses: episode.e02ClnFetusPregnancyEpisodeId.slice(0, 30),
+        visits: visits.slice(0, 50),
+        reports: reports.slice(0, 50).map(({ e02ClnFetalBiometryUltrasoundReportId: measurements, ...report }) =>
+          ({ ...report, measurements: measurements.slice(0, 30), measurementsTruncated: measurements.length > 30 })),
+        truncated: episode.e02ClnFetusPregnancyEpisodeId.length > 30 || visits.length > 50 || reports.length > 50,
+      } };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   async getPatientClinicalHistory(patientId: string, actorId: string) {
@@ -239,7 +356,7 @@ export class ClnService {
         dto.followUpPlan !== undefined ||
         dto.diagnoses !== undefined ||
         dto.procedures !== undefined ||
-        dto.obstetricAssessment != null;
+        dto.obstetricAssessment != null || dto.pregnancyLink != null || dto.pregnancyDating != null || dto.fetalAssessment != null || dto.fetusCount !== undefined || dto.ultrasoundDraft != null || dto.finalizeUltrasoundId !== undefined;
       if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
         throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
       }
@@ -344,9 +461,119 @@ export class ClnService {
         }
       }
 
+      if (dto.ultrasoundDraft || dto.finalizeUltrasoundId || dto.pregnancyLink || dto.pregnancyDating || dto.fetalAssessment || dto.fetusCount !== undefined || (registration.encounter?.pregnancyEpisodeId && dto.obstetricAssessment)) {
+        if (!await this.hasObstetricAssignment(tx, actorId, registration.polyclinicId) || registration.encounter?.practitionerId !== actorId || registration.registrationDate > clinicDate()) throw new ForbiddenException('Penugasan dokter obstetri aktif diperlukan');
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'pregnancy:'+registration.patientId}))::text`;
+        let episodeId = registration.encounter?.pregnancyEpisodeId;
+        if (dto.pregnancyLink) {
+          if (episodeId) throw new ConflictException('Encounter sudah terhubung dengan episode');
+          const link = dto.pregnancyLink;
+          const episode = link.action === 'CREATE'
+            ? await tx.clnPregnancyEpisode.create({ data: { patientId: registration.patientId,
+                status: 'ACTIVE', verificationStatus: 'VERIFIED', createdById: actorId } })
+            : await tx.clnPregnancyEpisode.findFirst({ where: { id: link.episodeId ?? '', patientId: registration.patientId,
+                status: 'ACTIVE', e02ClnEncounterPregnancyEpisodeId: { some: { practitionerId: actorId,
+                  registration: { polyclinicId: registration.polyclinicId, status: { not: 'CANCELLED' } } } } } });
+          if (!episode) throw new NotFoundException('Episode tidak tersedia');
+          episodeId = episode.id;
+          await tx.clnEncounter.update({ where: { id: encounterId }, data: { pregnancyEpisodeId: episodeId, updatedAt: new Date(Math.max(Date.now(), (registration.encounter?.updatedAt.getTime() ?? 0) + 1)) } });
+        }
+        if (dto.pregnancyDating) {
+          if (!episodeId) throw new ConflictException('Hubungkan episode terlebih dahulu');
+          const dating = dto.pregnancyDating;
+          const current = await tx.clnPregnancyDating.findMany({ where: { pregnancyEpisodeId: episodeId, isCurrent: true } });
+          if (current.length > 1 || current[0]?.id !== dating.supersedesId)
+            throw new ConflictException('Penetapan usia kehamilan berubah');
+          const referenceDate = new Date(dating.referenceDate);
+          const estimatedDueDate = new Date(referenceDate.getTime() + (280 - dating.gestationalAgeDays) * 86400000);
+          if (current[0]) await tx.clnPregnancyDating.update({ where: { id: current[0].id },
+            data: { isCurrent: false, updatedById: actorId } });
+          await tx.clnPregnancyDating.create({ data: { pregnancyEpisodeId: episodeId, sourceEncounterId: encounterId,
+            method: dating.method, referenceDate, gestationalAgeDays: dating.gestationalAgeDays, estimatedDueDate,
+            hpht: dating.method === 'HPHT' ? new Date(referenceDate.getTime() - dating.gestationalAgeDays * 86400000) : undefined,
+            notes: dating.notes, supersedesId: dating.supersedesId, status: 'APPROVED', isCurrent: true,
+            verifiedById: actorId, verifiedAt: new Date(), createdById: actorId } });
+        }
+        if (dto.fetusCount !== undefined || dto.fetalAssessment) {
+          if (!episodeId) throw new ConflictException('Hubungkan episode terlebih dahulu');
+          const fetuses = await tx.clnFetus.findMany({ where: { pregnancyEpisodeId: episodeId }, orderBy: { fetusNumber: 'asc' } });
+          if (dto.fetusCount !== undefined) {
+            if (dto.fetusCount < fetuses.length) throw new ConflictException('Identitas janin yang tercatat harus dipertahankan');
+            for (let number = (fetuses.at(-1)?.fetusNumber ?? 0) + 1; number <= dto.fetusCount; number++) {
+              await tx.clnFetus.create({ data: { pregnancyEpisodeId: episodeId, fetusNumber: number,
+                status: 'ACTIVE', createdById: actorId } });
+            }
+          }
+          if (dto.fetalAssessment) {
+            const { fetusId, ...assessment } = dto.fetalAssessment;
+            if (!fetuses.some(fetus => fetus.id === fetusId)) throw new NotFoundException('Janin tidak tersedia');
+            const existing = await tx.clnFetalAssessment.findFirst({ where: { encounterId, fetusId }, orderBy: { assessedAt: 'desc' } });
+            if (existing) await tx.clnFetalAssessment.update({ where: { id: existing.id }, data: { ...assessment, updatedById: actorId } });
+            else await tx.clnFetalAssessment.create({ data: { encounterId, fetusId, ...assessment, assessedAt: new Date(), createdById: actorId } });
+          }
+        }
+        if (dto.ultrasoundDraft || dto.finalizeUltrasoundId) {
+          if (!episodeId) throw new ConflictException('Hubungkan episode terlebih dahulu');
+          if (dto.ultrasoundDraft && dto.finalizeUltrasoundId) throw new BadRequestException('Simpan draft sebelum finalisasi');
+          if (dto.ultrasoundDraft) {
+            const { reportId, supersedesId, correctionReason, measurements, conclusion, ...exam } = dto.ultrasoundDraft;
+            const fetusIds = measurements.map(m => m.fetusId);
+            if (new Set(fetusIds).size !== fetusIds.length || await tx.clnFetus.count({
+              where: { id: { in: fetusIds }, pregnancyEpisodeId: episodeId, status: 'ACTIVE' },
+            }) !== fetusIds.length) throw new BadRequestException('Identitas janin pada biometrik tidak valid');
+            if (reportId && supersedesId) throw new BadRequestException('Pilih draft atau koreksi');
+            let report;
+            if (reportId) {
+              report = await tx.clnDiagnosticReport.findFirst({ where: { id: reportId, encounterId, reportType: 'OBSTETRIC_ULTRASOUND', status: 'DRAFT', verifiedAt: null } });
+              if (!report) throw new ConflictException('Draft USG tidak tersedia');
+              await tx.clnDiagnosticReport.update({ where: { id: report.id }, data: { conclusion, updatedById: actorId } });
+            } else {
+              if (supersedesId) {
+                const previous = await tx.clnDiagnosticReport.findFirst({ where: { id: supersedesId, encounterId,
+                  reportType: 'OBSTETRIC_ULTRASOUND', status: { in: ['FINAL', 'CORRECTED'] }, verifiedAt: { not: null } } });
+                if (!previous || !correctionReason?.trim() || await tx.clnDiagnosticReport.count({ where: { supersedesId } }))
+                  throw new ConflictException('Laporan atau alasan koreksi tidak valid');
+              }
+              report = await tx.clnDiagnosticReport.create({ data: { encounterId, reportType: 'OBSTETRIC_ULTRASOUND',
+                title: 'USG Obstetri', status: 'DRAFT', conclusion, supersedesId, source: correctionReason, createdById: actorId } });
+            }
+            const ultrasound = await tx.clnUltrasoundReport.upsert({
+              where: { diagnosticReportId: report.id },
+              create: { diagnosticReportId: report.id, ...exam, examAt: new Date(), fetalCount: await tx.clnFetus.count({ where: { pregnancyEpisodeId: episodeId, status: 'ACTIVE' } }), createdById: actorId },
+              update: { ...exam, updatedById: actorId },
+            });
+            const existing = await tx.clnFetalBiometry.findMany({ where: { ultrasoundReportId: ultrasound.id } });
+            if (existing.some(m => !fetusIds.includes(m.fetusId))) throw new ConflictException('Biometrik tercatat harus dipertahankan');
+            for (const measurement of measurements) {
+              const saved = existing.find(m => m.fetusId === measurement.fetusId);
+              if (saved) await tx.clnFetalBiometry.update({ where: { id: saved.id }, data: { ...measurement, updatedById: actorId } });
+              else await tx.clnFetalBiometry.create({ data: { ...measurement, ultrasoundReportId: ultrasound.id, measuredAt: new Date(), createdById: actorId } });
+            }
+            await this.auditService.record({ actorId, moduleCode: 'CLN', action: supersedesId ? 'ULTRASOUND_CORRECTION_DRAFT' : 'ULTRASOUND_DRAFT_SAVE',
+              entityType: 'ClnDiagnosticReport', entityId: report.id, metadata: { supersedesId: supersedesId ?? null }, ipAddress: ip }, tx);
+          } else {
+            const report = await tx.clnDiagnosticReport.findFirst({ where: { id: dto.finalizeUltrasoundId, encounterId,
+              reportType: 'OBSTETRIC_ULTRASOUND', status: 'DRAFT', verifiedAt: null }, include: { e02ClnUltrasoundReportDiagnosticReportId: true } });
+            if (!report?.e02ClnUltrasoundReportDiagnosticReportId || !report.conclusion?.trim()) throw new ConflictException('Lengkapi kesimpulan draft sebelum finalisasi');
+            await tx.clnDiagnosticReport.update({ where: { id: report.id }, data: { status: report.supersedesId ? 'CORRECTED' : 'FINAL',
+              verifiedAt: new Date(), verifiedById: actorId, issuedAt: new Date(), updatedById: actorId } });
+            await this.auditService.record({ actorId, moduleCode: 'CLN', action: 'ULTRASOUND_FINALIZE', entityType: 'ClnDiagnosticReport',
+              entityId: report.id, metadata: { supersedesId: report.supersedesId }, ipAddress: ip }, tx);
+          }
+        }
+        await this.auditService.record({ actorId, moduleCode: 'CLN', action: dto.pregnancyDating ? 'PREGNANCY_DATING_APPROVE' : dto.pregnancyLink ? 'PREGNANCY_LINK' : 'PREGNANCY_ASSESSMENT_UPDATE',
+          entityType: 'ClnPregnancyEpisode', entityId: episodeId!, metadata: { encounterId }, ipAddress: ip }, tx);
+      }
+
       if (dto.obstetricAssessment) {
         const { hpht, ultrasoundFindings, ...measurements } = dto.obstetricAssessment;
+        const linkedEncounter = await tx.clnEncounter.findUniqueOrThrow({ where: { id: encounterId }, select: { pregnancyEpisodeId: true } });
+        const dating = linkedEncounter.pregnancyEpisodeId ? await tx.clnPregnancyDating.findFirst({
+          where: { pregnancyEpisodeId: linkedEncounter.pregnancyEpisodeId, isCurrent: true, status: 'APPROVED' },
+          select: { id: true },
+        }) : null;
         const assessment = {
+          ...(dating ? { pregnancyDatingId: dating.id } : {}),
           ...measurements,
           hpht: hpht ? new Date(`${hpht}T00:00:00.000Z`) : hpht,
           ultrasoundFindings: ultrasoundFindings === undefined ? undefined : ultrasoundFindings?.trim() || null,
@@ -519,6 +746,9 @@ export class ClnService {
       if (encounter.registration.status !== 'IN_PROGRESS' || encounter.updatedAt.getTime() !== locator.updatedAt.getTime() ||
           expectedVersion !== encounter.updatedAt.toISOString()) {
         throw new ConflictException('Kunjungan atau catatan berubah. Muat ulang sebelum final sign.');
+      }
+      if (await tx.clnDiagnosticReport.count({ where: { encounterId, reportType: 'OBSTETRIC_ULTRASOUND', status: 'DRAFT' } })) {
+        throw new ConflictException('Finalisasi seluruh draft USG sebelum menandatangani encounter.');
       }
       const signed = await tx.clnEncounter.update({
         where: { id: encounterId, status: 'IN_PROGRESS', practitionerId: actorId },

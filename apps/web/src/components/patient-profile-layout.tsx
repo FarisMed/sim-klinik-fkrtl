@@ -1,5 +1,5 @@
 'use client';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { ClinicalSummary, EncounterItem } from '../lib/cln-api';
 import { PatientContextProvider, EncounterContextProvider, usePatientContext, useEncounterContext } from './clinical-context';
 export type ProfileTab = 'overview'|'encounter'|'documents'|'family';
@@ -22,8 +22,29 @@ function Overview(){
  </section>;
 }
 export function PatientProfileLayout({summary,encounter,tab,onTab,locked,children,banner}:{summary:ClinicalSummary;encounter:EncounterItem|null;tab:ProfileTab;onTab:(tab:ProfileTab)=>void;locked:boolean;children:ReactNode;banner:ReactNode}){
+ const header = useRef<HTMLDivElement>(null);
+ useEffect(() => {
+   const element = header.current;
+   const panel = element?.closest<HTMLElement>('.emr-profile-panel');
+   if (!element || !panel) return;
+   const measure = () => {
+     const height = element.offsetHeight;
+     const sticky = height <= window.innerHeight * 0.38 && !element.querySelector('details[open]');
+     element.dataset.sticky = String(sticky);
+     panel.style.setProperty('--patient-height', sticky ? height + 'px' : '0px');
+   };
+   const observer = new ResizeObserver(measure);
+   observer.observe(element);
+   window.addEventListener('resize', measure);
+   measure();
+   return () => {
+     observer.disconnect();
+     window.removeEventListener('resize', measure);
+     panel.style.removeProperty('--patient-height');
+   };
+ }, []);
  return <PatientContextProvider summary={summary}><EncounterContextProvider summary={summary} encounter={encounter}>
- <div className="emr-profile-header">{banner}<nav aria-label="Bagian profil pasien" className="emr-tabs">{tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined} disabled={locked&&tab!==t.id} onClick={()=>onTab(t.id)}>{t.label}</button>)}</nav></div>
+ <div ref={header} className="emr-profile-header">{banner}</div><nav aria-label="Bagian profil pasien" className="emr-tabs">{tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined} disabled={locked&&tab!==t.id} onClick={()=>onTab(t.id)}>{t.label}</button>)}</nav>
  {tab==='overview'&&<Overview/>}
  {tab==='documents'&&<section className="emr-card"><h3>Penunjang &amp; Dokumen</h3><p>Data penunjang dan dokumen belum terhubung ke workspace ini.</p></section>}
  {tab==='family'&&<section className="emr-card"><h3>Keluarga &amp; Neonatus</h3><p>Relasi pasien dan neonatus belum terhubung ke workspace ini.</p></section>}

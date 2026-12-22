@@ -6,11 +6,39 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { requireUatDatabase, runtimeEnvironment, assertNoEnvFiles } from '../../../web/test/browser/environment.mjs';
-import { verifyDatabase, verifyFixtures, verifyIdentity } from './database-safety.mjs';
+import { expectedMigrationExecutables, verifyDatabase, verifyFixtures, verifyIdentity } from './database-safety.mjs';
+import { requireIntegratedUrl } from './integrated-target.mjs';
 
 const directory = fileURLToPath(new URL('../../', import.meta.url));
 const url = 'postgresql://simklinik_uat:simklinik_uat_only@127.0.0.1:55432/simklinik_browser_uat?schema=public';
 const identity = { name: 'simklinik_browser_uat', owner: 'simklinik_uat', version: 160011, marker: 'simklinik-browser-uat' };
+
+test('Integrated mode requires its own marked target and refuses cross-mode identities', () => {
+  const integrated = { name: 'sim_klinik_integrated_uat', owner: 'integrated_uat', databaseOwner: 'integrated_uat',
+    marker: 'simklinik-integrated-uat', version: 160016, schema: 'public', port: 5432 };
+  assert.doesNotThrow(() => verifyIdentity(integrated, 'integrated'));
+  assert.throws(() => verifyIdentity(integrated));
+  assert.throws(() => verifyIdentity(identity, 'integrated'));
+  for (const override of [{ marker: null }, { port: 55432 }, { databaseOwner: 'other' }, { schema: 'other' }]) {
+    assert.throws(() => verifyIdentity({ ...integrated, ...override }, 'integrated'));
+  }
+  const integratedUrl = 'postgresql://integrated_uat:synthetic@127.0.0.1:55432/sim_klinik_integrated_uat?schema=public';
+  assert.equal(requireIntegratedUrl({ UAT_INTEGRATED_DATABASE_URL: integratedUrl }), integratedUrl);
+  for (const invalid of [url, integratedUrl.replace('127.0.0.1', '192.0.2.1'), integratedUrl.replace('integrated_uat:', 'other:'), integratedUrl.replace('55432', '5432')]) {
+    assert.throws(() => requireIntegratedUrl({ UAT_INTEGRATED_DATABASE_URL: invalid }));
+  }
+  assert.throws(() => requireIntegratedUrl({ UAT_INTEGRATED_DATABASE_URL: integratedUrl, DATABASE_URL: url }));
+});
+
+test('Schema verification includes EMR and patient master executable objects', () => {
+  const { routines, triggers } = expectedMigrationExecutables(directory);
+  assert.equal(routines.length, 22);
+  assert.equal(triggers.length, 84);
+  assert.deepEqual(routines.find(r => r.name === 'e02_check_scope').config, ['search_path=pg_catalog, public']);
+  assert.deepEqual(triggers.find(t => t.name === 'pat_check_jkn_member_number').columns, ['payer_id', 'member_number']);
+  assert.deepEqual(triggers.find(t => t.name === 'e02_scope' && t.table === 'cln_pregnancy_datings').args,
+    ['pregnancy_episode_id', 'source_encounter_id', 'supersedes_id']);
+});
 
 for (const [id, value] of [
   ['01', 'invalid'], ['02', url.replace('127.0.0.1', '192.0.2.1')],

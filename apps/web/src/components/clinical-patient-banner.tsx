@@ -154,7 +154,7 @@ export function ClinicalPatientBanner({
             <h3>{p.fullName}</h3>
 
             <p className="fm-patient-mrn">
-              No. RM: {p.mrn}
+              No. RM: {p.mrn} · {queue.polyclinic.name} · {queue.displayNumber}
             </p>
 
             <p className="fm-patient-demography">
@@ -174,47 +174,6 @@ export function ClinicalPatientBanner({
           </Badge>
         </div>
       </div>
-
-      <dl className="fm-patient-visit-grid">
-        <div>
-          <dt>Penjamin</dt>
-          <dd>
-            {payerLabels[summary.registration.payerType] ||
-              summary.registration.payerType}
-          </dd>
-        </div>
-
-        <div>
-          <dt>Poliklinik</dt>
-          <dd>{queue.polyclinic.name}</dd>
-        </div>
-
-        <div>
-          <dt>Antrean</dt>
-          <dd>{queue.displayNumber}</dd>
-        </div>
-
-        <div>
-          <dt>Registrasi</dt>
-          <dd>{queue.registration.registrationNumber}</dd>
-        </div>
-
-        <div>
-          <dt>Dokter kunjungan</dt>
-          <dd>
-            {summary.registration.practitioner?.fullName ||
-              'Belum ditugaskan'}
-          </dd>
-        </div>
-
-        <div>
-          <dt>Status registrasi</dt>
-          <dd>
-            {registrationLabels[summary.registration.status] ||
-              summary.registration.status}
-          </dd>
-        </div>
-      </dl>
 
       <div
         className={
@@ -259,8 +218,47 @@ export function ClinicalPatientBanner({
 
       <details className="fm-patient-details">
         <summary>Detail identitas &amp; keselamatan</summary>
-
         <div className="fm-patient-details-content">
+          <dl className="fm-patient-visit-grid">
+            <div>
+              <dt>Penjamin</dt>
+              <dd>
+                {payerLabels[summary.registration.payerType] ||
+                  summary.registration.payerType}
+              </dd>
+            </div>
+
+            <div>
+              <dt>Poliklinik</dt>
+              <dd>{queue.polyclinic.name}</dd>
+            </div>
+
+            <div>
+              <dt>Antrean</dt>
+              <dd>{queue.displayNumber}</dd>
+            </div>
+
+            <div>
+              <dt>Registrasi</dt>
+              <dd>{queue.registration.registrationNumber}</dd>
+            </div>
+
+            <div>
+              <dt>Dokter kunjungan</dt>
+              <dd>
+                {summary.registration.practitioner?.fullName ||
+                  'Belum ditugaskan'}
+              </dd>
+            </div>
+
+            <div>
+              <dt>Status registrasi</dt>
+              <dd>
+                {registrationLabels[summary.registration.status] ||
+                  summary.registration.status}
+              </dd>
+            </div>
+          </dl>
           <dl className="fm-patient-details-grid">
             <div>
               <dt>NIK</dt>
@@ -320,9 +318,7 @@ export function ClinicalPatientBanner({
             </p>
           )}
 
-          <p>
-            Status kehamilan belum tersedia dari episode terverifikasi.
-          </p>
+
         </div>
       </details>
     </section>

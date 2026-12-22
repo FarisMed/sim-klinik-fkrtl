@@ -38,6 +38,13 @@ export interface AddendumItem {
 }
 
 export interface ObstetricAssessmentInput {
+  fetalMovement?: string | null;
+  maternalSymptoms?: string | null;
+  leopoldFindings?: string | null;
+  edema?: string | null;
+  obstetricExam?: string | null;
+  dangerSigns?: string | null;
+  counseling?: string | null;
   hpht?: string | null;
   gravida?: number | null;
   para?: number | null;
@@ -96,7 +103,28 @@ export interface EncounterItem {
   addendums: AddendumItem[];
 }
 
+export interface UltrasoundDraftInput {
+  reportId?: string;
+  supersedesId?: string;
+  correctionReason?: string;
+  examType: string;
+  indication?: string | null;
+  approach?: string | null;
+  uterusFindings?: string | null;
+  adnexaFindings?: string | null;
+  cervixLengthMm?: number | null;
+  chorionicity?: string | null;
+  amnionicity?: string | null;
+  conclusion?: string | null;
+  measurements: { fetusId: string; bpdMm?: number | null; hcMm?: number | null; acMm?: number | null;
+    flMm?: number | null; crlMm?: number | null; efwGrams?: number | null; gestationalAgeDays?: number | null;
+    heartRateBpm?: number | null; efwFormula?: string | null; efwFormulaVersion?: string | null;
+    presentation?: string | null; placentaLocation?: string | null; amnioticFluidMethod?: string | null; amnioticFluidCm?: number | null }[];
+}
+
 export interface UpsertEncounterPayload {
+  ultrasoundDraft?: UltrasoundDraftInput;
+  finalizeUltrasoundId?: string;
   registrationId: string;
   subjective?: string;
   objective?: string;
@@ -105,6 +133,10 @@ export interface UpsertEncounterPayload {
   clinicalInstruction?: string;
   followUpPlan?: string;
   obstetricAssessment?: ObstetricAssessmentInput;
+  fetusCount?: number;
+  fetalAssessment?: { fetusId: string; heartRateBpm?: number; presentation?: string; movement?: string; notes?: string };
+  pregnancyLink?: { action: 'CREATE' | 'SELECT'; episodeId?: string };
+  pregnancyDating?: { method: string; referenceDate: string; gestationalAgeDays: number; supersedesId?: string; notes: string };
   vitalSign?: {
     systolicBp?: number;
     diastolicBp?: number;
@@ -246,5 +278,57 @@ export async function fetchClinicalSummary(token: string, patientId: string, reg
   if (!response.ok) throw Object.assign(new Error(response.status === 404 || response.status === 403 ? 'Akses konteks klinis tidak tersedia.' : 'Gagal memuat ringkasan klinis.'),{status:response.status});
   const result = await response.json() as ClinicalSummary;
   if (result.patient.id !== patientId || result.registration.id !== registrationId) throw Object.assign(new Error('Konteks klinis tidak cocok.'),{status:403});
+  return result;
+}
+
+type ClinicalDecimal = string | number | null;
+export interface SpecialtyContext {
+  context: { patientId: string; registrationId: string; encounterId: string | null; encounterVersion: string | null };
+  specialty: 'OBGYN' | 'GENERAL';
+  episodes: { id: string; estimatedStartDate: string | null; createdAt: string }[];
+  mode: 'SHARED_SOAP' | 'PREGNANCY_LINKED';
+  pregnancy: {
+    id: string; status: string; verificationStatus: string;
+    estimatedStartDate: string | null; endDate: string | null;
+    dating: { id: string; method: string; referenceDate: string; gestationalAgeDays: number | null;
+      estimatedDueDate: string; hpht: string | null } | null;
+    fetuses: { id: string; fetusNumber: number; label: string | null; status: string }[];
+    visits: { id: string; registration: { registrationDate: string };
+      vitalSigns: Pick<VitalSignItem, 'recordedAt' | 'systolicBp' | 'diastolicBp' | 'heartRate' | 'respiratory' | 'temperatureC' | 'spo2' | 'weightKg'>[];
+      e02ClnFetalAssessmentEncounterId: { id: string; fetusId: string; heartRateBpm: number | null; presentation: string | null; movement: string | null; notes: string | null }[];
+      obstetricAssessment: {
+      gravida: number | null; para: number | null; abortus: number | null; hpht: string | null;
+      gestationalAgeWeeks: number | null; gestationalAgeDays: number | null; fundalHeightCm: ClinicalDecimal;
+      fetalHeartRateBpm: number | null; fetalMovement: string | null; maternalSymptoms: string | null;
+      leopoldFindings: string | null; edema: string | null; obstetricExam: string | null;
+      dangerSigns: string | null; counseling: string | null;
+    } | null }[];
+    reports: {
+      id: string; examType: string; examAt: string | null; indication: string | null; approach: string | null;
+      uterusFindings: string | null; adnexaFindings: string | null; cervixLengthMm: ClinicalDecimal;
+      fetalCount: number | null; chorionicity: string | null; amnionicity: string | null;
+      diagnosticReport: { id: string; encounterId: string; title: string; status: string; conclusion: string | null; supersedesId: string | null };
+      measurements: { id: string; fetusId: string; measuredAt: string; gestationalAgeDays: number | null;
+        bpdMm: ClinicalDecimal; hcMm: ClinicalDecimal; acMm: ClinicalDecimal; flMm: ClinicalDecimal;
+        crlMm: ClinicalDecimal; efwGrams: ClinicalDecimal; efwFormula: string | null; efwFormulaVersion: string | null;
+        presentation: string | null; placentaLocation: string | null; amnioticFluidMethod: string | null;
+        amnioticFluidCm: ClinicalDecimal; heartRateBpm: number | null }[];
+      measurementsTruncated: boolean;
+    }[];
+    truncated: boolean;
+  } | null;
+}
+
+export async function fetchSpecialtyContext(token: string, patientId: string, registrationId: string,
+  encounterId: string, encounterVersion: string, signal: AbortSignal): Promise<SpecialtyContext> {
+  const response = await fetch(
+    `${API_BASE}/cln/patients/${encodeURIComponent(patientId)}/registrations/${encodeURIComponent(registrationId)}/specialty-context`,
+    { headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store' });
+  if (!response.ok) throw new Error('Konteks spesialistik tidak tersedia.');
+  const result = await response.json() as SpecialtyContext;
+  if (result.context.patientId !== patientId || result.context.registrationId !== registrationId ||
+      result.context.encounterId !== encounterId || result.context.encounterVersion !== encounterVersion) {
+    throw new Error('Konteks telah berubah. Muat ulang kunjungan.');
+  }
   return result;
 }

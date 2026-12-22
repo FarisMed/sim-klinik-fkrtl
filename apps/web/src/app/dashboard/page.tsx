@@ -226,7 +226,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
   return (
     <PrintProfileProvider token={roleCode === 'MANAGEMENT' ? '' : token} revision={brandingRevision}>
     <div className={roleCode === 'ADMIN' ? 'clinical-workspace admin-workspace' : 'clinical-workspace'}>
-      <div className="workspace-layout">
+      <div className={activeTab === 'clinical' ? 'workspace-layout fm-clinical-shell' : 'workspace-layout'}>
         {roleCode === 'ADMIN' ? <AdminSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} /> : <DashboardSidebar activeTab={activeTab} onSelectTab={setActiveTab} roleCode={roleCode} />}
 
         <main className="workspace-main">
@@ -239,7 +239,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
                 {activeTab === 'overview' && 'Ringkasan Operasional Klinik'}
                 {activeTab === 'patients' && 'Modul Master Pasien & Identitas (02-PAT)'}
                 {activeTab === 'registration' && 'Modul Pendaftaran & Antrean (03-REG)'}
-                {activeTab === 'clinical' && 'Rekam Medis Elektronik & SOAP (04-CLN)'}
+                {activeTab === 'clinical' && 'Rekam Medis Elektronik'}
                 {activeTab === 'pharmacy' && 'Modul Farmasi & Stok Obat (05-PHA)'}
                 {activeTab === 'billing' && 'Modul Kasir & Penagihan (06-BIL)'}
                 {activeTab === 'bpjs' && 'Integrasi BPJS Kesehatan (07-INT-BPJS)'}

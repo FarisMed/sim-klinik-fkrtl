@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  ArrayMaxSize,
   IsDateString,
   IsObject,
   Matches,
@@ -130,6 +131,41 @@ export class ProcedureInputDto {
 
 export class ObstetricAssessmentDto {
   @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  fetalMovement?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  maternalSymptoms?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  leopoldFindings?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  edema?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  obstetricExam?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  dangerSigns?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  counseling?: string | null;
+
+  @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
   hpht?: string | null;
@@ -182,7 +218,251 @@ export class ObstetricAssessmentDto {
   ultrasoundFindings?: string | null;
 }
 
+export class PregnancyDatingDto {
+  @IsIn(['HPHT', 'ULTRASOUND', 'CLINICAL'])
+  method!: string;
+
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  referenceDate!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(315)
+  gestationalAgeDays!: number;
+
+  @IsOptional()
+  @IsUUID()
+  supersedesId?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  notes!: string;
+}
+
+export class PregnancyLinkDto {
+  @IsIn(['CREATE', 'SELECT'])
+  action!: string;
+
+  @IsOptional()
+  @IsUUID()
+  episodeId?: string;
+}
+
+export class FetalAssessmentDto {
+  @IsUUID()
+  fetusId!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  heartRateBpm?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  presentation?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  movement?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+}
+
+export class FetalBiometryDto {
+  @IsUUID()
+  fetusId!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(315)
+  gestationalAgeDays?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  heartRateBpm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  bpdMm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  hcMm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  acMm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  flMm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  crlMm?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  efwGrams?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999999)
+  amnioticFluidCm?: number | null;
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  efwFormula?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  efwFormulaVersion?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  presentation?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  placentaLocation?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  amnioticFluidMethod?: string | null;
+
+}
+
+export class UltrasoundDraftDto {
+  @IsOptional()
+  @IsUUID()
+  reportId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  supersedesId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  correctionReason?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  examType!: string;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(999)
+  cervixLengthMm?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  indication?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  approach?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  uterusFindings?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  adnexaFindings?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  chorionicity?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  amnionicity?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  conclusion?: string | null;
+
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => FetalBiometryDto)
+  measurements!: FetalBiometryDto[];
+}
+
 export class UpsertEncounterDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => UltrasoundDraftDto)
+  ultrasoundDraft?: UltrasoundDraftDto;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsUUID()
+  finalizeUltrasoundId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  fetusCount?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => FetalAssessmentDto)
+  fetalAssessment?: FetalAssessmentDto;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PregnancyLinkDto)
+  pregnancyLink?: PregnancyLinkDto;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PregnancyDatingDto)
+  pregnancyDating?: PregnancyDatingDto;
+
   @IsUUID()
   registrationId!: string;
 

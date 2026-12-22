@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useClinicalSummary } from './clinical-context';
 import { PatientProfileLayout, type ProfileTab } from './patient-profile-layout';
 import { ClinicalPatientBanner } from './clinical-patient-banner';
+import { PregnancyWorkspace } from './pregnancy-workspace';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
 import type { MedicineItem } from '../lib/pha-api';
@@ -87,7 +88,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   const accessGeneration=useRef(0);
   const queueGeneration=useRef(0);
   const [summaryRevision,setSummaryRevision]=useState(0);
-  const dirty=unsavedClinical||pendingPrescription||Boolean(addendumReason||addendumNote);
+  const [obDirty, setObDirty] = useState(false);
+  const [linked, setLinked] = useState(false);
+  const dirty=obDirty||unsavedClinical||pendingPrescription||Boolean(addendumReason||addendumNote);
   useEffect(()=>{onDraftStateChange?.(dirty||saving||sendingPrescription);},[dirty,saving,sendingPrescription,onDraftStateChange]);
   function requestVisit(id:string){
     if(saveLock.current||saving||sendingPrescription||id===selectedRegId)return;
@@ -165,6 +168,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   useEffect(() => {
     accessGeneration.current++;
     setAccessChecking(false);setConnectionUnavailable(false);saveAttempt.current=null;setNextVisit(null);
+    setLinked(false);
+    setObDirty(false);
     setProfileTab('encounter');
     setLoadedRegistrationId('');
     setSuccessMsg(null);
@@ -345,7 +350,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   }
 
   async function handleFinalSign() {
-    if (writesBlocked || !summaryReady || !encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
+    if (obDirty || writesBlocked || !summaryReady || !encounter || !canSign || !canRecord || saving || unsavedClinical || pendingPrescription || sendingPrescription) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -383,13 +388,18 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   if(accessLocked)return <section role="alert"><h2>Akses klinis dikunci</h2><p>Hak akses tidak dapat diverifikasi. Buka kembali modul setelah memperoleh akses.</p></section>;
   const isLocked = encounter?.status === 'SIGNED' || encounter?.status === 'AMENDED';
 
+  const unavailable = saving ? 'Sedang menyimpan' : sendingPrescription ? 'Resep sedang dikirim'
+    : accessChecking ? 'Akses sedang diperiksa' : writesBlocked ? 'Koneksi klinis belum tersedia'
+    : !canRecord ? 'Mulai pelayanan pada antrean ini' : loadedRegistrationId !== selectedRegId ? 'Kunjungan sedang dimuat' : '';
+  const signReason = unavailable || (pendingPrescription ? 'Kirim atau hapus resep tertunda'
+    : unsavedClinical ? 'Simpan perubahan SOAP dan TTV' : obDirty ? 'Simpan perubahan obstetri' : '');
   return (
     <section className="emr-profile-panel" style={{ background: '#fff', padding: 20, borderRadius: 8, border: '1px solid #e2e8f0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <h2 style={{ margin: 0 }}>Rekam Medis Elektronik <small style={{display:'block',fontSize:12,fontWeight:400,color:'#516564'}}>Ruang kerja klinis · Lingkungan pengembangan</small></h2>
+        <h3 className="m-0">Kunjungan hari ini</h3>
         <button
           type="button"
-          disabled={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
+          disabled={saving || sendingPrescription || dirty}
           onClick={() => {setSummaryRevision(v=>v+1);void loadQueues();}}
           style={{
             padding: '6px 12px',
@@ -433,9 +443,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       </div>
 
       <dialog ref={dialogRef} aria-label="Perubahan belum disimpan" onCancel={()=>setNextVisit(null)} className="rounded-lg border p-4 max-w-lg">
-        <h3>Perubahan belum disimpan</h3><p>Simpan draft SOAP/TTV sebelum berpindah. Resep dan addendum tidak dikirim otomatis.</p>
+        <h3>Perubahan belum disimpan</h3>
+        <p>{obDirty ? 'Kembali dan simpan perubahan obstetri sebelum berpindah pasien.' : 'Simpan draft SOAP/TTV sebelum berpindah. Resep dan addendum tidak dikirim otomatis.'}</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={saving||pendingPrescription||Boolean(addendumReason||addendumNote)} onClick={async()=>{const target=nextVisit; if(formRef.current?.reportValidity()&&await saveDraft(formRef.current)&&target!==null){setNextVisit(null);setSelectedRegId(target);}else setNextVisit(null);}}>Simpan &amp; Pindah</button>
+          <button type="button" disabled={obDirty||saving||pendingPrescription||Boolean(addendumReason||addendumNote)} onClick={async()=>{const target=nextVisit; if(formRef.current?.reportValidity()&&await saveDraft(formRef.current)&&target!==null){setNextVisit(null);setSelectedRegId(target);}else setNextVisit(null);}}>Simpan &amp; Pindah</button>
           <button type="button" disabled={saving||sendingPrescription} onClick={()=>{if(nextVisit!==null){setSelectedRegId(nextVisit);setNextVisit(null);}}}>Buang Perubahan</button>
           <button type="button" disabled={saving} onClick={()=>setNextVisit(null)}>Batal</button>
         </div>
@@ -463,10 +474,16 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       ) : (
         selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (!encounter || (encounter.registration.patient.id===patientId&&encounter.registrationId===selectedRegId)) && (
           <PatientProfileLayout key={patientId+'|'+selectedRegId} summary={summary.data} encounter={encounter} tab={profileTab} onTab={setProfileTab}
-            locked={saving || sendingPrescription || unsavedClinical || pendingPrescription || Boolean(addendumReason || addendumNote)}
+            locked={saving || sendingPrescription || dirty}
             banner={<ClinicalPatientBanner queue={selectedQueue} encounter={encounter} contextReady={true} summary={summary.data}/>}>
+            {roleCode === 'DOCTOR' && canSign && encounter && (
+              <PregnancyWorkspace key={[patientId, selectedRegId, encounter.id].join("|")} blocked={writesBlocked} readOnlyReason={isLocked ? 'RME telah ditandatangani' : unavailable || (unsavedClinical ? 'Simpan perubahan SOAP dan TTV' : pendingPrescription ? 'Selesaikan resep tertunda' : '')} onDirty={setObDirty} onLinked={setLinked} token={token} patientId={patientId} registrationId={selectedRegId}
+                encounterId={encounter.id} revision={encounter.updatedAt} editable={encounter.status === 'IN_PROGRESS' && canRecord && !saving && !unsavedClinical && !sendingPrescription && !pendingPrescription} onSaved={setEncounter} onSaving={setSaving} />
+            )}
+            <div className="fm-soap-panel">
+            {obDirty && <p role="status">Simpan perubahan obstetri sebelum menandatangani RME.</p>}
             <form
-              ref={formRef}
+              className="fm-soap-form" ref={formRef}
               onSubmit={handleSaveEncounter}
               onChange={() => setUnsavedClinical(true)}
               style={{
@@ -479,8 +496,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 gap: 14,
               }}
             >
-              <div>
-                <strong>1. Tanda-Tanda Vital (TTV / Triase Perawat)</strong>
+              <div className="fm-vitals">
+                <strong>Tanda vital dan triase</strong>
                 <div
                   style={{
                     display: 'grid',
@@ -578,6 +595,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
               {loadedRegistrationId === selectedRegId && (
                 <ObstetricFields
                   key={selectedRegId}
+                  linked={linked}
                   assessment={encounter?.obstetricAssessment}
                   readOnly={!canEditDoctorSections || isLocked}
                 />
@@ -585,8 +603,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
 
               {canEditDoctorSections && (
                 <>
-                  <div>
-                    <strong>2. Catatan Klinis Terstruktur (SOAP)</strong>
+                  <div className="fm-soap-notes">
+                    <strong>Catatan klinis · SOAP</strong>
                 <div
                   style={{
                     display: 'grid',
@@ -602,7 +620,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                       disabled={isLocked || saving || !canEditClinical}
                       value={subjective}
                       onChange={(e) => setSubjective(e.target.value)}
-                      placeholder="Keluhan utama, riwayat penyakit sekarang (dummy)..."
+                      placeholder="Keluhan utama dan riwayat penyakit sekarang"
                       style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
                     />
                   </label>
@@ -642,9 +660,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 </div>
               </div>
 
-                  <div>
-                    <strong>3. Diagnosis ICD-10 &amp; Tindakan Layanan</strong>
-                    {Boolean(encounter?.diagnoses.length||encounter?.procedures.length)&&<p>Record existing hanya baca sampai editor koreksi berbasis ID tersedia.</p>}
+                  <div className="fm-diagnosis">
+                    <strong>Diagnosis ICD-10 dan tindakan</strong>
+                    {Boolean(encounter?.diagnoses.length||encounter?.procedures.length)&&<p>Diagnosis atau tindakan yang sudah tercatat hanya dapat dibaca.</p>}
                     {encounter?.diagnoses.map(d=><p key={d.id}>{d.icd10Code} · {d.icd10Name} · {d.diagnosisType}</p>)}
                     {encounter?.procedures.map(p=><p key={p.id}>{p.icd9cmCode} · {p.procedureName} · {p.quantity}</p>)}
                 <div
@@ -702,7 +720,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 </>
               )}
 
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="fm-clinical-actions">
+                {unsavedClinical && <span role="status">TTV / SOAP belum disimpan</span>}
+                {unavailable && <span>{unavailable}</span>}
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
@@ -744,13 +764,13 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 />
                 <button
                   type="button"
-                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical || writesBlocked || !canRecord}
+                  disabled={saving || sendingPrescription || pendingPrescription || unsavedClinical || obDirty || writesBlocked || !canRecord}
                   onClick={() => void handleFinalSign()}
                   className="rounded-md bg-green-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 >
                   Final Sign &amp; Kunci RME
                 </button>
-                {pendingPrescription && <p className="text-sm text-slate-600">Kirim e-resep atau hapus item yang belum dikirim sebelum mengunci RME.</p>}
+                {signReason && <p className="text-sm text-muted-foreground">{signReason} sebelum mengunci RME.</p>}
               </div>
             )}
 
@@ -823,6 +843,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 )}
               </form>
             )}
+            </div>
           </PatientProfileLayout>
         )
       )}

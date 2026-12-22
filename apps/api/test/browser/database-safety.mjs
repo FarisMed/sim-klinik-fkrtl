@@ -6,10 +6,21 @@ import { fixturePassword, patientName, queueNumber, roles, usernameFor } from '.
 
 const reject = () => { throw new Error('Browser UAT database identity, schema or contents could not be verified.'); };
 
-export function verifyIdentity(db) {
-  if (db?.name !== 'simklinik_browser_uat' || db.owner !== 'simklinik_uat' ||
+export const integratedTarget = Object.freeze({
+  name: 'sim_klinik_integrated_uat', owner: 'integrated_uat', marker: 'simklinik-integrated-uat',
+  host: '127.0.0.1', externalPort: 55432, internalPort: 5432,
+  container: 'sim-klinik-integrated-uat', volume: 'sim-klinik-integrated-uat-data',
+});
+
+export function verifyIdentity(db, mode = 'pristine') {
+  if (mode !== 'pristine' && mode !== 'integrated') reject();
+  const target = mode === 'integrated' ? integratedTarget : {
+    name: 'simklinik_browser_uat', owner: 'simklinik_uat', marker: 'simklinik-browser-uat',
+  };
+  if (db?.name !== target.name || db.owner !== target.owner ||
       !Number.isInteger(db.version) || db.version < 160000 || db.version >= 170000 ||
-      db.marker !== 'simklinik-browser-uat') reject();
+      db.marker !== target.marker) reject();
+  if (mode === 'integrated' && (db.databaseOwner !== target.owner || db.schema !== 'public' || db.port !== target.internalPort)) reject();
 }
 
 function expectedTables(directory) {
@@ -25,13 +36,15 @@ async function readOnly(prisma, check) {
   }, { isolationLevel: 'RepeatableRead', timeout: 15000 });
 }
 
-async function verifyFinanceMigration(tx, directory) {
-  const migration = readFileSync(join(directory, 'prisma', 'migrations', '20261209020000_finance_csv_events', 'migration.sql'), 'utf8')
-    .replaceAll('\r\n', '\n');
+export function expectedMigrationExecutables(directory) {
+  const root = join(directory, 'prisma', 'migrations');
+  const migration = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory())
+    .map(entry => readFileSync(join(root, entry.name, 'migration.sql'), 'utf8').replaceAll('\r\n', '\n')).join('\n');
   const routines = [...migration.matchAll(
-    /^CREATE FUNCTION (\w+)\(([\s\S]*?)\) RETURNS (\w+)\s+LANGUAGE (\w+)( STABLE)? AS \$\$([\s\S]*?)\$\$;/gm,
-  )].map(([, name, params, returns, language, stable, source]) => ({
+    /^CREATE FUNCTION (?:public\.)?"?(\w+)"?\(([\s\S]*?)\) RETURNS (\w+)\s+LANGUAGE (\w+)( STABLE)?(?: SET search_path = ([\w, ]+))? AS \$\$([\s\S]*?)\$\$;/gm,
+  )].map(([, name, params, returns, language, stable, searchPath, source]) => ({
     name, returns, language: language.toLowerCase(), source: source.trim(), volatility: stable ? 's' : 'v',
+    config: searchPath ? ['search_path=' + searchPath] : null,
     arguments: params.trim() ? params.split(',').map((parameter) => {
       const type = parameter.trim().split(/\s+/)[1];
       if (type.startsWith('bil_') || type.startsWith('pha_')) return `public.${type}`;
@@ -39,18 +52,25 @@ async function verifyFinanceMigration(tx, directory) {
     }).join(', ') : '',
   })).sort((a, b) => a.name.localeCompare(b.name));
   const triggers = [...migration.matchAll(
-    /^CREATE TRIGGER (\w+) AFTER ([A-Z ]+) ON (\w+)\s+FOR EACH ROW EXECUTE FUNCTION (\w+)\(\);/gm,
-  )].map(([, name, events, table, routine]) => {
+    /^CREATE TRIGGER "?(\w+)"?\s+(BEFORE|AFTER) ([A-Z ]+?)(?: OF ("\w+"(?:, "\w+")*))?\s+ON (?:public\.)?"?(\w+)"?\s+FOR EACH ROW EXECUTE FUNCTION (?:public\.)?"?(\w+)"?\(([^)]*)\);/gm,
+  )].map(([, name, timing, events, columns, table, routine, args]) => {
     const eventBits = { INSERT: 4, UPDATE: 16, DELETE: 8 };
-    return { name, table, routine, type: 1 + events.split(' OR ').reduce((bits, event) => bits + eventBits[event], 0) };
-  }).sort((a, b) => a.name.localeCompare(b.name));
-  if (routines.length !== 10 || triggers.length !== 4) reject();
+    return { name, table, routine, type: 1 + (timing === 'BEFORE' ? 2 : 0) + events.split(' OR ').reduce((bits, event) => bits + eventBits[event], 0),
+      columns: columns ? columns.replaceAll('"', '').split(', ') : [],
+      args: args ? args.split(',').map(arg => arg.trim().slice(1, -1)) : [] };
+  }).sort(compareTrigger);
+  if (routines.length !== 22 || triggers.length !== 84) reject();
+  return { routines, triggers };
+}
+
+async function verifyMigrationExecutables(tx, directory) {
+  const { routines, triggers } = expectedMigrationExecutables(directory);
 
   const existingRoutines = await tx.$queryRaw`
     SELECT p.proname AS name, pg_catalog.oidvectortypes(p.proargtypes) AS arguments,
            pg_catalog.format_type(p.prorettype, NULL) AS returns, l.lanname AS language,
            p.provolatile::text AS volatility, p.prosrc AS source,
-           p.prosecdef OR p.proconfig IS NOT NULL OR p.prokind <> 'f' OR p.proisstrict
+           p.proconfig AS config, p.prosecdef OR p.prokind <> 'f' OR p.proisstrict
              OR p.proretset OR p.proleakproof OR p.proargdefaults IS NOT NULL
              OR p.proargmodes IS NOT NULL OR p.proparallel <> 'u' AS unexpected
     FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
@@ -64,30 +84,41 @@ async function verifyFinanceMigration(tx, directory) {
 
   const existingTriggers = await tx.$queryRaw`
     SELECT t.tgname AS name, c.relname AS table, p.proname AS routine, t.tgtype::int AS type,
-           t.tgenabled <> 'O' OR t.tgnargs <> 0 OR t.tgqual IS NOT NULL OR t.tgconstraint <> 0
+           ARRAY(SELECT a.attname::text FROM unnest(t.tgattr) WITH ORDINALITY AS attr(n, ord)
+             JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = attr.n ORDER BY attr.ord) AS columns,
+           encode(t.tgargs, 'escape') AS args,
+           t.tgenabled <> 'O' OR t.tgqual IS NOT NULL OR t.tgconstraint <> 0
              OR p.pronamespace <> 'public'::regnamespace AS unexpected
     FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
     WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace
   `;
   if (existingTriggers.some(({ unexpected }) => unexpected)) reject();
-  const exactTriggers = existingTriggers.map(({ unexpected, ...trigger }) => trigger).sort((a, b) => a.name.localeCompare(b.name));
+  const exactTriggers = existingTriggers.map(({ unexpected, args, ...trigger }) => ({
+    ...trigger, args: args ? args.split('\\000').slice(0, -1) : [],
+  })).sort(compareTrigger);
   if (!isDeepStrictEqual(exactTriggers, triggers)) reject();
 }
 
-export async function verifyDatabase(prisma, directory) {
+function compareTrigger(a, b) {
+  return a.table.localeCompare(b.table) || a.name.localeCompare(b.name);
+}
+
+export async function verifyDatabase(prisma, directory, mode = 'pristine') {
   return readOnly(prisma, async (tx) => {
     const [identity] = await tx.$queryRaw`
       SELECT current_database() AS name, current_user AS owner,
              current_setting('server_version_num')::int AS version,
-             shobj_description(oid, 'pg_database') AS marker
+             shobj_description(oid, 'pg_database') AS marker,
+             pg_get_userbyid(datdba) AS "databaseOwner", 'public' AS schema,
+             current_setting('port')::int AS port
       FROM pg_database WHERE datname = current_database()
     `;
-    verifyIdentity(identity);
+    verifyIdentity(identity, mode);
     const extra = await tx.$queryRaw`
       SELECT EXISTS (
         SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('public', 'information_schema')
           AND nspname !~ '^pg_'
-        UNION ALL SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typrelid = 0 AND typelem = 0
+        UNION ALL SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typrelid = 0 AND typelem = 0 AND typtype <> 'e'
         UNION ALL SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
         UNION ALL SELECT 1 FROM pg_event_trigger
       ) AS found, EXISTS (
@@ -103,12 +134,27 @@ export async function verifyDatabase(prisma, directory) {
       FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind <> 'i'
     `;
     if (objects.length === 0) {
-      if (extra[0]?.executable) reject();
+      if (extra[0]?.executable || mode === 'integrated') reject();
       return true;
     }
-    if (objects.some(({ kind, rls, partition, persistence }) => kind !== 'r' || rls || partition || persistence !== 'p')) reject();
-    const expected = [...expectedTables(directory), '_prisma_migrations'].sort();
+    if (objects.some(({ name, kind, rls, partition, persistence }) =>
+      (kind !== 'r' && !(kind === 'S' && name === 'ref_occupations_id_seq')) || rls || partition || persistence !== 'p')) reject();
+    const expected = [...expectedTables(directory), '_prisma_migrations', 'ref_occupations_id_seq'].sort();
     if (!isDeepStrictEqual(objects.map(({ name }) => name).sort(), expected)) reject();
+    const [sequence] = await tx.$queryRaw`
+      SELECT pg_get_serial_sequence('public.ref_occupations', 'id') = 'public.ref_occupations_id_seq' AS verified`;
+    if (sequence?.verified !== true) reject();
+    const schema = readFileSync(join(directory, 'prisma', 'schema.prisma'), 'utf8');
+    const expectedEnums = [...schema.matchAll(/^enum (\w+) \{([\s\S]*?)^\}/gm)].map(([, name, body]) => ({
+      name: /@@map\("([^"]+)"\)/.exec(body)?.[1] ?? name,
+      values: body.split('\n').map(line => line.trim()).filter(line => /^\w+/.test(line))
+        .map(line => /@map\("([^"]+)"\)/.exec(line)?.[1] ?? line.split(/\s+/)[0]),
+    })).sort((a, b) => a.name.localeCompare(b.name));
+    const actualEnums = await tx.$queryRaw`
+      SELECT t.typname AS name, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS values
+      FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+      WHERE t.typnamespace = 'public'::regnamespace GROUP BY t.typname`;
+    if (!isDeepStrictEqual(actualEnums.sort((a, b) => a.name.localeCompare(b.name)), expectedEnums)) reject();
     const migrations = await tx.$queryRaw`
       SELECT id, migration_name, checksum, started_at, finished_at, rolled_back_at, logs, applied_steps_count
       FROM public._prisma_migrations
@@ -122,7 +168,7 @@ export async function verifyDatabase(prisma, directory) {
       if (!uuid.test(row.id) || !checksums.includes(row.checksum) || !row.started_at || !row.finished_at ||
           row.finished_at < row.started_at || row.rolled_back_at || row.logs || row.applied_steps_count !== 1) reject();
     }
-    await verifyFinanceMigration(tx, directory);
+    await verifyMigrationExecutables(tx, directory);
     return false;
   });
 }

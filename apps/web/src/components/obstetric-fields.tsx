@@ -17,6 +17,7 @@ export function readObstetricFields(
   const read = (name: string) => String(form.get(name) ?? '').trim();
   const values: ObstetricAssessmentInput = {};
   for (const { name } of numericFields) {
+    if (!form.has(name)) continue;
     const value = read(name);
     const number = value === '' ? null : Number(value);
     if (number !== (previous?.[name] == null ? null : Number(previous[name]))) values[name] = number;
@@ -30,9 +31,11 @@ export function readObstetricFields(
 }
 
 export function ObstetricFields({
+  linked = false,
   assessment,
   readOnly,
 }: {
+  linked?: boolean;
   assessment?: ObstetricAssessment | null;
   readOnly: boolean;
 }) {
@@ -40,13 +43,14 @@ export function ObstetricFields({
 
   return (
     <fieldset disabled={readOnly} className="space-y-3 rounded-lg border border-slate-300 p-3">
-      <legend className="font-semibold">Asesmen Obstetri</legend>
+      <legend className="font-semibold">{linked ? 'Catatan obstetri kunjungan · SOAP' : 'Asesmen Obstetri'}</legend>
+      {linked && <p>G, P, A dan TFU dicatat di Antenatal Care. Data di bawah ini terpisah dari penetapan usia, asesmen per janin dan laporan USG.</p>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <label className="flex flex-col gap-1">
           HPHT
           <input name="hpht" type="date" defaultValue={assessment?.hpht?.slice(0, 10)} className="rounded border p-2" />
         </label>
-        {numericFields.map((field) => (
+        {numericFields.filter(field => !linked || !['gravida', 'para', 'abortus', 'fundalHeightCm'].includes(field.name)).map((field) => (
           <label key={field.name} className="flex flex-col gap-1">
             {field.label}
             <input

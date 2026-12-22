@@ -1,6 +1,9 @@
 'use client';
 
 import { canAccess } from '../lib/dashboard-access';
+import { useEffect, useState } from 'react';
+import { PanelLeft } from 'lucide-react';
+import { Button } from './ui/button';
 
 export type DashboardTab =
   | 'overview'
@@ -47,9 +50,26 @@ export function DashboardSidebar({
   clinicName = 'Klinik Utama Faris Medika',
 }: DashboardSidebarProps) {
   const visibleItems = NAV_ITEMS.filter((item) => canAccess(roleCode, item.id));
+  const [collapsed, setCollapsed] = useState(false);
+  const clinical = activeTab === 'clinical';
+  useEffect(() => {
+    if (clinical) setCollapsed(window.matchMedia('(max-width: 760px)').matches);
+  }, [clinical]);
 
   return (
-    <aside className="workspace-sidebar">
+    <aside className="workspace-sidebar" data-collapsed={clinical && collapsed}>
+      {clinical && <Button type="button" variant="outline" className="fm-module-toggle"
+        aria-controls="module-navigation" aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Buka navigasi modul' : 'Tutup navigasi modul'}
+        onClick={event => {
+          if (collapsed && window.matchMedia('(max-width: 760px)').matches) {
+            event.currentTarget.closest('aside')?.scrollIntoView({ block: 'start' });
+            window.scrollTo({ top: 0 });
+          }
+          setCollapsed(!collapsed);
+        }}>
+        <PanelLeft aria-hidden="true" size={18}/><span>Modul</span>
+      </Button>}
       <div className="workspace-brand">
         <span className="workspace-brand-mark" aria-hidden="true">+</span>
         <div>
@@ -58,7 +78,7 @@ export function DashboardSidebar({
         </div>
       </div>
 
-      <nav aria-label="Navigasi Modul Dashboard">
+      <nav id="module-navigation" aria-label="Navigasi Modul Dashboard" hidden={clinical && collapsed}>
         {visibleItems.map((item) => (
           <button
             key={item.id}
