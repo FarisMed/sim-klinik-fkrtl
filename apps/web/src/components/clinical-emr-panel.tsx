@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useClinicalSummary } from './clinical-context';
 import { PatientProfileLayout, type ProfileTab } from './patient-profile-layout';
 import { ClinicalPatientBanner } from './clinical-patient-banner';
+import { PediatricRecordedVitals, PediatricVitalHistory } from './pediatric-workspace';
+import { registrationStatusLabel, diagnosisTypeLabel } from '../lib/pediatric-trends';
 import { PregnancyWorkspace } from './pregnancy-workspace';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
@@ -58,6 +60,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   const [spo2, setSpo2] = useState('');
   const [weightKg, setWeightKg] = useState('');
   const [heightCm, setHeightCm] = useState('');
+  const [headCircumferenceCm, setHeadCircumferenceCm] = useState('');
+  const [midUpperArmCircumferenceCm, setMidUpperArmCircumferenceCm] = useState('');
 
   // SOAP & Diagnosis / Tindakan (Dokter)
   const [subjective, setSubjective] = useState('');
@@ -90,6 +94,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   const [summaryRevision,setSummaryRevision]=useState(0);
   const [obDirty, setObDirty] = useState(false);
   const [linked, setLinked] = useState(false);
+  const [pediatric, setPediatric] = useState(false);
   const dirty=obDirty||unsavedClinical||pendingPrescription||Boolean(addendumReason||addendumNote);
   useEffect(()=>{onDraftStateChange?.(dirty||saving||sendingPrescription);},[dirty,saving,sendingPrescription,onDraftStateChange]);
   function requestVisit(id:string){
@@ -108,7 +113,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     window.addEventListener('beforeunload',warn);
     return()=>window.removeEventListener('beforeunload',warn);
   },[dirty,saving,sendingPrescription]);
-  function clearVitals(){setSystolicBp('');setDiastolicBp('');setHeartRate('');setRespiratory('');setTemperatureC('');setSpo2('');setWeightKg('');setHeightCm('');}
+  function clearVitals(){setSystolicBp('');setDiastolicBp('');setHeartRate('');setRespiratory('');setTemperatureC('');setSpo2('');setWeightKg('');setHeightCm('');setHeadCircumferenceCm('');setMidUpperArmCircumferenceCm('');}
   function lockAccess(){
     accessGeneration.current++;queueGeneration.current++;
     setAccessLocked(true);setEncounter(null);setLoadedRegistrationId('');setQueues([]);setSelectedRegId('');
@@ -169,6 +174,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     accessGeneration.current++;
     setAccessChecking(false);setConnectionUnavailable(false);saveAttempt.current=null;setNextVisit(null);
     setLinked(false);
+    setPediatric(false);
     setObDirty(false);
     setProfileTab('encounter');
     setLoadedRegistrationId('');
@@ -191,6 +197,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     setSpo2('');
     setWeightKg('');
     setHeightCm('');
+    setHeadCircumferenceCm('');
+    setMidUpperArmCircumferenceCm('');
 
     void fetchEncounterByRegistration(tokenRef.current, selectedRegId,controller.signal).then((data) => {
       if (!active) return;
@@ -295,10 +303,12 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
           spo2: spo2 ? Number(spo2) : undefined,
           weightKg: weightKg ? Number(weightKg) : undefined,
           heightCm: heightCm ? Number(heightCm) : undefined,
+          headCircumferenceCm: pediatric && headCircumferenceCm ? Number(headCircumferenceCm) : undefined,
+          midUpperArmCircumferenceCm: pediatric && midUpperArmCircumferenceCm ? Number(midUpperArmCircumferenceCm) : undefined,
         },
       };
       if (canEditDoctorSections) {
-        const obstetricAssessment = readObstetricFields(form, encounter?.obstetricAssessment);
+        const obstetricAssessment = pediatric ? undefined : readObstetricFields(form, encounter?.obstetricAssessment);
         Object.assign(payload, {
           obstetricAssessment,
           subjective,
@@ -357,7 +367,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     try {
       const signed = await signEncounter(token, encounter.id, encounter.updatedAt);
       setEncounter(signed);
-      setSuccessMsg(`RME ${signed.encounterNumber} telah ditandatangani (SIGNED) dan dikunci.`);
+      setSuccessMsg(`RME ${signed.encounterNumber} telah ditandatangani dan dikunci.`);
       await loadQueues();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menandatangani RME');
@@ -377,7 +387,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       setEncounter(updated);
       setAddendumReason('');
       setAddendumNote('');
-      setSuccessMsg(`Addendum ditambahkan ke ${updated.encounterNumber} (Status: AMENDED).`);
+      setSuccessMsg(`Addendum ditambahkan ke ${updated.encounterNumber} (status RME: Diamendemen).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan addendum');
     } finally {
@@ -435,7 +445,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
             {queues.map((q) => (
               <option key={q.registration.id} value={q.registration.id}>
                 [{q.displayNumber}] {q.registration.registrationNumber} — {q.registration.patient.fullName} (
-                {q.registration.patient.mrn}) | {q.polyclinic.name} [{q.registration.status}]
+                {q.registration.patient.mrn}) | {q.polyclinic.name} [Status kunjungan: {registrationStatusLabel(q.registration.status)}]
               </option>
             ))}
           </select>
@@ -477,10 +487,10 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
             locked={saving || sendingPrescription || dirty}
             banner={<ClinicalPatientBanner queue={selectedQueue} encounter={encounter} contextReady={true} summary={summary.data}/>}>
             {roleCode === 'DOCTOR' && canSign && encounter && (
-              <PregnancyWorkspace key={[patientId, selectedRegId, encounter.id].join("|")} blocked={writesBlocked} readOnlyReason={isLocked ? 'RME telah ditandatangani' : unavailable || (unsavedClinical ? 'Simpan perubahan SOAP dan TTV' : pendingPrescription ? 'Selesaikan resep tertunda' : '')} onDirty={setObDirty} onLinked={setLinked} token={token} patientId={patientId} registrationId={selectedRegId}
+              <PregnancyWorkspace key={[patientId, selectedRegId, encounter.id].join("|")} blocked={writesBlocked} readOnlyReason={isLocked ? 'RME telah ditandatangani' : unavailable || (unsavedClinical ? 'Simpan perubahan SOAP dan TTV' : pendingPrescription ? 'Selesaikan resep tertunda' : '')} onDirty={setObDirty} onLinked={setLinked} onPediatric={setPediatric} token={token} patientId={patientId} registrationId={selectedRegId}
                 encounterId={encounter.id} revision={encounter.updatedAt} editable={encounter.status === 'IN_PROGRESS' && canRecord && !saving && !unsavedClinical && !sendingPrescription && !pendingPrescription} onSaved={setEncounter} onSaving={setSaving} />
             )}
-            <div className="fm-soap-panel">
+            <div className={pediatric ? "fm-soap-panel fm-pediatric-soap" : "fm-soap-panel"}>
             {obDirty && <p role="status">Simpan perubahan obstetri sebelum menandatangani RME.</p>}
             <form
               className="fm-soap-form" ref={formRef}
@@ -496,6 +506,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 gap: 14,
               }}
             >
+              {pediatric && isLocked ? <PediatricRecordedVitals vital={encounter?.vitalSigns[0]}/> : <>
               <div className="fm-vitals">
                 <strong>Tanda vital dan triase</strong>
                 <div
@@ -567,6 +578,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
                     />
                   </label>
+                  {!pediatric && <>
                   <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
                     <span>BB (kg)</span>
                     <input
@@ -589,10 +601,53 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                       style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
                     />
                   </label>
+                  </>}
                 </div>
               </div>
+              {pediatric && <div className="fm-anthropometry">
+                <strong>Antropometri · pengukuran baru</strong>
+                <p className="fm-trend-note">Isi hanya nilai yang diukur untuk pencatatan baru. Hasil tersimpan tersedia pada Riwayat TTV.</p>
+                <div className="fm-anthropometry-inputs">
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>BB (kg)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      disabled={isLocked || saving || !canEditClinical}
+                      value={weightKg}
+                      onChange={(e) => setWeightKg(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                    <span>PB/TB (cm)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      disabled={isLocked || saving || !canEditClinical}
+                      value={heightCm}
+                      onChange={(e) => setHeightCm(e.target.value)}
+                      style={{ padding: 6, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff' }}
+                    />
+                  </label>
 
-              {loadedRegistrationId === selectedRegId && (
+                    <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                      <span>LK (cm)</span>
+                      <input type="number" min="0.01" max="999.99" step="0.01"
+                        disabled={isLocked || saving || !canEditClinical} value={headCircumferenceCm}
+                        onChange={e => setHeadCircumferenceCm(e.target.value)} />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
+                      <span>LILA (cm)</span>
+                      <input type="number" min="0.01" max="999.99" step="0.01"
+                        disabled={isLocked || saving || !canEditClinical} value={midUpperArmCircumferenceCm}
+                        onChange={e => setMidUpperArmCircumferenceCm(e.target.value)} />
+                    </label>
+                </div>
+              </div>}
+              </>}
+
+              {!pediatric && loadedRegistrationId === selectedRegId && (
                 <ObstetricFields
                   key={selectedRegId}
                   linked={linked}
@@ -663,7 +718,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                   <div className="fm-diagnosis">
                     <strong>Diagnosis ICD-10 dan tindakan</strong>
                     {Boolean(encounter?.diagnoses.length||encounter?.procedures.length)&&<p>Diagnosis atau tindakan yang sudah tercatat hanya dapat dibaca.</p>}
-                    {encounter?.diagnoses.map(d=><p key={d.id}>{d.icd10Code} · {d.icd10Name} · {d.diagnosisType}</p>)}
+                    {encounter?.diagnoses.map(d=><p key={d.id}>{d.icd10Code} · {d.icd10Name} · {diagnosisTypeLabel(d.diagnosisType)}</p>)}
                     {encounter?.procedures.map(p=><p key={p.id}>{p.icd9cmCode} · {p.procedureName} · {p.quantity}</p>)}
                 <div
                   style={{
@@ -720,9 +775,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 </>
               )}
 
-              <div className="fm-clinical-actions">
+              {(!isLocked || unsavedClinical || saving || successMsg || error) && <div className="fm-clinical-actions">
                 {unsavedClinical && <span role="status">TTV / SOAP belum disimpan</span>}
-                {unavailable && <span>{unavailable}</span>}
+                {unavailable && (!isLocked || saving) && <span>{unavailable}</span>}
                 {!isLocked && canEditClinical && (
                   <button
                     type="submit"
@@ -745,12 +800,12 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 )}
                 {successMsg && <span style={{ color: '#15803d', fontSize: 14 }}>{successMsg}</span>}
                 {error && <span style={{ color: '#b91c1c', fontSize: 14 }}>{error}</span>}
-              </div>
+              </div>}
             </form>
 
-            <section aria-label="Riwayat TTV" className="mt-3 rounded border p-3"><h3>Riwayat TTV</h3>
+            {pediatric ? <PediatricVitalHistory observations={encounter?.vitalSigns ?? []}/> : <section aria-label="Riwayat TTV" className="mt-3 rounded border p-3"><h3>Riwayat TTV</h3>
               {encounter?.vitalSigns.length ? <ul>{encounter.vitalSigns.map(v=><li key={v.id}>{new Date(v.recordedAt).toLocaleString('id-ID')} · TD {v.systolicBp??'–'}/{v.diastolicBp??'–'} · Nadi {v.heartRate??'–'} · Suhu {v.temperatureC??'–'} · SpO2 {v.spo2??'–'}</li>)}</ul>:<p>Belum ada TTV tersimpan.</p>}
-            </section>
+            </section>}
             {encounter?.status === 'IN_PROGRESS' && canSign && (
               <div className="mt-4 space-y-3">
                 <EncounterPrescriptionForm
@@ -786,6 +841,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
 
             {isLocked && encounter && canSign && (
               <form
+                className="fm-addendum"
                 onSubmit={handleAddendum}
                 style={{
                   marginTop: 16,
@@ -798,10 +854,12 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                   gap: 10,
                 }}
               >
-                <strong>Catatan Addendum (Koreksi Append-Only Pasca-Sign)</strong>
+                <strong>Addendum setelah penandatanganan</strong>
+                <p className="fm-trend-note">Catatan tambahan tidak mengubah catatan asli yang telah ditandatangani.</p>
                 <input
                   type="text"
                   required
+                  aria-label="Alasan addendum"
                   placeholder="Alasan penambahan addendum..."
                   value={addendumReason}
                   onChange={(e) => setAddendumReason(e.target.value)}
@@ -810,6 +868,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
                 <textarea
                   rows={2}
                   required
+                  aria-label="Isi addendum"
                   placeholder="Isi catatan klinis tambahan..."
                   value={addendumNote}
                   onChange={(e) => setAddendumNote(e.target.value)}

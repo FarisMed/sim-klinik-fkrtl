@@ -68,6 +68,19 @@ export class VitalSignInputDto {
   @Max(260)
   heightCm?: number;
 
+  // Recorded measurements only; these bounds are input limits, not growth classifications.
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(999.99)
+  headCircumferenceCm?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(999.99)
+  midUpperArmCircumferenceCm?: number;
+
   @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(0)

@@ -8,6 +8,8 @@ export interface VitalSignItem {
   spo2: number | null;
   weightKg: string | number | null;
   heightCm: string | number | null;
+  headCircumferenceCm?: string | number | null;
+  midUpperArmCircumferenceCm?: string | number | null;
   painScale: number | null;
   notes: string | null;
   recordedAt: string;
@@ -146,6 +148,8 @@ export interface UpsertEncounterPayload {
     spo2?: number;
     weightKg?: number;
     heightCm?: number;
+    headCircumferenceCm?: number;
+    midUpperArmCircumferenceCm?: number;
     painScale?: number;
     notes?: string;
   };
@@ -282,11 +286,43 @@ export async function fetchClinicalSummary(token: string, patientId: string, reg
 }
 
 type ClinicalDecimal = string | number | null;
+export interface PediatricVitalObservation {
+  id: string;
+  measuredAt: string | null;
+  recordedAt: string;
+  weightKg: ClinicalDecimal;
+  heightCm: ClinicalDecimal;
+  headCircumferenceCm: ClinicalDecimal;
+  midUpperArmCircumferenceCm: ClinicalDecimal;
+  heightMeasurementMethod: string | null;
+  weightMeasurementMethod: string | null;
+}
+
+export interface PediatricVisit {
+  id: string;
+  status: string;
+  registration: { registrationDate: string };
+  vitalSigns: PediatricVitalObservation[];
+  e02ClnPediatricAssessmentEncounterId: {
+    assessmentType: string; historySource: string | null;
+    neonatalFeeding: string | null; neonatalJaundice: string | null;
+    elimination: string | null; sleepHistory: string | null; activity: string | null;
+    schoolHistory: string | null; neonatalScreening: string | null; notes: string | null;
+  } | null;
+}
+
+export interface PediatricContext {
+  currentEncounterId: string;
+  visits: PediatricVisit[];
+  truncated: boolean;
+}
+
 export interface SpecialtyContext {
   context: { patientId: string; registrationId: string; encounterId: string | null; encounterVersion: string | null };
-  specialty: 'OBGYN' | 'GENERAL';
+  specialty: 'OBGYN' | 'GENERAL' | 'PEDIATRIC';
   episodes: { id: string; estimatedStartDate: string | null; createdAt: string }[];
-  mode: 'SHARED_SOAP' | 'PREGNANCY_LINKED';
+  mode: 'SHARED_SOAP' | 'PREGNANCY_LINKED' | 'PEDIATRIC_LINKED';
+  pediatric?: PediatricContext;
   pregnancy: {
     id: string; status: string; verificationStatus: string;
     estimatedStartDate: string | null; endDate: string | null;

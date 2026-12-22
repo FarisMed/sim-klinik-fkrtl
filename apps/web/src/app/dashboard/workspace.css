@@ -547,7 +547,7 @@
   .emr-profile-header .fm-patient-banner { grid-template-columns: minmax(310px, 4fr) minmax(0, 5fr); align-items: center; padding: 8px 12px; gap: 6px 12px; }
   .emr-profile-header .fm-patient-banner-heading { gap: 8px; }
   .emr-profile-header .fm-patient-identity { flex-basis: 190px; gap: 8px; }
-  .emr-profile-header .fm-patient-label { display: none; }
+  .emr-profile-header .fm-patient-rme-status .fm-patient-label { display: inline; }
   .emr-profile-header .fm-patient-visit-grid { grid-template-columns: repeat(3,minmax(0,1fr)); font-size: 13px; gap: 4px 12px; }
   .emr-profile-header :is(.fm-allergy, .fm-patient-details) { grid-column: 1 / -1; }
 }
@@ -742,7 +742,7 @@
 .fm-ob summary[data-status=CORRECTED] { color: var(--clinical-amended); }
 .fm-ob summary[data-status=DRAFT] { color: var(--clinical-draft); }
 .fm-soap-panel .fm-soap-form { padding: 0 !important; background: transparent !important; border: 0 !important; gap: 10px !important; }
-.fm-soap-form > :is(.fm-vitals,.fm-soap-notes,.fm-diagnosis,fieldset) {
+.fm-soap-form > :is(.fm-vitals,.fm-anthropometry,.fm-soap-notes,.fm-diagnosis,fieldset) {
   padding: 14px;
   background: var(--card);
   border: 1px solid var(--border);
@@ -845,3 +845,36 @@
 .fm-ob .fm-ob-history dd { margin-top:2px; }
 .fm-ob .fm-ob-history-fetus { margin-top:6px; padding:6px 8px; }
 .fm-ob .fm-ob-history-fetus h4 { margin:0; padding:2px 0; }
+
+/* EMR-06B: pediatric workspace shares the clinical shell and observations. */
+.fm-pediatric .fm-ob-card dt { font-size:12px; color:var(--muted-foreground); }
+.fm-pediatric dl dd { margin:2px 0 0; font-weight:550; overflow-wrap:anywhere; }
+.fm-pediatric .fm-ob-dashboard .fm-ob-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.fm-pediatric .fm-ob-card select { max-width:440px; }
+@container (max-width:500px) {
+  .fm-pediatric .fm-ob-dashboard .fm-ob-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+/* Pediatric read-only observation and history cards. */
+.fm-pediatric-soap .fm-anthropometry-inputs,
+.fm-pediatric-soap .fm-recorded-grid {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px 12px; margin:8px 0 0;
+}
+.fm-pediatric-soap .fm-recorded-grid dt { color:var(--muted-foreground); font-size:12px; }
+.fm-pediatric-soap .fm-recorded-grid dd { margin:2px 0 0; font-weight:550; overflow-wrap:anywhere; }
+.fm-pediatric-soap .fm-recorded-grid dd.fm-missing { color:var(--muted-foreground); font-weight:400; }
+.fm-pediatric-soap .fm-trend-note { font-size:12px; color:var(--muted-foreground); margin:4px 0; }
+.fm-pediatric-soap .fm-ped-vital-history,
+.fm-pediatric-soap .fm-addendum { border:1px solid var(--border) !important; border-radius:12px !important; padding:12px 14px !important; margin-top:10px !important; }
+.fm-pediatric-soap .fm-ped-vital-history { background:var(--card); }
+.fm-pediatric-soap .fm-ped-vital-history h3,
+.fm-pediatric-soap .fm-ped-vital-history h4 { margin:0 0 6px; font-weight:600; }
+.fm-pediatric-soap .fm-ped-vital-history h4 { margin-top:8px; font-size:13px; }
+.fm-pediatric-soap .fm-ped-vital-history details { border-top:1px solid var(--border); padding:8px 0; }
+.fm-pediatric-soap .fm-ped-vital-history summary { cursor:pointer; font-weight:550; color:var(--primary); }
+.fm-pediatric-soap .fm-addendum { gap:8px !important; }
+.fm-pediatric .fm-ob-history details dl { padding-block:2px; }
+@container (max-width:699px) {
+  .fm-pediatric-soap .fm-anthropometry-inputs,
+  .fm-pediatric-soap .fm-recorded-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

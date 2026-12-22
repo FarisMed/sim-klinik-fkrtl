@@ -17,6 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../core/audit.service';
 import { UpsertEncounterDto } from './dto/upsert-encounter.dto';
 import { CreateAddendumDto } from './dto/create-addendum.dto';
+import { PEDIATRIC_SPECIALTY_CODES, pediatricVisitScope, pediatricHistoryScope } from './pediatric-context';
 
 const ENCOUNTER_INCLUDE = {
   registration: {
@@ -187,7 +188,7 @@ export class ClnService {
     };
   }
 
-  private async hasObstetricAssignment(tx: Prisma.TransactionClient, actorId: string, unitId: string) {
+  private async hasSpecialtyAssignment(tx: Prisma.TransactionClient, actorId: string, unitId: string, codes: string[]) {
     const today = clinicDate();
     const assignment = await tx.coreDoctorUnit.findFirst({
       where: {
@@ -198,12 +199,42 @@ export class ClnService {
           isActive: true, practiceStatus: 'ACTIVE',
           doctorType: { in: ['SPECIALIST', 'SUBSPECIALIST'] },
           staffProfile: { userId: actorId, isActive: true },
-          specialty: { isActive: true, code: { in: ['OBGYN', 'OB-GYN', 'SPOG', 'SP-OG', 'OBSTETRICS_GYNECOLOGY'], mode: 'insensitive' } },
+          specialty: { isActive: true, code: { in: codes, mode: 'insensitive' } },
         },
       },
       select: { id: true },
     });
     return Boolean(assignment);
+  }
+
+  private hasObstetricAssignment(tx: Prisma.TransactionClient, actorId: string, unitId: string) {
+    return this.hasSpecialtyAssignment(tx, actorId, unitId, ['OBGYN', 'OB-GYN', 'SPOG', 'SP-OG', 'OBSTETRICS_GYNECOLOGY']);
+  }
+
+  private async getPediatricProjection(tx: Prisma.TransactionClient, patientId: string, unitId: string, actorId: string, encounterId: string) {
+    const select = {
+      id: true, status: true,
+      registration: { select: { registrationDate: true } },
+      vitalSigns: {
+        orderBy: [{ recordedAt: 'desc' }, { id: 'asc' }], take: 1,
+        select: { id: true, measuredAt: true, recordedAt: true, weightKg: true, heightCm: true,
+          headCircumferenceCm: true, midUpperArmCircumferenceCm: true,
+          heightMeasurementMethod: true, weightMeasurementMethod: true },
+      },
+      e02ClnPediatricAssessmentEncounterId: { select: { assessmentType: true, historySource: true,
+        neonatalFeeding: true, neonatalJaundice: true, elimination: true, sleepHistory: true,
+        activity: true, schoolHistory: true, neonatalScreening: true, notes: true } },
+    } satisfies Prisma.ClnEncounterSelect;
+    // Include the active/selected encounter independently of the history limit.
+    const current = await tx.clnEncounter.findFirst({
+      where: { ...pediatricVisitScope(patientId, unitId, actorId), id: encounterId }, select,
+    });
+    if (!current) return null;
+    const history = await tx.clnEncounter.findMany({
+      where: pediatricHistoryScope(patientId, unitId, actorId, encounterId),
+      orderBy: [{ registration: { registrationDate: 'desc' } }, { id: 'asc' }], take: 51, select,
+    });
+    return { currentEncounterId: encounterId, visits: [current, ...history.slice(0, 50)], truncated: history.length > 50 };
   }
 
   // EMR-05B: specialty and episode are independently resolved.
@@ -226,7 +257,16 @@ export class ClnService {
       const encounter = registration.encounter;
       const context = { patientId, registrationId, encounterId: encounter?.id ?? null,
         encounterVersion: encounter?.updatedAt ?? null };
-      const specialty = await this.hasObstetricAssignment(tx, actorId, registration.polyclinicId) ? 'OBGYN' : 'GENERAL';
+      // Preserve existing obstetric priority. Pediatric access requires an explicit active
+      // specialist assignment and ownership of the selected encounter.
+      const specialty = await this.hasObstetricAssignment(tx, actorId, registration.polyclinicId) ? 'OBGYN'
+        : encounter?.practitionerId === actorId && await this.hasSpecialtyAssignment(tx, actorId, registration.polyclinicId, PEDIATRIC_SPECIALTY_CODES)
+          ? 'PEDIATRIC' : 'GENERAL';
+      if (specialty === 'PEDIATRIC' && encounter?.practitionerId === actorId) {
+        const pediatric = await this.getPediatricProjection(tx, patientId, registration.polyclinicId, actorId, encounter.id);
+        if (!pediatric) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
+        return { context, specialty, episodes: [], mode: 'PEDIATRIC_LINKED' as const, pregnancy: null, pediatric };
+      }
       const episodes = specialty === 'OBGYN' && encounter?.practitionerId === actorId
         ? await tx.clnPregnancyEpisode.findMany({
           where: { patientId, status: 'ACTIVE', e02ClnEncounterPregnancyEpisodeId: { some: {
@@ -608,6 +648,8 @@ export class ClnService {
           vs.spo2 !== undefined ||
           vs.weightKg !== undefined ||
           vs.heightCm !== undefined ||
+          vs.headCircumferenceCm !== undefined ||
+          vs.midUpperArmCircumferenceCm !== undefined ||
           vs.painScale !== undefined ||
           Boolean(vs.notes?.trim());
 
@@ -623,6 +665,8 @@ export class ClnService {
               spo2: vs.spo2 ?? null,
               weightKg: vs.weightKg !== undefined ? new Prisma.Decimal(vs.weightKg) : null,
               heightCm: vs.heightCm !== undefined ? new Prisma.Decimal(vs.heightCm) : null,
+              headCircumferenceCm: vs.headCircumferenceCm !== undefined ? new Prisma.Decimal(vs.headCircumferenceCm) : null,
+              midUpperArmCircumferenceCm: vs.midUpperArmCircumferenceCm !== undefined ? new Prisma.Decimal(vs.midUpperArmCircumferenceCm) : null,
               painScale: vs.painScale ?? null,
               notes: vs.notes?.trim() ?? null,
               recordedBy: actorId,

@@ -29,13 +29,13 @@ try {
   }
   await page.evaluate(() => {
     window.exports = {};
-    window.require = name => name === '../lib/pregnancy-trends' || name === './pregnancy-trends' ? window.exports : name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
+    window.require = name => name === '../lib/pregnancy-trends' || name === './pregnancy-trends' || name === '../lib/pediatric-trends' || name === './pediatric-workspace' ? window.exports : name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
       canAccess: (_, tab) => ['overview', 'patients', 'clinical', 'registration', 'pharmacy'].includes(tab),
       PatientContextProvider: ({ children }) => children,
       EncounterContextProvider: ({ children }) => children,
       fetchSpecialtyContext: async () => {
         await window.contextReady;
-        return { specialty: 'OBGYN', pregnancy: window.pregnancy };
+        return window.specialtyOverride ?? { specialty: 'OBGYN', pregnancy: window.pregnancy };
       },
       upsertEncounter: async (_, payload, revision) => {
         window.writes.push({ payload, revision });
@@ -45,7 +45,8 @@ try {
     window.writes = [];
   });
   await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/pregnancy-trends.ts') + '})();' });
-  for (const component of ['clinical-patient-banner', 'obstetric-fields', 'pregnancy-trends', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
+  await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/pediatric-trends.ts') + '})();' });
+  for (const component of ['clinical-patient-banner', 'obstetric-fields', 'pregnancy-trends', 'pediatric-workspace', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
     await page.addScriptTag({ content: '(() => {' + compile(component) + '})();' });
   }
   await page.evaluate(() => {
@@ -310,6 +311,83 @@ try {
   await expect(page.locator('.fm-ob-nav')).toBeInViewport();
   assert.equal(await page.evaluate(() => writes.length), writesBeforeTrends);
   console.log('PASS actual trend projection, twin separation, effective revision, responsive layout and inert demo');
+
+
+  // EMR-06B: actual pediatric projection, shared SOAP and no new write controls.
+  await page.evaluate(() => {
+    const old = '2026-11-22T00:00:00Z', now = '2026-12-22T00:00:00Z';
+    window.specialtyOverride = { specialty: 'PEDIATRIC', mode: 'PEDIATRIC_LINKED', pregnancy: null,
+      pediatric: {currentEncounterId:'child', truncated:true, visits:[
+        {id:'child',status:'IN_PROGRESS',registration:{registrationDate:now},vitalSigns:[
+          {id:'v2',measuredAt:now,recordedAt:now,weightKg:8.5,heightCm:70,headCircumferenceCm:null,midUpperArmCircumferenceCm:0}],
+          e02ClnPediatricAssessmentEncounterId:{assessmentType:'Synthetic pediatric',historySource:'Synthetic caregiver'}},
+        {id:'older',status:'SIGNED',registration:{registrationDate:old},vitalSigns:[
+          {id:'v1',measuredAt:null,recordedAt:old,weightKg:7.5,heightCm:67}],
+          e02ClnPediatricAssessmentEncounterId:null}]}};
+    render({encounterId:'child',patientId:'child-patient',registrationId:'child-registration',token:'child'});
+  });
+  await expect(page.getByRole('heading',{name:'Kesehatan anak'})).toBeVisible();
+  await expect(page.getByText('Synthetic pediatric',{exact:true})).toBeVisible();
+  const childNav = page.getByRole('navigation',{name:'Bagian spesialis anak'});
+  const metrics = page.locator('.fm-pediatric .fm-ob-metrics dd').filter({hasText:/^0 cm$/});
+  await expect(metrics).toBeVisible();
+  await expect(page.locator('.fm-soap-panel')).toBeHidden();
+  await childNav.getByRole('button',{name:'Pertumbuhan'}).click();
+  const childTrends = page.getByRole('region',{name:'Tren antropometri aktual'});
+  await expect(childTrends.getByText('7,5 kg',{exact:true})).toBeVisible();
+  await expect(childTrends.getByText('8,5 kg',{exact:true})).toBeVisible();
+  await expect(childTrends.getByText(/Waktu pencatatan/)).toBeVisible();
+  await expect(childTrends.getByText(/Tren mungkin tidak lengkap/)).toBeVisible();
+  await childTrends.getByLabel('Parameter antropometri').selectOption('headCircumferenceCm');
+  await expect(childTrends.getByText(/Tidak tercatat/)).toHaveCount(2);
+  await childNav.getByRole('button',{name:'Riwayat Anak'}).click();
+  await expect(page.locator('.fm-pediatric details')).toHaveCount(2);
+  await page.locator('.fm-pediatric details summary').last().click();
+  await expect(page.locator('.fm-pediatric details').last()).toContainText('7,5 kg');
+  for (const width of [390,1024,1440]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'pediatric overflow at ' + width);
+  }
+  await childNav.getByRole('button',{name:'SOAP'}).click();
+  await expect(page.locator('.fm-soap-panel')).toBeVisible();
+  await render({blocked:true});
+  await expect(page.getByRole('heading',{name:'Kesehatan anak'})).toHaveCount(0);
+  await render({blocked:false,token:'child-renewed'});
+  await expect(page.getByRole('heading',{name:'Kesehatan anak'})).toBeVisible();
+  await render({encounterId:'other-child',patientId:'other-child',registrationId:'other-reg'});
+  await expect(page.getByText('Konteks spesialis anak tidak sesuai. Muat ulang kunjungan.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Kesehatan anak'})).toHaveCount(0);
+  await page.evaluate(() => {
+    window.specialtyOverride={specialty:'GENERAL',pregnancy:null};
+    render({token:'general'});
+  });
+  await expect(page.locator('.fm-soap-panel')).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Bagian spesialis anak'})).toHaveCount(0);
+  assert.equal(await page.evaluate(() => writes.length), writesBeforeTrends);
+  console.log('PASS pediatric summary, trends, history, shared SOAP, access and encounter isolation');
+  // Signed observations render as text, without hydrating writable form state.
+  await page.evaluate(() => {
+    const host = document.body.appendChild(document.createElement('div'));
+    host.id = 'signed-pediatric-check'; host.className = 'fm-pediatric-soap';
+    const latest = {id:'latest',recordedAt:'2026-12-22T17:00:00Z',weightKg:'13.50',heightCm:95,headCircumferenceCm:null,midUpperArmCircumferenceCm:0};
+    const older = {id:'older',recordedAt:'2026-11-22T01:00:00Z',weightKg:99,headCircumferenceCm:48};
+    ReactDOM.createRoot(host).render(React.createElement(React.Fragment, null,
+      React.createElement(exports.PediatricRecordedVitals,{vital:latest}),
+      React.createElement(exports.PediatricVitalHistory,{observations:[latest,older]})));
+  });
+  const signedChild = page.locator('#signed-pediatric-check');
+  const readOnly = signedChild.getByRole('region',{name:'Antropometri tercatat'});
+  await expect(readOnly.getByText('13,50 kg',{exact:true})).toBeVisible();
+  await expect(readOnly.getByText('0 cm',{exact:true})).toBeVisible();
+  await expect(readOnly.getByText('—',{exact:true})).toHaveCount(1);
+  await expect(readOnly.getByText('99 kg',{exact:true})).toHaveCount(0);
+  await expect(signedChild.locator('input,textarea,button')).toHaveCount(0);
+  const vitalHistory = signedChild.getByRole('region',{name:'Riwayat TTV'});
+  await vitalHistory.locator('summary').last().click();
+  await expect(vitalHistory.getByText('99 kg',{exact:true})).toBeVisible();
+  assert.equal(await page.evaluate(() => writes.length), writesBeforeTrends);
+  console.log('PASS signed pediatric persisted values, missing vs zero and historical isolation');
+
 
 } finally {
   await browser.close();

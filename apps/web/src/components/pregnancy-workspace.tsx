@@ -3,11 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import { Badge } from './ui/badge';
 import { PregnancyTrends, UltrasoundPreviewDemo } from './pregnancy-trends';
+import { PediatricWorkspace } from './pediatric-workspace';
 import { displayRecorded as display, orderedFetuses, orderByFetusNumber, reportStatusLabel } from '../lib/pregnancy-trends';
 import { Button } from './ui/button';
 import { fetchSpecialtyContext, upsertEncounter, type SpecialtyContext, type EncounterItem, type UpsertEncounterPayload, type UltrasoundDraftInput } from '../lib/cln-api';
 
-type Props = { readOnlyReason?: string; onDirty?: (dirty: boolean) => void; onLinked?: (linked: boolean) => void; blocked: boolean; token: string; patientId: string; registrationId: string; encounterId: string; revision: string; editable: boolean; onSaved: (encounter: EncounterItem) => void; onSaving: (saving: boolean) => void };
+type Props = { readOnlyReason?: string; onDirty?: (dirty: boolean) => void; onLinked?: (linked: boolean) => void; onPediatric?: (pediatric: boolean) => void; blocked: boolean; token: string; patientId: string; registrationId: string; encounterId: string; revision: string; editable: boolean; onSaved: (encounter: EncounterItem) => void; onSaving: (saving: boolean) => void };
 type Loaded = { contextKey: string; token: string; result?: SpecialtyContext; error?: boolean };
 
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
@@ -24,7 +25,7 @@ function Field({ label, value }: { label: string; value?: string | number | null
   return <div className="min-w-0"><dt className="text-xs text-slate-600">{label}</dt><dd className={'mt-1 break-words font-medium text-slate-900' + (display(value) === '—' ? ' fm-missing' : '')}>{display(value)}</dd></div>;
 }
 
-export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked, token, patientId, registrationId, encounterId, revision, editable, onSaved, onSaving }: Props) {
+export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediatric, blocked, token, patientId, registrationId, encounterId, revision, editable, onSaved, onSaving }: Props) {
   const contextKey = [patientId, registrationId, encounterId, revision].join('|');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -41,6 +42,13 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
   useEffect(() => {
     if (loaded?.contextKey === contextKey && loaded.result) onLinked?.(!!loaded.result.pregnancy);
   }, [loaded, contextKey, onLinked]);
+  useEffect(() => {
+    if (loaded?.contextKey === contextKey && loaded.token === token && loaded.result) {
+      const p = loaded.result.pediatric;
+      onPediatric?.(loaded.result.specialty === 'PEDIATRIC' && loaded.result.mode === 'PEDIATRIC_LINKED' &&
+        !!p && p.currentEncounterId === encounterId && p.visits.some(visit => visit.id === encounterId));
+    }
+  }, [loaded, contextKey, token, encounterId, onPediatric]);
   function input(group: string, name: string, initial: unknown) {
     return {
       name, value: drafts[group]?.fields[name] ?? String(initial ?? ''),
@@ -93,6 +101,14 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
   if (current.error) return <div className={card} role="alert">Konteks spesialistik tidak dapat dimuat.
     <button type="button" className="ml-2 underline" onClick={() => { setLoaded(null); setAttempt(a => a + 1); }}>Coba lagi</button>
   </div>;
+  if (current.result?.specialty === 'PEDIATRIC') {
+    const pediatric = current.result.pediatric;
+    if (!pediatric || current.result.mode !== 'PEDIATRIC_LINKED' || pediatric.currentEncounterId !== encounterId ||
+        !pediatric.visits.some(visit => visit.id === encounterId)) {
+      return <p role="alert" className="fm-ob-wait" data-section={section}>Konteks spesialis anak tidak sesuai. Muat ulang kunjungan.</p>;
+    }
+    return <PediatricWorkspace data={pediatric} section={section} onSection={setSection}/>;
+  }
   const pregnancy = current.result?.pregnancy;
   if (!current.result || current.result.specialty !== 'OBGYN') return null;
   if (!pregnancy) return editable ? <section className={card} aria-label="Hubungkan episode kehamilan">
