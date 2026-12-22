@@ -29,16 +29,18 @@ export function PatientProfileLayout({summary,encounter,tab,onTab,locked,childre
    if (!element || !panel) return;
    const measure = () => {
      const height = element.offsetHeight;
-     const sticky = height <= window.innerHeight * 0.38 && !element.querySelector('details[open]');
+     const sticky = window.innerHeight > 550 && !element.querySelector('.fm-patient-details[open]');
      element.dataset.sticky = String(sticky);
      panel.style.setProperty('--patient-height', sticky ? height + 'px' : '0px');
    };
    const observer = new ResizeObserver(measure);
    observer.observe(element);
+   element.addEventListener('toggle', measure, true);
    window.addEventListener('resize', measure);
    measure();
    return () => {
      observer.disconnect();
+     element.removeEventListener('toggle', measure, true);
      window.removeEventListener('resize', measure);
      panel.style.removeProperty('--patient-height');
    };

@@ -293,9 +293,9 @@ export interface SpecialtyContext {
     dating: { id: string; method: string; referenceDate: string; gestationalAgeDays: number | null;
       estimatedDueDate: string; hpht: string | null } | null;
     fetuses: { id: string; fetusNumber: number; label: string | null; status: string }[];
-    visits: { id: string; registration: { registrationDate: string };
-      vitalSigns: Pick<VitalSignItem, 'recordedAt' | 'systolicBp' | 'diastolicBp' | 'heartRate' | 'respiratory' | 'temperatureC' | 'spo2' | 'weightKg'>[];
-      e02ClnFetalAssessmentEncounterId: { id: string; fetusId: string; heartRateBpm: number | null; presentation: string | null; movement: string | null; notes: string | null }[];
+    visits: { id: string; status: string; registration: { registrationDate: string };
+      vitalSigns: (Pick<VitalSignItem, 'id' | 'recordedAt' | 'systolicBp' | 'diastolicBp' | 'heartRate' | 'respiratory' | 'temperatureC' | 'spo2' | 'weightKg'> & { measuredAt: string | null })[];
+      e02ClnFetalAssessmentEncounterId: { id: string; fetusId: string; assessedAt: string; heartRateBpm: number | null; presentation: string | null; movement: string | null; notes: string | null }[];
       obstetricAssessment: {
       gravida: number | null; para: number | null; abortus: number | null; hpht: string | null;
       gestationalAgeWeeks: number | null; gestationalAgeDays: number | null; fundalHeightCm: ClinicalDecimal;
@@ -307,7 +307,7 @@ export interface SpecialtyContext {
       id: string; examType: string; examAt: string | null; indication: string | null; approach: string | null;
       uterusFindings: string | null; adnexaFindings: string | null; cervixLengthMm: ClinicalDecimal;
       fetalCount: number | null; chorionicity: string | null; amnionicity: string | null;
-      diagnosticReport: { id: string; encounterId: string; title: string; status: string; conclusion: string | null; supersedesId: string | null };
+      diagnosticReport: { id: string; encounterId: string; title: string; status: string; conclusion: string | null; supersedesId: string | null; verifiedAt: string | null; superseded: boolean };
       measurements: { id: string; fetusId: string; measuredAt: string; gestationalAgeDays: number | null;
         bpdMm: ClinicalDecimal; hcMm: ClinicalDecimal; acMm: ClinicalDecimal; flMm: ClinicalDecimal;
         crlMm: ClinicalDecimal; efwGrams: ClinicalDecimal; efwFormula: string | null; efwFormulaVersion: string | null;

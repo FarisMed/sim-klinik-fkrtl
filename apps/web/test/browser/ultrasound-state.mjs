@@ -7,8 +7,8 @@ import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
 const web = path => fileURLToPath(new URL('../../' + path, import.meta.url));
-function compile(component) {
-  const source = readFileSync(web('src/components/' + component + '.tsx'), 'utf8');
+function compile(component, sourcePath = 'src/components/' + component + '.tsx') {
+  const source = readFileSync(web(sourcePath), 'utf8');
   return ts.transpileModule(source, { compilerOptions: {
     jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
   } }).outputText;
@@ -29,7 +29,7 @@ try {
   }
   await page.evaluate(() => {
     window.exports = {};
-    window.require = name => name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
+    window.require = name => name === '../lib/pregnancy-trends' || name === './pregnancy-trends' ? window.exports : name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
       canAccess: (_, tab) => ['overview', 'patients', 'clinical', 'registration', 'pharmacy'].includes(tab),
       PatientContextProvider: ({ children }) => children,
       EncounterContextProvider: ({ children }) => children,
@@ -44,7 +44,8 @@ try {
     };
     window.writes = [];
   });
-  for (const component of ['clinical-patient-banner', 'obstetric-fields', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
+  await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/pregnancy-trends.ts') + '})();' });
+  for (const component of ['clinical-patient-banner', 'obstetric-fields', 'pregnancy-trends', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
     await page.addScriptTag({ content: '(() => {' + compile(component) + '})();' });
   }
   await page.evaluate(() => {
@@ -241,6 +242,75 @@ try {
   await expect(conclusion).toHaveValue('');
   await expect(select.locator('option')).toHaveCount(1);
   console.log('PASS encounter isolation');
+  // New EMR-05C read-only projection; no clinical writes in this test.
+  const writesBeforeTrends = await page.evaluate(() => writes.length);
+  await page.evaluate(() => {
+    const at = '2026-12-22T00:00:00Z';
+    pregnancy.id = 'episode-trends';
+    pregnancy.truncated = true;
+    pregnancy.visits = [{ id: 'visit-1', status: 'SIGNED', registration: { registrationDate: at },
+      vitalSigns: [{ id: 'v1', recordedAt: at, measuredAt: null, systolicBp: 120 }],
+      e02ClnFetalAssessmentEncounterId: [{ id: 'assess-b', fetusId: 'b', heartRateBpm: 141, notes: '  ' }, { id: 'assess-a', fetusId: 'a', heartRateBpm: 140 }], obstetricAssessment: { fundalHeightCm: 20, abortus: 0 },
+    }];
+    pregnancy.fetuses = [{ id: 'b', fetusNumber: 2 }, { id: 'a', fetusNumber: 1 }];
+    const report = (id, status, superseded, a, b) => ({
+      id, examAt: at, diagnosticReport: { id: 'diag-' + id, encounterId: 'next',
+        status, superseded, verifiedAt: status === 'DRAFT' ? null : at },
+      measurements: [{ id: id + 'b', fetusId: 'b', measuredAt: at, bpdMm: b },
+        { id: id + 'a', fetusId: 'a', measuredAt: at, bpdMm: a }],
+    });
+    pregnancy.reports = [report('original', 'FINAL', true, 30, 31),
+      report('corrected', 'CORRECTED', false, 42, 43), report('draft', 'DRAFT', false, 99, 99)];
+    render({ token: 'trends' });
+  });
+  await open('Riwayat Kehamilan');
+  const trends = page.getByRole('region', { name: 'Tren kehamilan aktual' });
+  await expect(trends.getByText('120 mmHg', { exact: true })).toBeVisible();
+  await expect(trends.getByText(/tren ini tidak lengkap/)).toBeVisible();
+  await trends.getByRole('combobox', { name: 'Parameter tren ibu' }).selectOption('weightKg');
+  await expect(trends.getByText('Tidak tercatat', { exact: true }).first()).toBeVisible();
+  await trends.getByRole('combobox', { name: 'Parameter tren janin' }).selectOption('bpdMm');
+  const values = trends.getByRole('list', { name: 'Observasi BPD' });
+  await expect(values.getByRole('listitem')).toHaveCount(1);
+  await expect(values).toContainText('42 mm');
+  const fetusPicker = trends.getByRole('combobox', { name: 'Janin untuk tren' });
+  await expect(fetusPicker.locator('option')).toHaveText(['Janin 1', 'Janin 2']);
+  await expect(trends.getByText(/Skala batang 0–43 mm/)).toBeVisible();
+  assert.ok(Math.abs(await values.locator('.fm-trend-track span').evaluate(el => parseFloat(el.style.width)) - 42 / 43 * 100) < 0.01);
+  await trends.getByRole('combobox', { name: 'Janin untuk tren' }).selectOption('b');
+  await expect(values).toContainText('43 mm');
+  await expect(values).not.toContainText('42 mm');
+  await expect(trends.getByText(/Skala batang 0–43 mm/)).toBeVisible();
+  assert.equal(await values.locator('.fm-trend-track span').evaluate(el => el.style.width), '100%');
+  const ancHistory = page.locator('.fm-ob-history').filter({ has: page.getByRole('heading', { name: 'Riwayat pemeriksaan antenatal' }) });
+  await ancHistory.locator('summary').click();
+  await expect(ancHistory.locator('.fm-ob-history-fetus h4')).toHaveText(['Janin 1', 'Janin 2']);
+  await expect(ancHistory.locator('dd').filter({ hasText: /^0$/ })).toHaveCount(1);
+  await expect(ancHistory.locator('.fm-ob-history-fetus').last().locator('dd').last()).toHaveText('—');
+  const ultrasoundHistory = page.locator('.fm-ob-history').filter({ has: page.getByRole('heading', { name: 'Riwayat USG terstruktur' }) });
+  await expect(ultrasoundHistory.locator('summary[data-status=FINAL]')).toContainText('Final · Digantikan');
+  const corrected = ultrasoundHistory.locator('summary[data-status=CORRECTED]');
+  await expect(corrected).toContainText('Koreksi final');
+  await corrected.click();
+  await expect(ultrasoundHistory.locator('details[open] .fm-ob-history-fetus h4')).toHaveText([/^Janin 1 ·/, /^Janin 2 ·/]);
+  for (const width of [390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'trend overflow at ' + width);
+  }
+  await open('USG Obstetri');
+  await page.getByText('Pratinjau laporan dan galeri USG (simulasi)', { exact: true }).click();
+  const demo = page.locator('.fm-usg-demo');
+  await expect(demo.getByText('DEMO · Data sintetis, bukan dokumen pasien.')).toBeVisible();
+  await expect(demo.locator('input[type=file], img, button')).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const patientHeader = page.locator('.emr-profile-header');
+  await expect(patientHeader).toHaveCSS('position', 'sticky');
+  await expect(patientHeader).toBeInViewport();
+  await expect(page.getByText('Pasien Sintetis')).toBeInViewport();
+  await expect(page.locator('.fm-ob-nav')).toBeInViewport();
+  assert.equal(await page.evaluate(() => writes.length), writesBeforeTrends);
+  console.log('PASS actual trend projection, twin separation, effective revision, responsive layout and inert demo');
+
 } finally {
   await browser.close();
 }

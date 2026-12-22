@@ -243,7 +243,7 @@ try {
       await expect(editor).toHaveAttribute('data-report-id', scanId);
       const selected = reportSelect.locator('option:checked');
       await expect(selected).toHaveAttribute('value', scanId);
-      const statusLabel = status === 'FINAL' ? 'Final' : 'Dikoreksi';
+      const statusLabel = status === 'FINAL' ? 'Final' : 'Koreksi final';
       await expect(selected).toHaveText(new RegExp('· ' + statusLabel + '$'));
       await expect(conclusion).toHaveValue(savedConclusion);
       // Native options can be hidden. Match the summary by exam time, status and saved content.
@@ -252,7 +252,7 @@ try {
       await expect(summary).toBeVisible();
       await expect(summary).toHaveAttribute('data-status', status);
       await expect(summary).toHaveText(
-        examTime + ' · USG Obstetri · ' + statusLabel + (status === 'CORRECTED' ? ' (koreksi)' : ''),
+        examTime + ' · USG Obstetri · ' + statusLabel,
       );
       await expect(editor.getByRole('button', { name: 'Simpan draft USG', exact: true })).toHaveCount(0);
       await expect(editor.getByRole('button', { name: 'Simpan draft koreksi' })).toBeVisible();
@@ -307,7 +307,24 @@ try {
     assert.equal(await prisma.coreAuditLog.count({ where: { entityId: correction.id, action: 'ULTRASOUND_FINALIZE' } }), 1);
     assert.equal(await prisma.clnDiagnosticReport.count({ where: { encounterId: persisted.id, reportType: 'OBSTETRIC_ULTRASOUND' } }), 2);
     await openSection('Riwayat Kehamilan');
-    await expect(workspace.locator('summary').filter({ hasText: /Dikoreksi/ })).toBeVisible();
+    await expect(workspace.locator('summary[data-status=CORRECTED]')).toContainText('Koreksi final');
+    await expect(workspace.locator('summary[data-status=FINAL][data-superseded=true]')).toContainText('Final · Digantikan');
+    const trends = workspace.getByRole('region', { name: 'Tren kehamilan aktual' });
+    await trends.getByRole('combobox', { name: 'Parameter tren janin' }).selectOption('bpdMm');
+    const trendRows = trends.getByRole('list', { name: 'Observasi BPD' }).getByRole('listitem');
+    const fetusSelect = trends.getByRole('combobox', { name: 'Janin untuk tren' });
+    await expect(fetusSelect.locator('option')).toHaveCount(count);
+    for (let index = 0; index < count; index++) {
+      await fetusSelect.selectOption({ index });
+      await expect(trendRows).toHaveCount(1); // Corrected final replaces original, not a second measurement.
+      await expect(trendRows).toContainText(String(40 + index) + ' mm');
+      await expect(trendRows).toContainText('Koreksi final');
+      await expect(trends.getByText(new RegExp('Skala batang 0–' + (39 + count) + ' mm'))).toBeVisible();
+    }
+    await trends.getByRole('combobox', { name: 'Parameter tren janin' }).selectOption('efwGrams');
+    await expect(trends.getByRole('list', { name: 'Observasi EFW tercatat' })).toContainText('Tidak tercatat');
+    console.log('PASS actual saved trends and effective revision: ' + count + ' fetus');
+
     await openSection('SOAP');
     await expect(page.locator('.fm-soap-panel')).toBeVisible();
     console.log(`PASS browser ${count === 1 ? 'singleton' : 'twin'} workflow and audited correction`);

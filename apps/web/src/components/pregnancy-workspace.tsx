@@ -2,13 +2,14 @@
 
 import React, { useEffect, useState } from 'react';
 import { Badge } from './ui/badge';
+import { PregnancyTrends, UltrasoundPreviewDemo } from './pregnancy-trends';
+import { displayRecorded as display, orderedFetuses, orderByFetusNumber, reportStatusLabel } from '../lib/pregnancy-trends';
 import { Button } from './ui/button';
 import { fetchSpecialtyContext, upsertEncounter, type SpecialtyContext, type EncounterItem, type UpsertEncounterPayload, type UltrasoundDraftInput } from '../lib/cln-api';
 
 type Props = { readOnlyReason?: string; onDirty?: (dirty: boolean) => void; onLinked?: (linked: boolean) => void; blocked: boolean; token: string; patientId: string; registrationId: string; encounterId: string; revision: string; editable: boolean; onSaved: (encounter: EncounterItem) => void; onSaving: (saving: boolean) => void };
 type Loaded = { contextKey: string; token: string; result?: SpecialtyContext; error?: boolean };
 
-const display = (value: string | number | null | undefined) => value ?? '—';
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 const instant = (value: string | null) => value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) : '—';
 const labels: Record<string, string> = {
@@ -20,7 +21,7 @@ const labels: Record<string, string> = {
 const localized = (code: string) => labels[code] ?? code;
 const card = 'fm-ob-card rounded-xl border border-border bg-card p-4';
 function Field({ label, value }: { label: string; value?: string | number | null }) {
-  return <div className="min-w-0"><dt className="text-xs text-slate-600">{label}</dt><dd className="mt-1 break-words font-medium text-slate-900">{display(value)}</dd></div>;
+  return <div className="min-w-0"><dt className="text-xs text-slate-600">{label}</dt><dd className={'mt-1 break-words font-medium text-slate-900' + (display(value) === '—' ? ' fm-missing' : '')}>{display(value)}</dd></div>;
 }
 
 export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked, token, patientId, registrationId, encounterId, revision, editable, onSaved, onSaving }: Props) {
@@ -227,7 +228,7 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
           <Button type="submit" disabled={busy || staleGroups.includes('count')}>Simpan jumlah janin</Button>
         </div>
       </form>}
-      {pregnancy.fetuses.map(fetus => {
+      {orderedFetuses(pregnancy.fetuses).map(fetus => {
         const assessment = visit?.e02ClnFetalAssessmentEncounterId.find(a => a.fetusId === fetus.id);
         return <div key={fetus.id} className="border-t border-border py-3">
           <h4 className="font-medium mb-2">{fetus.label ?? 'Janin ' + fetus.fetusNumber}</h4>
@@ -249,7 +250,8 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
         </div>;
       })}
     </div>
-    <div hidden={section !== 'Riwayat Kehamilan'} className={card}><h3 className="mb-3 font-semibold">Riwayat pemeriksaan antenatal</h3>
+    {section === 'Riwayat Kehamilan' && <PregnancyTrends key={pregnancy.id} pregnancy={pregnancy}/>}
+    <div hidden={section !== 'Riwayat Kehamilan'} className={card + ' fm-ob-history'}><h3 className="mb-3 font-semibold">Riwayat pemeriksaan antenatal</h3>
       {!pregnancy.visits.some(v => v.obstetricAssessment || v.e02ClnFetalAssessmentEncounterId.length) && <p>Belum ada catatan ANC dalam cakupan ini.</p>}
       {pregnancy.visits.filter(v => v.obstetricAssessment || v.e02ClnFetalAssessmentEncounterId.length).map(v => {
         const a = v.obstetricAssessment;
@@ -262,9 +264,9 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
             <Field label="Leopold" value={a.leopoldFindings}/><Field label="Edema" value={a.edema}/><Field label="Pemeriksaan" value={a.obstetricExam}/>
             <Field label="Tanda bahaya tercatat" value={a.dangerSigns}/><Field label="Konseling" value={a.counseling}/>
           </dl>}
-          {v.e02ClnFetalAssessmentEncounterId.map(item => {
+          {orderByFetusNumber(v.e02ClnFetalAssessmentEncounterId, pregnancy.fetuses).map(item => {
             const fetus = pregnancy.fetuses.find(f => f.id === item.fetusId);
-            return <div key={item.id}>
+            return <div key={item.id} className="fm-ob-history-fetus">
               <h4>{fetus?.label ?? (fetus ? 'Janin ' + fetus.fetusNumber : 'Janin di luar cakupan')}</h4>
               <dl><Field label="DJJ (bpm)" value={item.heartRateBpm}/><Field label="Presentasi" value={item.presentation}/>
                 <Field label="Gerakan" value={item.movement}/><Field label="Catatan" value={item.notes}/></dl>
@@ -284,10 +286,10 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
           <option value="">Draft baru</option>
           {selectedReport && !selected && <option value={selectedReport} disabled>Laporan tidak tersedia</option>}
           {reports.map(r =>
-            <option key={r.id} value={r.id}>{instant(r.examAt)} · {localized(r.diagnosticReport.status)}</option>)}
+            <option key={r.id} value={r.id}>{instant(r.examAt)} · {reportStatusLabel(r.diagnosticReport)}</option>)}
         </select></div>
-        {selected && <Badge variant={selected.diagnosticReport.status === 'FINAL' ? 'clinical-signed' : selected.diagnosticReport.status === 'CORRECTED' ? 'clinical-amended' : 'clinical-draft'}>
-          {localized(selected.diagnosticReport.status)}
+        {selected && <Badge variant={selected.diagnosticReport.superseded ? 'clinical-locked' : selected.diagnosticReport.status === 'FINAL' ? 'clinical-signed' : selected.diagnosticReport.status === 'CORRECTED' ? 'clinical-amended' : 'clinical-draft'}>
+          {reportStatusLabel(selected.diagnosticReport)}
         </Badge>}</div>
         {stale && <p role="alert">Kunjungan berubah. Tinjau perubahan sebelum memuat ulang.
           <button type="button" onClick={() => setChanges(null)}>Buang perubahan dan muat ulang</button>
@@ -301,11 +303,12 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
 
       </div>}
     </div>
-    <div hidden={section !== 'USG Obstetri' && section !== 'Riwayat Kehamilan'} className={card}>
+    {section === 'USG Obstetri' && <UltrasoundPreviewDemo/>}
+    <div hidden={section !== 'USG Obstetri' && section !== 'Riwayat Kehamilan'} className={card + ' fm-ob-history'}>
       <h3>Riwayat USG terstruktur</h3>
       {!pregnancy.reports.length && <p>Belum ada laporan USG dalam cakupan ini.</p>}
       {pregnancy.reports.map(r => <details key={r.id} className="border-t py-3">
-        <summary className="cursor-pointer font-medium" data-status={r.diagnosticReport.status}>{instant(r.examAt)} · {r.diagnosticReport.title} · {localized(r.diagnosticReport.status)}{r.diagnosticReport.supersedesId ? ' (koreksi)' : ''}</summary>
+        <summary className="cursor-pointer font-medium" data-status={r.diagnosticReport.status} data-superseded={r.diagnosticReport.superseded === true}>{instant(r.examAt)} · {r.diagnosticReport.title} · {reportStatusLabel(r.diagnosticReport)}{r.diagnosticReport.supersedesId && r.diagnosticReport.status !== 'CORRECTED' ? ' (koreksi)' : ''}</summary>
         <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
           <Field label="Jenis pemeriksaan" value={r.examType}/><Field label="Indikasi" value={r.indication}/><Field label="Pendekatan" value={r.approach}/>
           <Field label="Uterus" value={r.uterusFindings}/><Field label="Adneksa" value={r.adnexaFindings}/><Field label="Panjang serviks (mm)" value={r.cervixLengthMm}/>
@@ -313,7 +316,7 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, blocked,
           {r.diagnosticReport.supersedesId && <Field label="Koreksi atas laporan" value={instant(pregnancy.reports.find(old => old.diagnosticReport.id === r.diagnosticReport.supersedesId)?.examAt ?? null)}/>}
           <Field label="Kesimpulan tercatat" value={r.diagnosticReport.conclusion}/>
         </dl>
-        {r.measurements.map(m => <div key={m.id} className="mt-3 rounded-lg border border-slate-200 p-3">
+        {orderByFetusNumber(r.measurements, pregnancy.fetuses).map(m => <div key={m.id} className="fm-ob-history-fetus rounded-lg border border-slate-200">
           <h4 className="mb-2 font-semibold">{pregnancy.fetuses.find(f => f.id === m.fetusId)?.label ||
             (pregnancy.fetuses.find(f => f.id === m.fetusId) ? 'Janin ' + pregnancy.fetuses.find(f => f.id === m.fetusId)!.fetusNumber : 'Identitas janin di luar batas tampilan')} · {instant(m.measuredAt)}</h4>
           <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -386,7 +389,7 @@ function UltrasoundEditor({ pregnancy, report, edits, onEdit, busy, save }: {
       {textFields.map(([field, label]) => <label key={field}>{label}<input {...fieldProps(field, report?.[field])} required={field === 'examType'} maxLength={field === 'examType' ? 100 : 4000} className={inputClass}/></label>)}
       <label>Panjang serviks (mm)<input {...fieldProps('cervixLengthMm', report?.cervixLengthMm)} type="number" min="0" max="999" step="0.0001" className={inputClass}/></label>
     </div>
-    {pregnancy.fetuses.map(fetus => {
+    {orderedFetuses(pregnancy.fetuses).map(fetus => {
       const measurement = report?.measurements.find(m => m.fetusId === fetus.id);
       return <fieldset key={fetus.id} className="fm-ob-biometry grid gap-3 md:grid-cols-3 border border-border rounded-lg p-3">
         <legend className="font-medium">{fetus.label ?? 'Janin ' + fetus.fetusNumber}</legend>

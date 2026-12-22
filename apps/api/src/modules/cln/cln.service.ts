@@ -261,11 +261,12 @@ export class ClnService {
       if (!episode) return shared;
       const visits = await tx.clnEncounter.findMany({
         where: visitScope, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 51,
-        select: { id: true, registration: { select: { registrationDate: true } },
-          vitalSigns: { orderBy: { recordedAt: 'desc' }, take: 1, select: { recordedAt: true,
+        select: { id: true, status: true, registration: { select: { registrationDate: true } },
+          vitalSigns: { orderBy: [{ recordedAt: 'desc' }, { id: 'asc' }], take: 1, select: { id: true, recordedAt: true, measuredAt: true,
             systolicBp: true, diastolicBp: true, heartRate: true, respiratory: true, temperatureC: true, spo2: true, weightKg: true } },
           e02ClnFetalAssessmentEncounterId: { where: { fetus: { pregnancyEpisodeId: episode.id } },
-            select: { id: true, fetusId: true, heartRateBpm: true, presentation: true, movement: true, notes: true } },
+            orderBy: [{ assessedAt: 'desc' }, { id: 'asc' }],
+            select: { id: true, fetusId: true, assessedAt: true, heartRateBpm: true, presentation: true, movement: true, notes: true } },
           obstetricAssessment: { select: { gravida: true, para: true, abortus: true, hpht: true,
             gestationalAgeWeeks: true, gestationalAgeDays: true, fundalHeightCm: true,
             fetalHeartRateBpm: true, fetalMovement: true, maternalSymptoms: true,
@@ -279,7 +280,13 @@ export class ClnService {
         select: { id: true, examType: true, examAt: true, indication: true, approach: true,
           uterusFindings: true, adnexaFindings: true, cervixLengthMm: true, fetalCount: true,
           chorionicity: true, amnionicity: true,
-          diagnosticReport: { select: { id: true, encounterId: true, title: true, status: true, conclusion: true, supersedesId: true } },
+          diagnosticReport: { select: { id: true, encounterId: true, title: true, status: true, conclusion: true, supersedesId: true, verifiedAt: true,
+            // Check approved successors in the same authorized scope, independently
+            // of the limited history page. A pending correction does not replace a final report.
+            e02ClnDiagnosticReportSupersedesId: { where: { encounter: visitScope,
+              reportType: 'OBSTETRIC_ULTRASOUND', status: 'CORRECTED', verifiedAt: { not: null } },
+              take: 1, select: { id: true } },
+          } },
           e02ClnFetalBiometryUltrasoundReportId: {
             where: { fetus: { pregnancyEpisodeId: episode.id } },
             orderBy: [{ measuredAt: 'desc' }, { id: 'asc' }], take: 31,
@@ -297,8 +304,11 @@ export class ClnService {
           ? episode.e02ClnPregnancyDatingPregnancyEpisodeId[0] : null,
         fetuses: episode.e02ClnFetusPregnancyEpisodeId.slice(0, 30),
         visits: visits.slice(0, 50),
-        reports: reports.slice(0, 50).map(({ e02ClnFetalBiometryUltrasoundReportId: measurements, ...report }) =>
-          ({ ...report, measurements: measurements.slice(0, 30), measurementsTruncated: measurements.length > 30 })),
+        reports: reports.slice(0, 50).map(({ e02ClnFetalBiometryUltrasoundReportId: measurements, diagnosticReport, ...report }) => {
+          const { e02ClnDiagnosticReportSupersedesId: successors, ...diagnostic } = diagnosticReport;
+          return { ...report, diagnosticReport: { ...diagnostic, superseded: successors.length > 0 },
+            measurements: measurements.slice(0, 30), measurementsTruncated: measurements.length > 30 };
+        }),
         truncated: episode.e02ClnFetusPregnancyEpisodeId.length > 30 || visits.length > 50 || reports.length > 50,
       } };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
