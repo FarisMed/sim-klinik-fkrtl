@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "status": "UAT_VERIFIED",
+  "packageVersion": "1.1.0",
+  "rVersion": "R version 4.5.0 (2025-04-11)",
+  "cases": 17026,
+  "coverage": 19420,
+  "groups": {
+    "daily": 3654,
+    "wfl_grid": 1302,
+    "wfl_half": 1300,
+    "wfh_grid": 1102,
+    "wfh_half": 1100,
+    "edges": 7920,
+    "missing": 648
+  },
+  "stats": {
+    "wfa": {
+      "compared": 15546,
+      "missing": 1024,
+      "suppressed": 456,
+      "lowFlags": 2882,
+      "highFlags": 2846,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    },
+    "lhfa": {
+      "compared": 14274,
+      "missing": 976,
+      "suppressed": 1776,
+      "lowFlags": 3133,
+      "highFlags": 2713,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    },
+    "wfl": {
+      "compared": 6032,
+      "missing": 1176,
+      "suppressed": 1688,
+      "lowFlags": 656,
+      "highFlags": 984,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    },
+    "wfh": {
+      "compared": 5842,
+      "missing": 2136,
+      "suppressed": 152,
+      "lowFlags": 648,
+      "highFlags": 432,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    },
+    "bmifa": {
+      "compared": 14194,
+      "missing": 992,
+      "suppressed": 1840,
+      "lowFlags": 2320,
+      "highFlags": 2396,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    },
+    "hcfa": {
+      "compared": 15642,
+      "missing": 1024,
+      "suppressed": 360,
+      "lowFlags": 3080,
+      "highFlags": 2200,
+      "maxAbsError": 0,
+      "roundingDifferences": 0
+    }
+  },
+  "policies": {
+    "under9_standing": 3960,
+    "unknown_sex": 720,
+    "unknown_age": 1080,
+    "unknown_posture": 224,
+    "unknown_edema": 288
+  },
+  "referenceSha256": "367fe8919a2fe790bb749817943309e5a35e0b7baed5d1544ef461b6950241ca",
+  "sourceArchive": {
+    "url": "https://cran.r-project.org/src/contrib/anthro_1.1.0.tar.gz",
+    "sha256": "191672c4fa15ee0089eba241837c8d8dd95b52a5b94c2110d87ce15c84a8cce7"
+  },
+  "totals": {
+    "compared": 71530,
+    "missing": 7328,
+    "suppressed": 6272,
+    "lowFlags": 12719,
+    "highFlags": 11571,
+    "roundingDifferences": 0,
+    "maxAbsError": 0
+  },
+  "otherChecks": {
+    "unitTests": {
+      "passed": 25,
+      "failed": 0
+    },
+    "generatedArtifactUnitTests": {
+      "passed": 4,
+      "failed": 0
+    },
+    "targetedTypeScript": "PASS",
+    "patchApplyAndReverse": "PASS",
+    "chromium": "BLOCKED: OS socket permission",
+    "windowsSetup": "PENDING LOCAL",
+    "integratedUAT": "PENDING LOCAL",
+    "referenceArtifactRetained": false,
+    "clinicalApproval": false
+  },
+  "baseline": "23c3f6422d804ef9e86fee44f5c7ed7c333d38f2",
+  "patchPrerequisite": "EMR-06C.01 applied"
+}

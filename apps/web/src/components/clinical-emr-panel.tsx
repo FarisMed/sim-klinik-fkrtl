@@ -58,6 +58,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
   const [respiratory, setRespiratory] = useState('');
   const [temperatureC, setTemperatureC] = useState('');
   const [spo2, setSpo2] = useState('');
+  const [measuredAt, setMeasuredAt] = useState('');
+  const [heightMethod, setHeightMethod] = useState<'' | 'RECUMBENT_LENGTH' | 'STANDING_HEIGHT'>('');
   const [weightKg, setWeightKg] = useState('');
   const [heightCm, setHeightCm] = useState('');
   const [headCircumferenceCm, setHeadCircumferenceCm] = useState('');
@@ -113,7 +115,7 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     window.addEventListener('beforeunload',warn);
     return()=>window.removeEventListener('beforeunload',warn);
   },[dirty,saving,sendingPrescription]);
-  function clearVitals(){setSystolicBp('');setDiastolicBp('');setHeartRate('');setRespiratory('');setTemperatureC('');setSpo2('');setWeightKg('');setHeightCm('');setHeadCircumferenceCm('');setMidUpperArmCircumferenceCm('');}
+  function clearVitals(){setMeasuredAt('');setHeightMethod('');setSystolicBp('');setDiastolicBp('');setHeartRate('');setRespiratory('');setTemperatureC('');setSpo2('');setWeightKg('');setHeightCm('');setHeadCircumferenceCm('');setMidUpperArmCircumferenceCm('');}
   function lockAccess(){
     accessGeneration.current++;queueGeneration.current++;
     setAccessLocked(true);setEncounter(null);setLoadedRegistrationId('');setQueues([]);setSelectedRegId('');
@@ -284,6 +286,12 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
     }
     if(diagnosisChanged&&(!icd10Code.trim()||!icd10Name.trim())){setError('Lengkapi kode dan nama diagnosis');return false;}
     if(procedureChanged&&(!procedureName.trim()||!procedurePrice.trim())){setError('Lengkapi tindakan dan tarif');return false;}
+    if (pediatric && measuredAt && !(weightKg || heightCm || headCircumferenceCm || midUpperArmCircumferenceCm)) {
+      setError('Waktu ukur memerlukan pengukuran antropometri.'); return false;
+    }
+    if (pediatric && heightMethod && !heightCm) {
+      setError('Metode panjang/tinggi memerlukan nilai panjang/tinggi.'); return false;
+    }
     const form=new FormData(formElement);
     const context=activeContext.current,generation=accessGeneration.current;
     saveLock.current=true;
@@ -303,6 +311,8 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
           spo2: spo2 ? Number(spo2) : undefined,
           weightKg: weightKg ? Number(weightKg) : undefined,
           heightCm: heightCm ? Number(heightCm) : undefined,
+          measuredAt: pediatric && measuredAt ? measuredAt + (measuredAt.length === 16 ? ':00' : '') + '+07:00' : undefined,
+          heightMeasurementMethod: pediatric && heightMethod ? heightMethod : undefined,
           headCircumferenceCm: pediatric && headCircumferenceCm ? Number(headCircumferenceCm) : undefined,
           midUpperArmCircumferenceCm: pediatric && midUpperArmCircumferenceCm ? Number(midUpperArmCircumferenceCm) : undefined,
         },
@@ -606,6 +616,15 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
               </div>
               {pediatric && <div className="fm-anthropometry">
                 <strong>Antropometri · pengukuran baru</strong>
+                <div className="fm-anthropometry-inputs">
+                  <label>Waktu ukur (WIB)<input type="datetime-local" value={measuredAt} disabled={isLocked || saving || !canEditClinical}
+                    onChange={e=>setMeasuredAt(e.target.value)}/></label>
+                  <label>Posisi pengukuran panjang/tinggi<select value={heightMethod} disabled={isLocked || saving || !canEditClinical}
+                    onChange={e=>setHeightMethod(e.target.value as typeof heightMethod)}>
+                    <option value="">Belum tercatat</option><option value="RECUMBENT_LENGTH">Telentang (panjang badan)</option>
+                    <option value="STANDING_HEIGHT">Berdiri (tinggi badan)</option></select></label>
+                </div>
+                <p className="fm-trend-note">Waktu ukur dan posisi harus sesuai pengukuran aktual; jangan mengisi berdasarkan perkiraan.</p>
                 <p className="fm-trend-note">Isi hanya nilai yang diukur untuk pencatatan baru. Hasil tersimpan tersedia pada Riwayat TTV.</p>
                 <div className="fm-anthropometry-inputs">
                   <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>

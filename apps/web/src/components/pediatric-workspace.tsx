@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { PediatricWhoGrowth } from './pediatric-who-growth';
 import type { PediatricContext, VitalSignItem } from '../lib/cln-api';
 import { pediatricMetrics, pediatricDisplay, recordedMeasurement, currentPediatricVisit,
   observationTime, pediatricSeries, pediatricScaleMax, type PediatricMetric } from '../lib/pediatric-trends';
@@ -60,7 +61,7 @@ export function PediatricWorkspace({data,section,onSection}: {data: PediatricCon
         : <p>Belum ada asesmen anak dalam kunjungan ini.</p>}
       <p className="fm-trend-note">{current.status === 'SIGNED' || current.status === 'AMENDED' ? 'RME telah dikunci. Catatan dan pengukuran tersimpan hanya dapat dibaca; catatan tambahan melalui addendum sesuai hak akses.' : 'Asesmen terstruktur hanya baca. Catatan klinis dan TTV dapat dicatat melalui SOAP sesuai hak akses.'}</p>
     </div>}
-    {selectedSection === 'Pertumbuhan' && <section aria-label="Tren antropometri aktual" className={card}>
+    {selectedSection === 'Pertumbuhan' && <><PediatricWhoGrowth data={data}/><section aria-label="Tren antropometri aktual" className={card}>
       <h3>Tren antropometri aktual</h3>
       <p className="fm-trend-note">Observasi terakhir per kunjungan dalam cakupan dokter dan poli ini; bukan kurva referensi, Z-score atau penilaian klinis.</p>
       {data.truncated && <p role="status" className="text-amber-800">Riwayat dibatasi hingga 50 kunjungan terdahulu. Tren mungkin tidak lengkap.</p>}
@@ -79,7 +80,7 @@ export function PediatricWorkspace({data,section,onSection}: {data: PediatricCon
           {point.value !== null && point.at && <div className="fm-trend-track" aria-hidden="true"><span style={{width: (scale > 0 ? point.value/scale*100 : 0) + '%'}}/></div>}
         </div></li>)}
       </ol>
-    </section>}
+    </section></>}
     {selectedSection === 'Riwayat Anak' && <div className={card + ' fm-ob-history'}>
       <h3>Riwayat kunjungan anak</h3>
       <p className="fm-trend-note">Kunjungan ini dan kunjungan sebelumnya yang ditandatangani dalam cakupan dokter/poli yang sama.{data.truncated ? ' Riwayat dibatasi 50 kunjungan terdahulu.' : ''}</p>

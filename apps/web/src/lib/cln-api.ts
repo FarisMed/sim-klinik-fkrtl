@@ -150,6 +150,8 @@ export interface UpsertEncounterPayload {
     heightCm?: number;
     headCircumferenceCm?: number;
     midUpperArmCircumferenceCm?: number;
+    measuredAt?: string;
+    heightMeasurementMethod?: 'RECUMBENT_LENGTH' | 'STANDING_HEIGHT';
     painScale?: number;
     notes?: string;
   };
@@ -312,6 +314,8 @@ export interface PediatricVisit {
 }
 
 export interface PediatricContext {
+  demographics?: { birthDate: string | null; gender: string };
+  uatSynthetic?: boolean;
   currentEncounterId: string;
   visits: PediatricVisit[];
   truncated: boolean;

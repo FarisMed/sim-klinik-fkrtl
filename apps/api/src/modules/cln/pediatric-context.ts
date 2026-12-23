@@ -18,3 +18,15 @@ export function pediatricHistoryScope(patientId: string, unitId: string, practit
     signedAt: { not: null },
   };
 }
+
+// Dedicated fixture identity, not generic isDummy alone (which may default true).
+export function isSyntheticPediatricUat(
+  actor: { isDummy: boolean; username: string },
+  patient: { isDummy: boolean },
+  unitCode: string,
+  visits: readonly { isDummy: boolean; registration: { isDummy: boolean } }[],
+): boolean {
+  return actor.isDummy === true && actor.username === 'pediatric-doctor@integrated-uat.example.invalid' &&
+    patient.isDummy === true && unitCode === 'PEDIATRIC-UAT' && visits.length > 0 &&
+    visits.every(v => v.isDummy === true && v.registration.isDummy === true);
+}

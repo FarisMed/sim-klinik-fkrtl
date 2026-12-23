@@ -30,3 +30,12 @@ test('invalid values are rejected, not converted to missing measurements or zero
     }
   }
 });
+
+test('measurement metadata is explicit, optional and strictly typed', () => {
+  assert.equal(errors({ heightCm: 95, measuredAt: '2026-12-23T08:30:00+07:00', heightMeasurementMethod: 'STANDING_HEIGHT' }).length, 0);
+  assert.equal(errors({ measuredAt: '2026-12-23T01:30:00Z', heightMeasurementMethod: 'RECUMBENT_LENGTH' }).length, 0);
+  for (const value of [null, '', '2026-12-23', '2026-12-23T08:30:00', '2026-02-30T08:30:00Z'])
+    assert.ok(errors({ measuredAt: value }).some(e => e.property === 'measuredAt'));
+  for (const value of [null, '', 'UNKNOWN', 'standing', 1])
+    assert.ok(errors({ heightMeasurementMethod: value }).some(e => e.property === 'heightMeasurementMethod'));
+});

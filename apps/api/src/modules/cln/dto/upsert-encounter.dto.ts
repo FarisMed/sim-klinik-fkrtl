@@ -68,6 +68,15 @@ export class VitalSignInputDto {
   @Max(260)
   heightCm?: number;
 
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/)
+  measuredAt?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['RECUMBENT_LENGTH', 'STANDING_HEIGHT'])
+  heightMeasurementMethod?: 'RECUMBENT_LENGTH' | 'STANDING_HEIGHT';
+
   // Recorded measurements only; these bounds are input limits, not growth classifications.
   @ValidateIf((_object, value) => value !== undefined)
   @IsNumber({ maxDecimalPlaces: 2 })

@@ -6,6 +6,9 @@ import { requireIntegratedUrl, verifyIntegratedTarget, verifyIntegratedFixtures 
 const require = createRequire(import.meta.url);
 const { PrismaClient } = require('@prisma/client');
 const { chromium, expect } = require('../../../web/node_modules/@playwright/test');
+// This mode asserts the state of the actual served build, not an in-memory UI mock.
+const whoMode = process.env.FARISMED_WHO_INTEGRATED_MODE ?? 'legacy';
+assert.ok(['legacy', 'preview', 'disabled'].includes(whoMode), 'Invalid WHO integrated UAT mode');
 const prisma = new PrismaClient({ datasourceUrl: requireIntegratedUrl() });
 const username = 'pediatric-doctor@integrated-uat.example.invalid';
 const api = 'http://localhost:4000/api/v1';
@@ -106,6 +109,13 @@ async function run() {
   await context.route('**/*', route => allowed.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
   await context.routeWebSocket(/.*/, socket => socket.close());
   const page = await context.newPage();
+  // Count browser clinical mutations only during read-only WHO interactions.
+  const clinicalWrites = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.origin === 'http://localhost:4000' && url.pathname.startsWith('/api/v1/cln/') &&
+        ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) clinicalWrites.push(request.method());
+  });
   await page.goto(ui);
   await page.getByLabel('Nama pengguna atau surel').fill(username);
   await page.getByLabel('Kata sandi', { exact: true }).fill(password);
@@ -184,6 +194,10 @@ async function run() {
   await expect(soap).toBeVisible();
   await expect(soap.getByLabel('HPHT', { exact: true })).toHaveCount(0);
   for (const [key, value] of Object.entries(current)) await soap.getByLabel(labels[key], { exact: true }).fill(String(value));
+  const localMeasure = new Date(Date.now() + 7*3600000 - 120000).toISOString().slice(0,16);
+  await soap.getByLabel('Waktu ukur (WIB)', { exact: true }).fill(localMeasure);
+  const heightMethod = soap.getByRole('combobox', { name: 'Posisi pengukuran panjang/tinggi', exact: true });
+  await heightMethod.selectOption('STANDING_HEIGHT');
   await soap.getByLabel('Subjective (Anamnesis)').fill('Synthetic pediatric SOAP ' + tag);
   await soap.getByLabel('Objective (Pemeriksaan Fisik)').fill('Synthetic examination');
   await soap.getByLabel('Assessment (Analisis Klinis)').fill('Synthetic assessment');
@@ -213,10 +227,17 @@ async function run() {
   assert.equal(saved.vitalSigns.length, 1);
   for (const [key, value] of Object.entries(current)) assert.equal(Number(saved.vitalSigns[0][key]), value);
   assert.equal(saved.vitalSigns[0].recordedBy, actor.id);
+  assert.equal(saved.vitalSigns[0].measuredAt.toISOString(), new Date(localMeasure + ':00+07:00').toISOString());
+  assert.equal(saved.vitalSigns[0].heightMeasurementMethod, 'STANDING_HEIGHT');
   const actual = await projection(main);
   assert.equal(actual.context.encounterVersion, saved.updatedAt.toISOString());
   const latest = actual.pediatric.visits.find(v => v.id === saved.id).vitalSigns[0];
   for (const [key, value] of Object.entries(current)) assert.equal(Number(latest[key]), value);
+  assert.equal(latest.measuredAt, saved.vitalSigns[0].measuredAt.toISOString());
+  assert.equal(latest.heightMeasurementMethod, 'STANDING_HEIGHT');
+  assert.ok(actual.pediatric.demographics.birthDate);
+  assert.equal(actual.pediatric.demographics.gender, main.patient.gender);
+  assert.equal(actual.pediatric.uatSynthetic, true);
   const metricValues = workspace.locator('.fm-ob-metrics');
   for (const [key, value] of Object.entries(current)) await expect(metricValues.getByText(String(value).replace('.', ',') + ' ' + unitFor(key), { exact: true })).toBeVisible();
   for (const text of Object.values(labels)) await expect(soap.getByLabel(text, { exact: true })).toHaveValue('');
@@ -226,6 +247,75 @@ async function run() {
 
   stage = 'longitudinal trends and signed history';
   await open('Pertumbuhan');
+  const who = workspace.getByRole('region', { name: 'Referensi pertumbuhan WHO' });
+  const chart = who.getByRole('group', { name: /Kurva referensi/ });
+  const indicator = who.getByLabel('Indikator WHO');
+  const rows = who.locator('tbody tr');
+  const points = who.locator('.fm-who-point');
+  await expect(who).toBeVisible();
+  async function clinicalSnapshot() {
+    await verifyIntegratedTarget(prisma);
+    const ids = [main.encounter.id, prior.encounter.id, unsigned.encounter.id, other.encounter.id];
+    const encounters = await prisma.clnEncounter.findMany({
+      where: { id: { in: ids } }, orderBy: { id: 'asc' },
+      include: { vitalSigns: { orderBy: { id: 'asc' } }, diagnoses: { orderBy: { id: 'asc' } } },
+    });
+    const auditCount = await prisma.coreAuditLog.count({ where: { entityId: { in: ids } } });
+    return { encounters, auditCount };
+  }
+  async function verifyReadOnly(action) {
+    const before = await clinicalSnapshot();
+    const writeCount = clinicalWrites.length;
+    await action();
+    assert.equal(clinicalWrites.length, writeCount, 'WHO navigation triggered a clinical mutation');
+    assert.deepEqual(await clinicalSnapshot(), before, 'WHO navigation modified clinical records');
+  }
+  async function expectDisabled() {
+    await expect(who.getByText(/belum diimpor dan divalidasi|hanya tersedia untuk UAT lokal/)).toBeVisible();
+    for (const id of ['wfa', 'lhfa', 'wfl', 'wfh', 'bmifa', 'hcfa']) {
+      await indicator.selectOption(id);
+      await expect(chart).toHaveCount(0);
+      await expect(points).toHaveCount(0);
+      await expect(rows).toHaveCount(0);
+    }
+  }
+  async function expectMainWho() {
+    await expect(who.getByText(/Sumber: WHO anthro 1\.1\.0/)).toBeVisible();
+    for (const id of ['wfa', 'lhfa', 'wfl', 'wfh', 'bmifa', 'hcfa']) {
+      await indicator.selectOption(id);
+      await expect(chart).toBeVisible();
+      await expect(who.locator('.fm-who-reference')).toHaveCount(5);
+      await expect(rows).toHaveCount(2);
+      if (['wfa', 'wfl', 'wfh', 'bmifa'].includes(id)) {
+        await expect(points).toHaveCount(0);
+        await expect(rows.getByText(/Status edema belum dikonfirmasi/)).toHaveCount(2);
+        await expect(who.locator('.fm-who-summary')).toContainText('Tidak tersedia');
+      } else if (id === 'lhfa') {
+        await expect(points).toHaveCount(1);
+        const standing = rows.locator('td').filter({ has: page.getByText('Tinggi berdiri', { exact: true }) });
+        await expect(standing).toBeVisible();
+        await expect(standing).toHaveText(/^95 cm\s*Tinggi berdiri$/);
+        await expect(standing.locator('small')).toBeVisible();
+        await expect(rows.getByText(/Pengukuran atau metode panjang\/tinggi belum lengkap/)).toBeVisible();
+      } else {
+        await expect(points).toHaveCount(2);
+        await expect(rows.getByText('48,2 cm', { exact: true })).toBeVisible();
+        await expect(rows.getByText('49,1 cm', { exact: true })).toBeVisible();
+        await expect(who.locator('.fm-who-patient-line')).toHaveCount(1);
+        await expect(who.locator('.fm-who-summary')).toContainText('49,1 cm');
+        await points.last().focus();
+        await expect(who.locator('.fm-who-point-detail')).toContainText(/49,1 cm.*Z -?\d/);
+        await points.last().press('Escape');
+        await expect(who.locator('.fm-who-point-detail')).toContainText('fokuskan titik');
+      }
+    }
+  }
+  if (whoMode !== 'legacy') {
+    stage = 'WHO actual browser draft and read-only preview';
+    await verifyReadOnly(whoMode === 'preview' ? expectMainWho : expectDisabled);
+    pass('WHO-I01', 'actual browser reference state, six indicators and no clinical mutations');
+    stage = 'longitudinal trends and signed history';
+  }
   const trends = workspace.getByRole('region', { name: 'Tren antropometri aktual' });
   for (const [key, value] of Object.entries(current)) {
     await trends.getByLabel('Parameter antropometri').selectOption(key);
@@ -248,8 +338,26 @@ async function run() {
   await expect(workspace.locator('.fm-ob-metrics dd').filter({ hasText: /^—$/ })).toHaveCount(5);
   const different = await projection(other);
   assert.ok(!different.pediatric.visits.some(v => v.id === main.encounter.id || v.id === prior.encounter.id));
+  if (whoMode !== 'legacy') {
+    stage = 'WHO patient switch isolation';
+    await open('Pertumbuhan');
+    await verifyReadOnly(async () => {
+      if (whoMode === 'disabled') return expectDisabled();
+      await indicator.selectOption('hcfa');
+      await expect(chart).toBeVisible();
+      await expect(points).toHaveCount(0);
+      await expect(rows).toHaveCount(1);
+      await expect(rows.getByText('Belum ada pengukuran.', { exact: true })).toBeVisible();
+      await expect(who.getByText('49,1 cm', { exact: true })).toHaveCount(0);
+      await expect(who.locator('.fm-who-tooltip')).toHaveCount(0);
+    });
+    pass('WHO-I02', 'WHO patient switch has no prior patient measurements');
+    stage = 'patient switch and denied context';
+  }
   await open('SOAP');
   for (const text of Object.values(labels)) await expect(page.locator('.fm-soap-form').getByLabel(text, { exact: true })).toHaveValue('');
+  await expect(soap.getByLabel('Waktu ukur (WIB)', { exact: true })).toHaveValue('');
+  await expect(heightMethod).toHaveValue('');
   await denied(pathFor(main.patient.id, other.registration.id));
   await denied(pathFor(other.patient.id, main.registration.id));
   assert.equal(await prisma.clnVitalSign.count({ where: { encounterId: other.encounter.id } }), 0);
@@ -265,8 +373,23 @@ async function run() {
   assert.equal(Number(partial.midUpperArmCircumferenceCm), 13.2);
   assert.equal(partial.weightKg, null);
   assert.equal(partial.heightCm, null);
+  assert.equal(partial.measuredAt, null);
+  assert.equal(partial.heightMeasurementMethod, null);
   await expect(workspace.locator('.fm-ob-metrics').getByText('45,3 cm', { exact: true })).toBeVisible();
   pass('PED-05B', 'standalone pediatric measures persist; omitted values remain null');
+  if (whoMode === 'preview') {
+    stage = 'WHO undated measurement';
+    await open('Pertumbuhan');
+    await verifyReadOnly(async () => {
+      await indicator.selectOption('hcfa');
+      await expect(chart).toBeVisible();
+      await expect(points).toHaveCount(0);
+      await expect(rows).toHaveCount(1);
+      await expect(rows.getByText('45,3 cm', { exact: true })).toBeVisible();
+      await expect(rows.getByText(/Tanggal lahir atau waktu ukur belum terverifikasi/)).toBeVisible();
+    });
+    pass('WHO-I03', 'raw measurement remains visible but missing measurement time prevents plotting');
+  }
 
   stage = 'specialty authorization';
   await denied(pathFor(foreign.registration.patientId, foreign.registrationId));
@@ -313,6 +436,12 @@ async function run() {
   await expect(page.getByText('Addendum setelah penandatanganan',{exact:true})).toBeVisible();
   assert.equal(await prisma.clnVitalSign.count({ where: { encounterId: signed.id } }), 1);
   pass('PED-08', 'draft readback, final sign, audit and locked write rejection');
+  if (whoMode !== 'legacy') {
+    stage = 'WHO signed encounter readback';
+    await open('Pertumbuhan');
+    await verifyReadOnly(whoMode === 'preview' ? expectMainWho : expectDisabled);
+    pass('WHO-I04', 'signed encounter reference remains read-only and consistent');
+  }
 
   stage = 'postflight target and obstetric preservation';
   assert.deepEqual(await prisma.clnEncounter.findMany({ where: obScope, orderBy: { id: 'asc' }, select: { id: true, updatedAt: true, status: true, pregnancyEpisodeId: true } }), obBefore);

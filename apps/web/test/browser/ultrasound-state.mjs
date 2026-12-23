@@ -29,7 +29,7 @@ try {
   }
   await page.evaluate(() => {
     window.exports = {};
-    window.require = name => name === '../lib/pregnancy-trends' || name === './pregnancy-trends' || name === '../lib/pediatric-trends' || name === './pediatric-workspace' ? window.exports : name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
+    window.require = name => name === '../lib/who-growth-reference.json' ? {__esModule:true,default:{}} : name === '../lib/who-growth' || name === '../lib/who-growth-display' || name === './who-growth' || name === './pediatric-who-growth' || name === '../lib/pregnancy-trends' || name === './pregnancy-trends' || name === '../lib/pediatric-trends' || name === './pediatric-workspace' ? window.exports : name === 'react' ? React : name === './ui/button' ? { Button: 'button' } : name === './ui/badge' ? { Badge: 'span' } : name === 'lucide-react' ? { AlertTriangle: 'span', ShieldAlert: 'span', PanelLeft: 'span' } : {
       canAccess: (_, tab) => ['overview', 'patients', 'clinical', 'registration', 'pharmacy'].includes(tab),
       PatientContextProvider: ({ children }) => children,
       EncounterContextProvider: ({ children }) => children,
@@ -46,7 +46,9 @@ try {
   });
   await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/pregnancy-trends.ts') + '})();' });
   await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/pediatric-trends.ts') + '})();' });
-  for (const component of ['clinical-patient-banner', 'obstetric-fields', 'pregnancy-trends', 'pediatric-workspace', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
+  await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/who-growth.ts') + '})();' });
+  await page.addScriptTag({ content: '(() => {' + compile('', 'src/lib/who-growth-display.ts') + '})();' });
+  for (const component of ['pediatric-who-growth', 'clinical-patient-banner', 'obstetric-fields', 'pregnancy-trends', 'pediatric-workspace', 'pregnancy-workspace', 'dashboard-sidebar', 'patient-profile-layout']) {
     await page.addScriptTag({ content: '(() => {' + compile(component) + '})();' });
   }
   await page.evaluate(() => {
@@ -334,6 +336,8 @@ try {
   await expect(page.locator('.fm-soap-panel')).toBeHidden();
   await childNav.getByRole('button',{name:'Pertumbuhan'}).click();
   const childTrends = page.getByRole('region',{name:'Tren antropometri aktual'});
+  await expect(page.getByRole('region',{name:'Referensi pertumbuhan WHO'}).getByText(/belum diimpor dan divalidasi/)).toBeVisible();
+  await expect(page.getByRole('group',{name:/Kurva referensi/})).toHaveCount(0);
   await expect(childTrends.getByText('7,5 kg',{exact:true})).toBeVisible();
   await expect(childTrends.getByText('8,5 kg',{exact:true})).toBeVisible();
   await expect(childTrends.getByText(/Waktu pencatatan/)).toBeVisible();

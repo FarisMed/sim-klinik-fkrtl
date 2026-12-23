@@ -878,3 +878,27 @@
   .fm-pediatric-soap .fm-anthropometry-inputs,
   .fm-pediatric-soap .fm-recorded-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+
+.fm-who-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; padding:12px; border:1px solid var(--border); border-radius:8px; }
+.fm-who-summary span,.fm-who-summary strong,.fm-who-results small { display:block; }
+.fm-who-summary span,.fm-who-results small { font-size:.8rem; color:var(--muted-foreground); }
+.fm-who-summary strong { font-size:.95rem; margin-top:4px; overflow-wrap:anywhere; }
+.fm-who-legend { display:flex; flex-wrap:wrap; justify-content:center; gap:8px 20px; font-size:.8rem; margin:12px 0 4px; }
+.fm-who-legend span { display:inline-flex; align-items:center; gap:6px; }
+.fm-who-legend i { display:inline-block; width:24px; border-top:2px solid #64748b; }
+.fm-who-legend .median { border-color:#0b665e; }
+.fm-who-legend .sd2 { border-top-style:dashed; }
+.fm-who-legend .sd3 { border-top-style:dotted; }
+.fm-who-legend .series { border-color:#17456a; }
+.fm-who-legend .point { width:9px; height:9px; border-radius:50%; border:0; background:#17456a; }
+.fm-who-chart-scroll,.fm-who-table-scroll { max-width:100%; overflow-x:auto; }
+.fm-who-chart { display:block; width:100%; min-width:560px; max-width:950px; height:auto; max-height:402px; margin:4px auto; color:var(--foreground); font-size:12px; }
+.fm-who-grid { stroke:currentColor; opacity:.12; }
+.fm-who-point { cursor:pointer; }
+.fm-who-point:focus-visible,.fm-who-point[aria-pressed="true"] { stroke:#111827; stroke-width:3px; outline:none; }
+.fm-who-point-detail { min-height:2.4em; padding:8px 10px; font-size:.85rem; border:1px solid var(--border); border-radius:6px; }
+.fm-who-results { width:100%; border-collapse:collapse; font-size:.85rem; text-align:left; min-width:620px; }
+.fm-who-results th,.fm-who-results td { padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; overflow-wrap:anywhere; }
+.fm-who-results th { background:var(--muted); font-weight:600; }
+.fm-who-detail-button { display:block; color:var(--foreground); text-decoration:underline; font-size:.8rem; margin-top:4px; cursor:pointer; }
+.fm-who-panel h4 { margin:12px 0 4px; }

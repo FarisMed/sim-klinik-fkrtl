@@ -1,0 +1,38 @@
+EMR-06C.04 | 2026-12-23 Asia/Jakarta
+feature/integrated-clinical-workspace | 23c3f6422d804ef9e86fee44f5c7ed7c333d38f2
+Pre-existing unstaged and untracked work. Index empty.
+PASS 01-03 cumulative implementation blob comparison. Standalone browser test has a local hover refinement. Prior execution history only partially evidenced.
+PASS 02 saved UAT_VERIFIED oracle, 17026 cases. Generated reference payload SHA256 matched oracle and pinned value 367fe8919a2fe790bb749817943309e5a35e0b7baed5d1544ef461b6950241ca
+PASS 04 git apply --check then git apply, pediatric browser script a109ce7 -> bf584cc. No implementation edits or unit/oracle reruns.
+PASS integrated-target.mjs loopback 55432 sim_klinik_integrated_uat, migration consistency and dummy checks
+PASS guarded API health 200, preview web 200, Chromium 159.0.8154.6 login form
+BLOCKED preview (1/preview) and disabled (0/disabled) integrated pediatric harnesses exited 1 at fixture and credentials. Pediatric credential absent. WHO-I01-I04, workflow, isolation, signed readback and mutation checks unreached.
+PASS preview process stopped and Next.js restarted with preview=0 and mode=disabled. HTTP 200. Clinical fail-closed assertions unreached.
+BLOCKED obstetric browser regression exited 1 at stored dummy credential mismatch before browser login.
+No credential changes or clinical test writes.
+--- Authorized credential retry (supersedes initial credential block) ---
+preview pediatric
+PASS PED-01 actual synthetic browser login and actor identity
+PASS PED-02 pediatric workspace automatically resolved
+PASS PED-03 patient banner, age and unconfirmed allergy indicator
+PASS PED-04 actual empty clinical summary and selected encounter
+FAIL integrated pediatric UAT at browser anthropometry and SOAP draft
+exit 1
+WAIT disabled
+disabled pediatric
+PASS PED-01 actual synthetic browser login and actor identity
+PASS PED-02 pediatric workspace automatically resolved
+PASS PED-03 patient banner, age and unconfirmed allergy indicator
+PASS PED-04 actual empty clinical summary and selected encounter
+FAIL integrated pediatric UAT at browser anthropometry and SOAP draft
+exit 1
+disabled obstetric
+PASS actual saved trends and effective revision: 1 fetus
+PASS browser singleton workflow and audited correction
+PASS actual saved trends and effective revision: 2 fetus
+PASS browser twin workflow and audited correction
+exit 0
+Sessions revoked 2
+Sessions revoked 1
+PASS both hashes verified and no new sessions remain
+Both main encounters IN_PROGRESS, 0 vitals and 0 diagnoses each. BLOCKED WHO-I01 through I04 and downstream pediatric assertions including fail-closed behavior. Web restarted with preview=0, disabled, HTTP 200. Encrypted recovery removed after verified cleanup.

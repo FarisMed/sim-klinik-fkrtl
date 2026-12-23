@@ -1,0 +1,63 @@
+EMR-06C.04A.05 | 2026-12-23 | isolated synthetic integrated UAT
+Branch feature/integrated-clinical-workspace | HEAD 23c3f6422d804ef9e86fee44f5c7ed7c333d38f2
+WHO UAT_VERIFIED SHA256 367fe8919a2fe790bb749817943309e5a35e0b7baed5d1544ef461b6950241ca
+Temporary test copies changed import paths and sanitized error location reporting only.
+First run 39c10dc failed at line 295. Value and nested method share a cell. Final test blob 05b1833e070c7980ca39123db97eaf5fb74370b8 checks both together. Syntax and diff checks passed.
+Preview runs used flag 1. Restarted with flag 0 for disabled run. Disabled checks require warning and zero charts, points and rows across six indicators on draft, switch and signed. I03 applies only to preview.
+---
+PASS isolated target
+preview pediatric
+PASS PED-01 actual synthetic browser login and actor identity
+PASS PED-02 pediatric workspace automatically resolved
+PASS PED-03 patient banner, age and unconfirmed allergy indicator
+PASS PED-04 actual empty clinical summary and selected encounter
+PASS PED-05 four measurements saved by browser, database and UI readback
+FAIL integrated pediatric UAT at WHO actual browser draft and read-only preview line 295 Error
+exit 1
+Sessions revoked 1
+PASS pediatric hash verified and no new sessions remain
+---
+PASS isolated target
+preview pediatric
+PASS PED-01 actual synthetic browser login and actor identity
+PASS PED-02 pediatric workspace automatically resolved
+PASS PED-03 patient banner, age and unconfirmed allergy indicator
+PASS PED-04 actual empty clinical summary and selected encounter
+PASS PED-05 four measurements saved by browser, database and UI readback
+PASS WHO-I01 actual browser reference state, six indicators and no clinical mutations
+PASS PED-06 actual chronological trends, unsigned prior visit excluded
+PASS PED-07 signed longitudinal visit and measurement history
+PASS WHO-I02 WHO patient switch has no prior patient measurements
+PASS PED-09 patient switch, no leaked measurements and mismatched patient/registration denied
+PASS PED-05B standalone pediatric measures persist; omitted values remain null
+PASS WHO-I03 raw measurement remains visible but missing measurement time prevents plotting
+PASS PED-10 foreign obstetric context and unauthorized pregnancy action denied transactionally
+PASS PED-08 draft readback, final sign, audit and locked write rejection
+PASS WHO-I04 signed encounter reference remains read-only and consistent
+PASS PED-11A existing obstetric encounter identities, versions and report counts unchanged
+PASS PED-12 integrated database identity, migrations and synthetic flags verified after writes
+exit 0
+Sessions revoked 1
+PASS pediatric hash verified and no new sessions remain
+---
+PASS isolated target
+disabled pediatric
+PASS PED-01 actual synthetic browser login and actor identity
+PASS PED-02 pediatric workspace automatically resolved
+PASS PED-03 patient banner, age and unconfirmed allergy indicator
+PASS PED-04 actual empty clinical summary and selected encounter
+PASS PED-05 four measurements saved by browser, database and UI readback
+PASS WHO-I01 actual browser reference state, six indicators and no clinical mutations
+PASS PED-06 actual chronological trends, unsigned prior visit excluded
+PASS PED-07 signed longitudinal visit and measurement history
+PASS WHO-I02 WHO patient switch has no prior patient measurements
+PASS PED-09 patient switch, no leaked measurements and mismatched patient/registration denied
+PASS PED-05B standalone pediatric measures persist; omitted values remain null
+PASS PED-10 foreign obstetric context and unauthorized pregnancy action denied transactionally
+PASS PED-08 draft readback, final sign, audit and locked write rejection
+PASS WHO-I04 signed encounter reference remains read-only and consistent
+PASS PED-11A existing obstetric encounter identities, versions and report counts unchanged
+PASS PED-12 integrated database identity, migrations and synthetic flags verified after writes
+exit 0
+Sessions revoked 1
+PASS pediatric hash verified and no new sessions remain

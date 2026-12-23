@@ -17,7 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../core/audit.service';
 import { UpsertEncounterDto } from './dto/upsert-encounter.dto';
 import { CreateAddendumDto } from './dto/create-addendum.dto';
-import { PEDIATRIC_SPECIALTY_CODES, pediatricVisitScope, pediatricHistoryScope } from './pediatric-context';
+import { PEDIATRIC_SPECIALTY_CODES, pediatricVisitScope, pediatricHistoryScope, isSyntheticPediatricUat } from './pediatric-context';
 
 const ENCOUNTER_INCLUDE = {
   registration: {
@@ -213,8 +213,8 @@ export class ClnService {
 
   private async getPediatricProjection(tx: Prisma.TransactionClient, patientId: string, unitId: string, actorId: string, encounterId: string) {
     const select = {
-      id: true, status: true,
-      registration: { select: { registrationDate: true } },
+      id: true, status: true, isDummy: true,
+      registration: { select: { registrationDate: true, isDummy: true } },
       vitalSigns: {
         orderBy: [{ recordedAt: 'desc' }, { id: 'asc' }], take: 1,
         select: { id: true, measuredAt: true, recordedAt: true, weightKg: true, heightCm: true,
@@ -244,13 +244,13 @@ export class ClnService {
     const unit = this.unitAccess.unitScope({ sub: actorId, role });
     return this.prisma.$transaction(async (tx) => {
       const actor = await tx.coreUser.findFirst({
-        where: { id: actorId, isActive: true, role: { code: role } }, select: { id: true },
+        where: { id: actorId, isActive: true, role: { code: role } }, select: { id: true, isDummy: true, username: true },
       });
       if (!actor) throw new ForbiddenException('Otoritas dokter diperlukan');
       const registration = await tx.regRegistration.findFirst({
         where: { id: registrationId, patientId, status: { not: 'CANCELLED' }, AND: [clinicalVisitScope(actorId, role),
           { polyclinic: { AND: [unit, { isActive: true }] } }] },
-        select: { polyclinicId: true, polyclinic: { select: { code: true } }, encounter: { select: { id: true, practitionerId: true,
+        select: { patient: { select: { birthDate: true, gender: true, isDummy: true } }, polyclinicId: true, polyclinic: { select: { code: true } }, encounter: { select: { id: true, practitionerId: true,
           pregnancyEpisodeId: true, updatedAt: true } } },
       });
       if (!registration) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
@@ -265,7 +265,8 @@ export class ClnService {
       if (specialty === 'PEDIATRIC' && encounter?.practitionerId === actorId) {
         const pediatric = await this.getPediatricProjection(tx, patientId, registration.polyclinicId, actorId, encounter.id);
         if (!pediatric) throw new NotFoundException('Konteks klinis tidak ditemukan atau akses dibatasi.');
-        return { context, specialty, episodes: [], mode: 'PEDIATRIC_LINKED' as const, pregnancy: null, pediatric };
+        return { context, specialty, episodes: [], mode: 'PEDIATRIC_LINKED' as const, pregnancy: null, pediatric: { ...pediatric, demographics: registration.patient,
+          uatSynthetic: isSyntheticPediatricUat(actor, registration.patient, registration.polyclinic.code, pediatric.visits) } };
       }
       const episodes = specialty === 'OBGYN' && encounter?.practitionerId === actorId
         ? await tx.clnPregnancyEpisode.findMany({
@@ -639,6 +640,17 @@ export class ClnService {
 
       if (dto.vitalSign) {
         const vs = dto.vitalSign;
+        if (vs.measuredAt !== undefined || vs.heightMeasurementMethod !== undefined) {
+          if (roleCode !== 'DOCTOR' || !await this.hasSpecialtyAssignment(tx, actorId, registration.polyclinicId, PEDIATRIC_SPECIALTY_CODES))
+            throw new ForbiddenException('Metadata pengukuran anak memerlukan penugasan dokter spesialis anak.');
+          if (vs.heightMeasurementMethod !== undefined && vs.heightCm === undefined)
+            throw new BadRequestException('Metode panjang/tinggi memerlukan nilai panjang/tinggi.');
+          if (vs.measuredAt !== undefined && (vs.weightKg === undefined && vs.heightCm === undefined &&
+              vs.headCircumferenceCm === undefined && vs.midUpperArmCircumferenceCm === undefined))
+            throw new BadRequestException('Waktu ukur memerlukan pengukuran antropometri.');
+          if (vs.measuredAt !== undefined && (!Number.isFinite(Date.parse(vs.measuredAt)) || Date.parse(vs.measuredAt) > Date.now()))
+            throw new BadRequestException('Waktu ukur tidak valid atau berada di masa depan.');
+        }
         const hasAnyVital =
           vs.systolicBp !== undefined ||
           vs.diastolicBp !== undefined ||
@@ -669,6 +681,8 @@ export class ClnService {
               midUpperArmCircumferenceCm: vs.midUpperArmCircumferenceCm !== undefined ? new Prisma.Decimal(vs.midUpperArmCircumferenceCm) : null,
               painScale: vs.painScale ?? null,
               notes: vs.notes?.trim() ?? null,
+              measuredAt: vs.measuredAt ? new Date(vs.measuredAt) : null,
+              heightMeasurementMethod: vs.heightMeasurementMethod ?? null,
               recordedBy: actorId,
             },
           });
