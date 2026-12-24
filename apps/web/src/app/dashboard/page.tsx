@@ -7,6 +7,7 @@ import './admin-workspace.css';
 import { AdminSidebar, AdminHeader, AdminOverview } from '../../components/admin-dashboard';
 import { canAccess } from '../../lib/dashboard-access';
 import { useCoreSession } from '../../lib/use-core-session';
+import { DoctorWorkspaceOverview } from '../../components/doctor-workspace-overview';
 import { DashboardSidebar, DashboardTab } from '../../components/dashboard-sidebar';
 import { MasterSettings } from '../../components/master-settings';
 import { PrintProfileProvider } from '../../components/clinic-print-controls';
@@ -128,6 +129,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
     setCopilotOpen(false);
     copilotTrigger.current?.focus();
   }
+  const [doctorRefresh, setDoctorRefresh] = useState(0);
   const [loading, setLoading] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [units, setUnits] = useState<ClinicUnit[]>([]);
@@ -223,6 +225,50 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
     return () => { requestGeneration.current += 1; };
   }, [refreshAll]);
 
+  const legacyOverview = (
+    <div className="workspace-overview">
+    {canAccess(roleCode, 'bi') && (
+      <section className="workspace-metrics" aria-labelledby="workspace-metrics-title">
+        <div className="workspace-section-heading">
+          <h3 id="workspace-metrics-title">Indikator operasional</h3>
+          <p role="status" className="workspace-status">
+            {loading ? 'Memuat ringkasan?' : summaryFailed ? 'Ringkasan tidak tersedia atau akses dibatasi.' : kpis ? 'Ringkasan dari API klinik' : 'Ringkasan belum tersedia.'}
+          </p>
+        </div>
+        <dl className="workspace-kpis">
+          {[
+            { label: 'Kunjungan Aktif', value: kpis?.activeRegistrations },
+            { label: 'Resep Diserahkan', value: kpis?.dispensedPrescriptions },
+            { label: 'SEP BPJS Aktif', value: kpis?.bpjsSepActive },
+            { label: 'Data SATUSEHAT Tersinkron', value: kpis?.ssSyncCount },
+          ].map(({ label, value }) => (
+            <div className="workspace-kpi" key={label}>
+              <dt>{label}</dt>
+              <dd>{value ?? '?'}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    )}
+    <section className="workspace-directory" aria-labelledby="workspace-directory-title">
+      <div className="workspace-section-heading">
+        <h3 id="workspace-directory-title">Akses cepat</h3>
+      </div>
+      <div className="workspace-shortcuts">
+        {workspaceShortcuts.filter(({ tab }) => canAccess(roleCode, tab)).map(({ tab, description }) => (
+          <button type="button" key={tab} onClick={() => setActiveTab(tab)}>
+            <span>
+              <strong>{moduleLabels[tab]}</strong>
+              <small>{description}</small>
+            </span>
+            <span className="workspace-shortcut-arrow" aria-hidden="true">?</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  </div>
+  );
+
   return (
     <PrintProfileProvider token={roleCode === 'MANAGEMENT' ? '' : token} revision={brandingRevision}>
     <div className={roleCode === 'ADMIN' ? 'clinical-workspace admin-workspace' : 'clinical-workspace'}>
@@ -256,7 +302,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
               <button type="button" disabled={loggingOut} onClick={handleLogout}>
                 {loggingOut ? 'Mengakhiri sesi?' : 'Keluar'}
               </button>
-              <button type="button" disabled={loading || !token.trim()} onClick={() => refreshAll()}>
+              <button type="button" disabled={loading || !token.trim()} onClick={() => { setDoctorRefresh(value => value + 1); void refreshAll(); }}>
                 {loading ? 'Memuat...' : 'Muat Data'}
               </button>
             </div>
@@ -269,47 +315,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
           )}
 
           {activeTab === 'overview' && (roleCode === 'ADMIN' ? <AdminOverview token={token} onSelectTab={setActiveTab} openInventory={() => { if (canAccess(roleCode, 'inventory')) { setPharmacySection('inventory'); setActiveTab('pharmacy'); } }} /> : (
-            <div className="workspace-overview">
-              {canAccess(roleCode, 'bi') && (
-                <section className="workspace-metrics" aria-labelledby="workspace-metrics-title">
-                  <div className="workspace-section-heading">
-                    <h3 id="workspace-metrics-title">Indikator operasional</h3>
-                    <p role="status" className="workspace-status">
-                      {loading ? 'Memuat ringkasan?' : summaryFailed ? 'Ringkasan tidak tersedia atau akses dibatasi.' : kpis ? 'Ringkasan dari API klinik' : 'Ringkasan belum tersedia.'}
-                    </p>
-                  </div>
-                  <dl className="workspace-kpis">
-                    {[
-                      { label: 'Kunjungan Aktif', value: kpis?.activeRegistrations },
-                      { label: 'Resep Diserahkan', value: kpis?.dispensedPrescriptions },
-                      { label: 'SEP BPJS Aktif', value: kpis?.bpjsSepActive },
-                      { label: 'Data SATUSEHAT Tersinkron', value: kpis?.ssSyncCount },
-                    ].map(({ label, value }) => (
-                      <div className="workspace-kpi" key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value ?? '?'}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-              )}
-              <section className="workspace-directory" aria-labelledby="workspace-directory-title">
-                <div className="workspace-section-heading">
-                  <h3 id="workspace-directory-title">Akses cepat</h3>
-                </div>
-                <div className="workspace-shortcuts">
-                  {workspaceShortcuts.filter(({ tab }) => canAccess(roleCode, tab)).map(({ tab, description }) => (
-                    <button type="button" key={tab} onClick={() => setActiveTab(tab)}>
-                      <span>
-                        <strong>{moduleLabels[tab]}</strong>
-                        <small>{description}</small>
-                      </span>
-                      <span className="workspace-shortcut-arrow" aria-hidden="true">?</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            </div>
+            roleCode === 'DOCTOR' ? <DoctorWorkspaceOverview token={token} fullName={fullName} revision={doctorRefresh} legacy={legacyOverview} /> : legacyOverview
           ))}
 
           {activeTab === 'patients' && roleCode && <PatientPanel token={token} roleCode={roleCode} />}

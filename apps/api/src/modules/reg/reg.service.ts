@@ -18,7 +18,7 @@ import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
 import { CreateClinicSessionDto } from './dto/queue-flow.dto';
 import { ACTIVE_OUTPATIENT_SEP, assertAdmitted, lockQueueKey } from './queue-flow';
-import { assertDoctorQueueContext, assertWorkspaceDoctor, assertWorkspaceSession, doctorWorkspaceEnabled, lockDoctorWorkspace, requireDoctorWorkspace } from './doctor-workspace-guard';
+import { assertDoctorQueueContext, requireWorkspaceDoctorProfile, assertWorkspaceSession, doctorWorkspaceEnabled, lockDoctorWorkspace, requireDoctorWorkspace } from './doctor-workspace-guard';
 import { classifyQueue, transitionAllowed, validDoctorReadyTimes, type SessionAction } from './doctor-workspace-policy';
 import { DoctorSessionCommandDto } from './dto/doctor-session-command.dto';
 import { createHash } from 'node:crypto';
@@ -831,23 +831,50 @@ export class RegService {
     requireDoctorWorkspace(this.unitAccess);
     return this.prisma.$transaction(async tx => {
       await lockDoctorWorkspace(tx);
-      await assertWorkspaceDoctor(tx, this.unitAccess, actorId);
+      const doctor = await requireWorkspaceDoctorProfile(tx, this.unitAccess, actorId);
       const today = clinicDate();
       const sessions = await tx.regClinicSession.findMany({
         where: { practitionerId: actorId, sessionDate: today,
           polyclinic: this.unitAccess.unitScope({ sub: actorId, role: 'DOCTOR' }) },
-        include: { polyclinic: { select: { id: true, name: true } } },
+        include: {
+          polyclinic: { select: { id: true, name: true, organizationId: true } },
+          schedule: { select: { locationId: true, isActive: true, dayOfWeek: true,
+            effectiveFrom: true, effectiveUntil: true, startTime: true, endTime: true } },
+        },
         orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       });
       // The runtime grant is rechecked under its shared row lock, not only the read predicate.
       for (const session of sessions) await assertWorkspaceSession(tx, this.unitAccess, actorId, session, today);
       const session = sessionId ? sessions.find(item => item.id === sessionId) : sessions.length === 1 ? sessions[0] : undefined;
       if (sessionId && !session) throw new NotFoundException('Sesi dokter tidak tersedia.');
-      const metadata = sessions.map(s => ({ id: s.id, polyclinic: s.polyclinic, sessionDate: s.sessionDate,
+      // Explicit session location takes precedence. Only a linked applicable schedule may supply a fallback.
+      const candidates = sessions.map(s => {
+        const schedule = s.schedule;
+        const weekday = today.getUTCDay() || 7;
+        const applies = schedule?.isActive && schedule.dayOfWeek === weekday &&
+          schedule.effectiveFrom <= today && (!schedule.effectiveUntil || schedule.effectiveUntil >= today) &&
+          schedule.startTime.toISOString().slice(11, 16) === s.startsAt &&
+          schedule.endTime.toISOString().slice(11, 16) === s.endsAt;
+        return s.locationId ?? (applies ? schedule.locationId : null);
+      });
+      const locationIds = [...new Set(candidates.filter((id): id is string => id !== null))];
+      const mappings = locationIds.length ? await tx.coreUnitLocation.findMany({
+        where: { locationId: { in: locationIds }, unitId: { in: sessions.map(s => s.polyclinicId) },
+          isActive: true, startDate: { lte: today }, OR: [{ endDate: null }, { endDate: { gte: today } }],
+          location: { isActive: true } },
+        select: { unitId: true, location: { select: { id: true, code: true, name: true, organizationId: true } } },
+      }) : [];
+      const metadata = sessions.map((s, index) => {
+        const match = mappings.find(m => m.unitId === s.polyclinicId && m.location.id === candidates[index] &&
+          m.location.organizationId === s.polyclinic.organizationId);
+        const location = match ? { id: match.location.id, code: match.location.code, name: match.location.name } : null;
+        return { id: s.id, polyclinic: { id: s.polyclinic.id, name: s.polyclinic.name }, sessionDate: s.sessionDate,
         startsAt: s.startsAt, endsAt: s.endsAt, status: s.sessionStatus, capacity: s.capacity,
-        openedAt: s.openedAt, closedAt: s.closedAt }));
+        openedAt: s.openedAt, closedAt: s.closedAt, location };
+      });
       const selected = session ? await this.readPracticeState(tx, session, actorId) : null;
-      return { clinicDate: today, serverTime: new Date(), sessions: metadata, selectedSessionId: session?.id ?? null, selected };
+      const specialty = doctor.specialty?.isActive ? { id: doctor.specialty.id, code: doctor.specialty.code, name: doctor.specialty.name } : null;
+      return { specialty, clinicDate: today, serverTime: new Date(), sessions: metadata, selectedSessionId: session?.id ?? null, selected };
     });
   }
 

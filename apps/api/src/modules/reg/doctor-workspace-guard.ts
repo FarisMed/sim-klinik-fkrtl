@@ -20,16 +20,20 @@ export function requireDoctorWorkspace(unitAccess: UnitAccessService): void {
   if (!unitAccess.enforced()) throw new ForbiddenException('Penugasan unit wajib ditegakkan untuk workspace dokter.');
 }
 
-export async function assertWorkspaceDoctor(tx: Prisma.TransactionClient, unitAccess: UnitAccessService, actorId: string) {
+export async function requireWorkspaceDoctorProfile(tx: Prisma.TransactionClient, unitAccess: UnitAccessService, actorId: string) {
   requireDoctorWorkspace(unitAccess);
   const actor = await tx.coreUser.findFirst({
     where: { id: actorId, isActive: true, role: { code: 'DOCTOR', isActive: true }, staffProfile: {
       isActive: true, doctor: { isActive: true, practiceStatus: 'ACTIVE' },
-    } }, select: { id: true, staffProfile: { select: { doctor: { select: { id: true } } } } },
+    } }, select: { id: true, staffProfile: { select: { doctor: { select: { id: true, specialty: { select: { id: true, code: true, name: true, isActive: true } } } } } } },
   });
-  const doctorId = actor?.staffProfile?.doctor?.id;
-  if (!doctorId) throw new ForbiddenException('Pemetaan dokter aktif belum tersedia.');
-  return doctorId;
+  const doctor = actor?.staffProfile?.doctor;
+  if (!doctor) throw new ForbiddenException('Pemetaan dokter aktif belum tersedia.');
+  return doctor;
+}
+
+export async function assertWorkspaceDoctor(tx: Prisma.TransactionClient, unitAccess: UnitAccessService, actorId: string) {
+  return (await requireWorkspaceDoctorProfile(tx, unitAccess, actorId)).id;
 }
 
 export async function assertWorkspaceSession(
