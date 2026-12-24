@@ -17,7 +17,12 @@ import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
 import { CreateClinicSessionDto } from './dto/queue-flow.dto';
-import { assertAdmitted, lockQueueKey } from './queue-flow';
+import { ACTIVE_OUTPATIENT_SEP, assertAdmitted, lockQueueKey } from './queue-flow';
+import { assertDoctorQueueContext, assertWorkspaceDoctor, assertWorkspaceSession, doctorWorkspaceEnabled, lockDoctorWorkspace, requireDoctorWorkspace } from './doctor-workspace-guard';
+import { classifyQueue, transitionAllowed, validDoctorReadyTimes, type SessionAction } from './doctor-workspace-policy';
+import { DoctorSessionCommandDto } from './dto/doctor-session-command.dto';
+import { createHash } from 'node:crypto';
+import type { RegClinicSession } from '@prisma/client';
 
 @Injectable()
 export class RegService {
@@ -93,6 +98,7 @@ export class RegService {
 
   async completeRegistration(id: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       await lockClinicVisit(tx, id);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const registration = await tx.regRegistration.findUnique({
@@ -150,6 +156,7 @@ export class RegService {
       throw new BadRequestException('Tanggal atau rentang waktu sesi tidak valid.');
     }
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       await lockQueueKey(tx, `REG:DOCTOR-SESSION:${dto.practitionerId}:${yyyymmdd}`);
@@ -165,7 +172,7 @@ export class RegService {
         },
       });
       if (sameTime) throw new ConflictException('Jadwal dokter bertumpang tindih dengan sesi lain.');
-      const session = await tx.regClinicSession.create({ data: { ...dto, sessionDate: dateObj } });
+      const session = await tx.regClinicSession.create({ data: { ...dto, sessionDate: dateObj, ...(doctorWorkspaceEnabled() ? { sessionStatus: 'PLANNED' as const } : {}) } });
       await this.auditService.record({
         actorId, moduleCode: 'REG', action: 'CLINIC_SESSION_CREATE', entityType: 'RegClinicSession',
         entityId: session.id, ipAddress: ip,
@@ -183,6 +190,9 @@ export class RegService {
         (doctorId && session.practitionerId !== doctorId)) {
       throw new BadRequestException('Sesi dokter tidak sesuai dengan poli, tanggal, atau dokter tujuan.');
     }
+    if (doctorWorkspaceEnabled() && (!session.sessionStatus || ['CLOSED', 'CANCELLED'].includes(session.sessionStatus))) {
+      throw new ConflictException('Sesi praktik tidak menerima registrasi atau booking.');
+    }
     if (!hasReservation) {
       const reserved = await tx.regAppointment.count({ where: { clinicSessionId: id, status: 'BOOKED' } });
       const arrived = await tx.regQueue.count({
@@ -195,6 +205,7 @@ export class RegService {
 
   async createAppointment(dto: CreateAppointmentDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       const patient = await tx.patPatient.findUnique({ where: { id: dto.patientId } });
@@ -208,6 +219,7 @@ export class RegService {
       }
 
       const { dateObj, yyyymmdd } = this.normalizeDateOnly(dto.scheduledDate);
+      if (doctorWorkspaceEnabled() && !dto.clinicSessionId) throw new BadRequestException('Pilih sesi praktik aktual untuk booking.');
 
       if (dto.clinicSessionId) await lockQueueKey(tx, `REG:VISIT:${yyyymmdd}`);
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`REG:APT:${yyyymmdd}`}))::text AS lock_status`;
@@ -305,6 +317,7 @@ export class RegService {
 
   async cancelBookedAppointment(appointmentId: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const appointment = await tx.regAppointment.findUnique({ where: { id: appointmentId }, select: { polyclinicId: true } });
       if (!appointment) throw new NotFoundException('Booking tidak ditemukan.');
@@ -388,6 +401,7 @@ export class RegService {
 
   async createRegistration(dto: CreateRegistrationDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       await this.unitAccess.assertUnit(tx, actor, dto.polyclinicId);
       const patient = await tx.patPatient.findUnique({ where: { id: dto.patientId } });
@@ -422,8 +436,13 @@ export class RegService {
         throw new ConflictException('Booking tidak cocok dengan pasien, poli, tanggal, atau penjamin.');
       }
       const clinicSessionId = appointment?.clinicSessionId ?? dto.clinicSessionId;
+      if (doctorWorkspaceEnabled() && !clinicSessionId) throw new BadRequestException('Pilih sesi praktik aktual untuk registrasi.');
       if (appointment?.registration && (clinicSessionId || dto.identityVerified)) {
         const registered = appointment.registration;
+        if (doctorWorkspaceEnabled() && registered.queue?.stage) {
+          const actual = registered.queue.clinicSessionId && await tx.regClinicSession.findUnique({ where: { id: registered.queue.clinicSessionId } });
+          if (!actual || !actual.sessionStatus || ['CLOSED', 'CANCELLED'].includes(actual.sessionStatus)) throw new ConflictException('Sesi praktik tidak menerima check-in.');
+        }
         if (registered.status === 'CANCELLED') throw new ConflictException('Registrasi pada booking sudah dibatalkan.');
         if (dto.identityVerified && registered.payerType !== 'BPJS' && registered.queue?.stage && !registered.queue.admittedAt) {
           await lockClinicVisit(tx, registered.id);
@@ -577,10 +596,15 @@ export class RegService {
 
   async confirmAdmission(registrationId: string, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       await lockClinicVisit(tx, registrationId);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const visit = await tx.regRegistration.findUnique({ where: { id: registrationId }, include: { queue: true } });
       if (!visit?.queue?.stage) throw new NotFoundException('Antrean admisi tidak ditemukan.');
+      if (doctorWorkspaceEnabled()) {
+        const actual = visit.queue.clinicSessionId && await tx.regClinicSession.findUnique({ where: { id: visit.queue.clinicSessionId } });
+        if (!actual || !actual.sessionStatus || ['CLOSED', 'CANCELLED'].includes(actual.sessionStatus)) throw new ConflictException('Sesi praktik tidak menerima admisi.');
+      }
       await this.unitAccess.assertUnit(tx, actor, visit.polyclinicId);
       if (['CANCELLED', 'COMPLETED'].includes(visit.status) || visit.registrationDate.getTime() !== clinicDate().getTime()) {
         throw new ConflictException('Kunjungan tidak aktif pada hari ini.');
@@ -625,6 +649,7 @@ export class RegService {
 
   async cancelRegistration(id: string, dto: CancelRegistrationDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       await lockClinicVisit(tx, id);
       const actor = await this.assertWorkflowActor(tx, actorId, ['ADMIN', 'REGISTRATION']);
       const reg = await tx.regRegistration.findUnique({
@@ -640,6 +665,9 @@ export class RegService {
         throw new ConflictException(`Registrasi berstatus ${reg.status} dan tidak dapat dibatalkan`);
       }
 
+      if (doctorWorkspaceEnabled() && reg.queue?.stage === 'DOCTOR' && ['CALLED', 'IN_SERVICE'].includes(reg.queue.status)) {
+        throw new ConflictException('Selesaikan panggilan atau pemeriksaan aktif sebelum membatalkan registrasi.');
+      }
       if (reg.queue && reg.queue.status !== 'DONE') {
         await tx.regQueue.update({
           where: { id: reg.queue.id },
@@ -718,8 +746,177 @@ export class RegService {
     });
   }
 
+  /** Minimal, appointment-session scoped read model; never expose mismatched patient records. */
+  private async readPracticeState(tx: Prisma.TransactionClient, session: RegClinicSession, actorId: string) {
+    const rows = await tx.regQueue.findMany({
+      where: { clinicSessionId: session.id },
+      orderBy: [{ readyAt: 'asc' }, { queueNumber: 'asc' }, { id: 'asc' }],
+      include: { registration: { select: {
+        id: true, patientId: true, practitionerId: true, polyclinicId: true, registrationDate: true,
+        status: true, payerType: true, careType: true,
+        patient: { select: { fullName: true } },
+        encounter: { select: { id: true, practitionerId: true, signedAt: true, status: true } },
+        bpjsSepRecords: { where: { ...ACTIVE_OUTPATIENT_SEP, sepDate: session.sessionDate }, select: { id: true }, take: 1 },
+      } } },
+    });
+    const counts = { total: 0, ready: 0, preliminary: 0, called: 0, examining: 0, finished: 0, skipped: 0, reconcile: 0 };
+    const queue = rows.flatMap((row) => {
+      const r = row.registration;
+      const contextValid = r.careType === 'OUTPATIENT' && r.practitionerId === actorId &&
+        (!r.encounter?.practitionerId || r.encounter.practitionerId === actorId) &&
+        (!r.encounter?.signedAt || r.encounter.practitionerId === actorId) &&
+        (row.stage !== 'DOCTOR' || row.status !== 'CALLED' || !!row.calledAt) &&
+        (row.stage !== 'DOCTOR' || row.status !== 'IN_SERVICE' || (!!row.calledAt && !!row.serviceStartAt)) &&
+        row.polyclinicId === session.polyclinicId && r.polyclinicId === session.polyclinicId &&
+        row.queueDate.getTime() === session.sessionDate.getTime() && r.registrationDate.getTime() === session.sessionDate.getTime();
+      const category = classifyQueue({
+        registrationStatus: r.status, stage: row.stage, status: row.status, contextValid,
+        admitted: !!row.admittedAt, ready: validDoctorReadyTimes(row), triaged: !!row.triagedAt,
+        validSep: r.payerType !== 'BPJS' || r.bpjsSepRecords.length > 0,
+        signed: !!r.encounter?.signedAt, encounterStatus: r.encounter?.status ?? null,
+      });
+      if (category === 'excluded') return [];
+      counts.total++;
+      counts[category]++;
+      if (category === 'reconcile') return [];
+      return [{ queueId: row.id, registrationId: r.id, patientId: r.patientId, patientName: r.patient.fullName,
+        encounterId: r.encounter?.id ?? null, displayNumber: row.displayNumber, status: row.status,
+        category, readyAt: row.readyAt, calledAt: row.calledAt, serviceStartAt: row.serviceStartAt }];
+    });
+    const bookings = await tx.regAppointment.count({ where: { clinicSessionId: session.id, status: 'BOOKED' } });
+    const pauses = await tx.regClinicSessionPause.findMany({ where: { sessionId: session.id }, orderBy: [{ pausedAt: 'asc' }, { id: 'asc' }] });
+    const ongoingPauses = pauses.filter(p => p.resumedAt === null);
+    const inconsistentPause = ongoingPauses.length !== (session.sessionStatus === 'PAUSED' ? 1 : 0) ||
+      (['OPEN', 'PAUSED'].includes(session.sessionStatus ?? '') && (!session.openedAt || session.openedById !== actorId || !!session.closedAt)) ||
+      (session.sessionStatus === 'PLANNED' && (!!session.openedAt || !!session.closedAt || pauses.length > 0));
+    const otherSession = !!await tx.regClinicSession.findFirst({
+      where: { practitionerId: actorId, id: { not: session.id }, sessionStatus: { in: ['OPEN', 'PAUSED'] } },
+      select: { id: true },
+    });
+    // Raw active states (including inconsistent/ineligible records) must block a second call.
+    const activeElsewhere = !!await tx.regQueue.findFirst({
+      where: { status: { in: ['CALLED', 'IN_SERVICE'] }, registration: { status: { not: 'CANCELLED' } },
+        OR: [
+          { stage: 'DOCTOR', clinicSession: { practitionerId: actorId, id: { not: session.id } } },
+          { AND: [{ OR: [{ stage: 'DOCTOR' }, { stage: null }] },
+            { OR: [{ clinicSessionId: null }, { clinicSessionId: { not: session.id } }] },
+            { registration: { OR: [{ practitionerId: actorId }, { encounter: { practitionerId: actorId } }] } }] },
+        ],
+      }, select: { id: true },
+    });
+    const rawActive = rows.filter(row => (row.stage === 'DOCTOR' || row.stage === null) && ['CALLED', 'IN_SERVICE'].includes(row.status) && row.registration.status !== 'CANCELLED');
+    const active = activeElsewhere || rawActive.length > 0;
+    const unfinished = counts.total !== counts.finished || bookings > 0;
+    const blockers = { active, unfinished, otherSession, inconsistentPause };
+    const next = queue.find(row => row.category === 'ready') ?? null;
+    const activeRows = queue.filter(row => row.category === 'called' || row.category === 'examining');
+    const allowedActions = (['OPEN', 'PAUSE', 'RESUME', 'CLOSE', 'CALL_NEXT'] as const).filter(action =>
+      transitionAllowed(session.sessionStatus, action, blockers) && (action !== 'CALL_NEXT' || !!next));
+    const now = Date.now();
+    const stop = session.closedAt?.getTime() ?? now;
+    const elapsedMs = session.openedAt ? Math.max(0, stop - session.openedAt.getTime()) : 0;
+    const pausedMs = pauses.reduce((total, p) => total + Math.max(0, (p.resumedAt?.getTime() ?? stop) - p.pausedAt.getTime()), 0);
+    const activeVisit = activeRows.length === 1 && rawActive.length === 1 && !activeElsewhere ? activeRows[0] : null;
+    const allowedQueueActions: string[] = [];
+    if (session.sessionStatus === 'OPEN' && !otherSession && !inconsistentPause) {
+      if (activeVisit?.category === 'called') allowedQueueActions.push('START_EXAM', 'SKIP');
+      if (activeVisit?.category === 'examining') allowedQueueActions.push('CONTINUE_EXAM');
+      if (!active && counts.skipped > 0) allowedQueueActions.push('REQUEUE');
+    }
+    return { counts, bookings, queue, next, activeVisit, blockers, allowedActions, allowedQueueActions,
+      pauseCount: pauses.length, elapsedMs, pausedMs, practiceMs: Math.max(0, elapsedMs - pausedMs) };
+  }
+
+  async doctorWorkspace(actorId: string, sessionId?: string) {
+    requireDoctorWorkspace(this.unitAccess);
+    return this.prisma.$transaction(async tx => {
+      await lockDoctorWorkspace(tx);
+      await assertWorkspaceDoctor(tx, this.unitAccess, actorId);
+      const today = clinicDate();
+      const sessions = await tx.regClinicSession.findMany({
+        where: { practitionerId: actorId, sessionDate: today,
+          polyclinic: this.unitAccess.unitScope({ sub: actorId, role: 'DOCTOR' }) },
+        include: { polyclinic: { select: { id: true, name: true } } },
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      });
+      // The runtime grant is rechecked under its shared row lock, not only the read predicate.
+      for (const session of sessions) await assertWorkspaceSession(tx, this.unitAccess, actorId, session, today);
+      const session = sessionId ? sessions.find(item => item.id === sessionId) : sessions.length === 1 ? sessions[0] : undefined;
+      if (sessionId && !session) throw new NotFoundException('Sesi dokter tidak tersedia.');
+      const metadata = sessions.map(s => ({ id: s.id, polyclinic: s.polyclinic, sessionDate: s.sessionDate,
+        startsAt: s.startsAt, endsAt: s.endsAt, status: s.sessionStatus, capacity: s.capacity,
+        openedAt: s.openedAt, closedAt: s.closedAt }));
+      const selected = session ? await this.readPracticeState(tx, session, actorId) : null;
+      return { clinicDate: today, serverTime: new Date(), sessions: metadata, selectedSessionId: session?.id ?? null, selected };
+    });
+  }
+
+  async doctorSessionCommand(sessionId: string, action: SessionAction, dto: DoctorSessionCommandDto, actorId: string, ip?: string) {
+    requireDoctorWorkspace(this.unitAccess);
+    if (!['OPEN', 'PAUSE', 'RESUME', 'CLOSE', 'CALL_NEXT'].includes(action)) throw new BadRequestException('Aksi sesi tidak valid.');
+    if ((action === 'CALL_NEXT') !== !!dto.expectedQueueId || (action !== 'PAUSE' && dto.reason)) {
+      throw new BadRequestException('Parameter aksi sesi tidak sesuai.');
+    }
+    const requestId = dto.requestId.toLowerCase();
+    const payloadHash = createHash('sha256').update(JSON.stringify([action, dto.expectedQueueId ?? null, dto.reason ?? null])).digest('hex');
+    return this.prisma.$transaction(async tx => {
+      await lockDoctorWorkspace(tx);
+      const session = await tx.regClinicSession.findFirst({ where: { id: sessionId, practitionerId: actorId } });
+      if (!session) throw new NotFoundException('Sesi dokter tidak tersedia.');
+      await assertWorkspaceSession(tx, this.unitAccess, actorId, session);
+      const receipt = await tx.regDoctorSessionCommand.findUnique({ where: { requestId } });
+      if (receipt) {
+        if (receipt.actorId !== actorId || receipt.sessionId !== session.id || receipt.action !== action || receipt.payloadHash !== payloadHash) {
+          throw new ConflictException('Request ID telah digunakan untuk aksi berbeda.');
+        }
+        return { requestId, sessionId, action, queueId: receipt.queueId, replayed: true };
+      }
+      const state = await this.readPracticeState(tx, session, actorId);
+      if (!state.allowedActions.includes(action)) throw new ConflictException('Aksi tidak tersedia pada kondisi sesi saat ini. Muat ulang.');
+      const now = new Date();
+      let queueId: string | null = null;
+      if (action === 'CALL_NEXT') {
+        if (!state.next || dto.expectedQueueId !== state.next.queueId) throw new ConflictException('Pasien berikutnya telah berubah. Muat ulang.');
+        queueId = state.next.queueId;
+        await this.updateQueueStatusTx(tx, queueId, { status: 'CALLED' }, actorId, ip, true);
+      } else {
+        const data: Prisma.RegClinicSessionUpdateInput = {};
+        if (action === 'OPEN') {
+          data.sessionStatus = 'OPEN';
+          data.openedAt = now;
+          data.openedBy = { connect: { id: actorId } };
+        } else if (action === 'PAUSE') {
+          data.sessionStatus = 'PAUSED';
+          await tx.regClinicSessionPause.create({ data: { sessionId, actorId, pausedAt: now, reason: dto.reason } });
+        } else if (action === 'RESUME') {
+          data.sessionStatus = 'OPEN';
+          const changed = await tx.regClinicSessionPause.updateMany({ where: { sessionId, resumedAt: null }, data: { resumedAt: now } });
+          if (changed.count !== 1) throw new ConflictException('Riwayat jeda tidak konsisten.');
+        } else {
+          data.sessionStatus = 'CLOSED';
+          data.closedAt = now;
+          data.closedBy = { connect: { id: actorId } };
+        }
+        await tx.regClinicSession.update({ where: { id: sessionId }, data });
+        await this.auditService.record({
+          actorId, moduleCode: 'REG', action: 'CLINIC_SESSION_' + action,
+          entityType: 'RegClinicSession', entityId: sessionId, ipAddress: ip,
+          metadata: { previousStatus: session.sessionStatus, newStatus: data.sessionStatus, reason: dto.reason ?? null } as Prisma.InputJsonValue,
+        }, tx);
+      }
+      await tx.regDoctorSessionCommand.create({ data: { requestId, sessionId, actorId, action, payloadHash, queueId } });
+      return { requestId, sessionId, action, queueId, replayed: false };
+    });
+  }
+
   async updateQueueStatus(queueId: string, dto: UpdateQueueStatusDto, actorId: string, ip?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
+      return this.updateQueueStatusTx(tx, queueId, dto, actorId, ip);
+    });
+  }
+
+  private async updateQueueStatusTx(tx: Prisma.TransactionClient, queueId: string, dto: UpdateQueueStatusDto, actorId: string, ip?: string, viaCallNext = false) {
       const locator = await tx.regQueue.findUnique({ where: { id: queueId }, select: { registrationId: true } });
       if (!locator) throw new NotFoundException('Data antrean tidak ditemukan');
       await lockClinicVisit(tx, locator.registrationId);
@@ -727,7 +924,7 @@ export class RegService {
       const queue = await tx.regQueue.findUnique({
         where: { id: queueId },
         include: { registration: { include: { encounter: { select: {
-          signedAt: true,
+          signedAt: true, practitionerId: true, status: true,
           vitalSigns: { where: { OR: [
             { systolicBp: { not: null } }, { heartRate: { not: null } }, { temperatureC: { not: null } },
             { respiratory: { not: null } }, { spo2: { not: null } }, { weightKg: { not: null } },
@@ -750,6 +947,28 @@ export class RegService {
         throw new ConflictException('Registrasi sudah ditutup');
       }
 
+      if (doctorWorkspaceEnabled()) {
+        if (!queue.stage) throw new ConflictException('Antrean legacy perlu rekonsiliasi ke sesi praktik.');
+        if (actor.role === 'DOCTOR') {
+          await assertDoctorQueueContext(tx, this.unitAccess, actorId, queue, queue.registration);
+          if (dto.status === 'CALLED' && queue.status === 'WAITING' && !viaCallNext) {
+            throw new ConflictException('Panggil pasien melalui aksi Panggil Pasien Berikutnya.');
+          }
+          if (dto.status === 'SKIPPED' && queue.status !== 'CALLED' && queue.status !== 'SKIPPED') {
+            throw new ConflictException('Pasien hanya dapat ditandai terlewat setelah dipanggil dan sebelum pemeriksaan.');
+          }
+          if (dto.status === 'IN_SERVICE' && !queue.calledAt) throw new ConflictException('Panggilan pasien belum terverifikasi.');
+          if (dto.status === 'CALLED' || dto.status === 'IN_SERVICE') {
+            if (!validDoctorReadyTimes(queue) || queue.registration.encounter?.signedAt || (queue.registration.encounter && queue.registration.encounter.status !== 'IN_PROGRESS')) throw new ConflictException('Antrean dokter belum siap.');
+          }
+        }
+        if (queue.stage) {
+          const actual = queue.clinicSessionId && await tx.regClinicSession.findUnique({ where: { id: queue.clinicSessionId } });
+          if (!actual || !actual.sessionStatus || ['CLOSED', 'CANCELLED'].includes(actual.sessionStatus)) {
+            throw new ConflictException('Sesi praktik belum valid atau telah ditutup.');
+          }
+        }
+      }
       const now = new Date();
       const queueData: Prisma.RegQueueUpdateInput = {
         status: dto.status,
@@ -833,6 +1052,5 @@ export class RegService {
         ipAddress: ip,
       }, tx);
       return updated;
-    });
   }
 }

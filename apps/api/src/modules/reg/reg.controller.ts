@@ -12,6 +12,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { RegService } from './reg.service';
+import { DoctorSessionCommandDto } from './dto/doctor-session-command.dto';
+import type { SessionAction } from './doctor-workspace-policy';
 import { CreateRegistrationDto } from './dto/create-registration.dto';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { UpdateQueueStatusDto } from './dto/update-queue-status.dto';
@@ -26,6 +28,21 @@ import type { QueueService } from './queue-flow';
 
 export class RegController {
   constructor(private readonly regService: RegService, private readonly serviceQueue: ServiceQueueService) {}
+
+  @Get('doctor-workspace')
+  @Roles('DOCTOR')
+  doctorWorkspace(@Req() req: AuthenticatedRequest, @Query('sessionId', new ParseUUIDPipe({ optional: true })) sessionId?: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.doctorWorkspace(req.user.sub, sessionId);
+  }
+
+  @Post('doctor-workspace/sessions/:id/commands/:action')
+  @Roles('DOCTOR')
+  doctorSessionCommand(@Param('id', ParseUUIDPipe) id: string, @Param('action') action: SessionAction,
+    @Body() dto: DoctorSessionCommandDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException('Token tidak valid');
+    return this.regService.doctorSessionCommand(id, action, dto, req.user.sub, ip);
+  }
 
   @Get('clinic-sessions')
   @Roles('ADMIN', 'REGISTRATION')

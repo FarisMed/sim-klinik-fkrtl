@@ -2,6 +2,7 @@ import { BpjsClient } from '../integration/bpjs-client';
 import { IntegrationSettings } from '../integration/integration-settings';
 import { ProviderError } from '../integration/provider-http';
 import { lockClinicVisit } from '../../clinic-visit-lock';
+import { doctorWorkspaceEnabled, lockDoctorWorkspace } from '../reg/doctor-workspace-guard';
 import { clinicDate } from '../../clinic-date';
 import {
   BadRequestException,
@@ -222,6 +223,7 @@ export class IntBpjsService {
     };
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       await lockClinicVisit(tx, dto.registrationId);
       const registration = await tx.regRegistration.findUnique({
         where: { id: dto.registrationId }, include: { patient: { select: { fullName: true } } },
@@ -229,6 +231,12 @@ export class IntBpjsService {
       if (!registration) throw new NotFoundException('Registrasi kunjungan tidak ditemukan');
       if (registration.status === 'CANCELLED') throw new BadRequestException('Registrasi kunjungan sudah dibatalkan.');
       const outpatient = registration.payerType === 'BPJS' && (dto.jenisPelayanan ?? 'RJTL') === 'RJTL';
+      if (outpatient && doctorWorkspaceEnabled()) {
+        const queue = await tx.regQueue.findUnique({ where: { registrationId: registration.id }, include: { clinicSession: true } });
+        if (queue?.stage && (!queue.clinicSession?.sessionStatus || ['CLOSED', 'CANCELLED'].includes(queue.clinicSession.sessionStatus))) {
+          throw new BadRequestException('Sesi praktik tidak menerima admisi SEP.');
+        }
+      }
       if (outpatient && await tx.bpjsSepRecord.findFirst({
         where: { registrationId: registration.id, jenisPelayanan: 'RJTL', status: 'ACTIVE' },
         select: { id: true },
@@ -327,9 +335,16 @@ export class IntBpjsService {
       throw new NotFoundException('Data SEP tidak ditemukan');
     }
     const updated = await this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       await lockClinicVisit(tx, sep.registrationId);
       const active = await tx.bpjsSepRecord.findUniqueOrThrow({ where: { id: sepId }, select: { status: true } });
       if (active.status !== 'ACTIVE') throw new BadRequestException('Hanya SEP ACTIVE yang dapat dibatalkan.');
+      if (doctorWorkspaceEnabled() && sep.jenisPelayanan === 'RJTL') {
+        const queue = await tx.regQueue.findUnique({ where: { registrationId: sep.registrationId } });
+        if (queue?.stage === 'DOCTOR' && ['CALLED', 'IN_SERVICE'].includes(queue.status)) {
+          throw new BadRequestException('Selesaikan panggilan atau pemeriksaan aktif sebelum membatalkan SEP.');
+        }
+      }
       const updated = await tx.bpjsSepRecord.update({
         where: { id: sepId },
         data: {

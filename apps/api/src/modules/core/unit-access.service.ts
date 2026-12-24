@@ -37,7 +37,10 @@ export class UnitAccessService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
   ) {
-    this.enforced();
+    const unitEnforced = this.enforced();
+    const workspaceMode = this.config.get<string>('DOCTOR_WORKSPACE_MODE')?.trim() || 'OFF';
+    if (workspaceMode !== 'OFF' && workspaceMode !== 'ENFORCE') throw new Error('DOCTOR_WORKSPACE_MODE harus OFF atau ENFORCE.');
+    if (workspaceMode === 'ENFORCE' && !unitEnforced) throw new Error('Workspace dokter membutuhkan OUTPATIENT_ABAC_MODE=ENFORCE.');
   }
 
   enforced() {

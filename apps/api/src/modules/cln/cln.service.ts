@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { UnitAccessService } from '../core/unit-access.service';
 import { assertAdmitted, issueServiceTicket } from '../reg/queue-flow';
+import { assertDoctorQueueContext, lockDoctorWorkspace } from '../reg/doctor-workspace-guard';
 import { activeClinicalVisitScope, clinicalVisitScope } from '../../clinic-care-scope';
 import { lockClinicVisit } from '../../clinic-visit-lock';
 import { clinicDate } from '../../clinic-date';
@@ -390,6 +391,7 @@ export class ClnService {
     const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])) : value;
     const requestHash = createHash('sha256').update(JSON.stringify(canonical(dto))).digest('hex');
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       if (key) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'cln-save:'+key}))::text`;
       const snapshot = await tx.clnEncounter.findUnique({
         where: { registrationId: dto.registrationId }, select: { updatedAt: true },
@@ -433,6 +435,7 @@ export class ClnService {
           return this.presentEncounter(replay,roleCode);
         }
       }
+      if (roleCode === 'DOCTOR') await assertDoctorQueueContext(tx, this.unitAccess, actorId, registration.queue, registration);
       if (!['REGISTERED', 'IN_PROGRESS'].includes(registration.status)) {
         throw new ConflictException('Kunjungan sudah ditutup dan rekam medis tidak dapat diubah');
       }
@@ -771,6 +774,7 @@ export class ClnService {
 
   async signEncounter(encounterId: string, actorId: string, roleCode: string, ip?: string, expectedVersion?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockDoctorWorkspace(tx);
       const locator = await tx.clnEncounter.findUnique({ where: { id: encounterId }, select: { registrationId: true, updatedAt: true } });
       if (!locator) throw new NotFoundException('Encounter klinis tidak ditemukan');
       await lockClinicVisit(tx, locator.registrationId);
@@ -798,6 +802,7 @@ export class ClnService {
         throw new ConflictException(`Encounter sudah berstatus ${encounter.status}`);
       }
       const { registration } = encounter;
+      await assertDoctorQueueContext(tx, this.unitAccess, actorId, registration.queue, { ...registration, encounter });
       await this.unitAccess.assertUnit(tx, { sub: actorId, role: roleCode }, registration.polyclinicId);
       if (registration.queue?.stage) {
         await assertAdmitted(tx, registration, registration.queue);
