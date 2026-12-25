@@ -1,11 +1,21 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useSyncExternalStore } from 'react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
-import { fetchDoctorWorkspace, type DoctorQueueRow, type PracticeAction, type PracticeStatus, type QueueCategory, type WorkspaceResult } from '../lib/doctor-workspace-api';
+import { fetchDoctorWorkspace, type DoctorQueueRow, type PracticeAction, type PracticeStatus, type QueueCategory, type WorkspaceResult, type PauseReason, type CommandResult } from '../lib/doctor-workspace-api';
+
+import { actionAvailable, commandRevision, contextFor, createCommand, currentCommand, executeCommand, restoreCommand, sameContext, subscribeCommands, type CommandContext, type CommandEntry } from '../lib/doctor-workspace-commands';
+
+type Controls = {
+  entry: CommandEntry | null;
+  context: CommandContext | null;
+  message: string;
+  onAction: (action: PracticeAction, reason?: PauseReason) => void;
+  onRetry: () => void;
+};
 
 type ViewState = WorkspaceResult | { kind: 'loading' };
 const statusLabels: Record<PracticeStatus, string> = {
@@ -34,10 +44,52 @@ function PatientSummary({ row }: { row: DoctorQueueRow }) {
   </div>;
 }
 
-export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legacy }: {
-  state: ViewState; fullName: string; onSelect: (id?: string) => void; onReload: () => void; legacy: React.ReactNode;
+export function PracticeControls({ data, controls }: { data: import('../lib/doctor-workspace-api').DoctorWorkspace; controls?: Controls }) {
+  const [reason, setReason] = useState<PauseReason | ''>('');
+  const [confirmClose, setConfirmClose] = useState(false);
+  const entry = controls?.entry;
+  const matching = !!entry && !!controls?.context && sameContext(entry.context, controls.context);
+  const available = (action: PracticeAction) => !!controls && !entry && actionAvailable(data, action);
+  return <Card>
+    <CardHeader><CardTitle>Kontrol praktik</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      <div className="flex flex-wrap gap-2">
+        {actions.map(([action, label]) => <Button key={action} type="button" disabled={!available(action)}
+          variant={action === 'CLOSE' ? 'destructive' : available(action) ? 'default' : 'outline'}
+          onClick={() => {
+            if (action === 'CLOSE') setConfirmClose(true);
+            else { setConfirmClose(false); controls?.onAction(action, action === 'PAUSE' ? reason || undefined : undefined); }
+          }}>{label}</Button>)}
+      </div>
+      {available('PAUSE') && <label className="grid gap-1 max-w-sm">
+        <span>Alasan jeda (opsional)</span>
+        <select className="rounded-lg border border-border bg-background p-2" value={reason} onChange={event => setReason(event.target.value as PauseReason | '')}>
+          <option value="">Tanpa alasan</option><option value="REST">Istirahat</option>
+          <option value="EMERGENCY">Keperluan darurat</option><option value="OTHER">Lainnya</option>
+        </select>
+      </label>}
+      {confirmClose && available('CLOSE') && <div className="rounded-lg border border-border p-3" role="group" aria-label="Konfirmasi akhiri praktik">
+        <p>Yakin ingin mengakhiri sesi praktik yang dipilih?</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button type="button" variant="destructive" onClick={() => { setConfirmClose(false); controls?.onAction('CLOSE'); }}>Ya, akhiri praktik</Button>
+          <Button type="button" variant="outline" onClick={() => setConfirmClose(false)}>Batal</Button>
+        </div>
+      </div>}
+      {entry?.phase === 'pending' && <p role="status">Memproses tindakan praktik…</p>}
+      {entry?.phase === 'uncertain' && <div role="alert">
+        <p>Hasil tindakan belum pasti. {matching ? 'Coba kembali tindakan yang sama. Hubungi petugas bila hasil tetap belum pasti.' : 'Pilih kembali sesi dan unit asal untuk mencoba kembali.'}</p>
+        {matching && <Button type="button" variant="outline" onClick={controls?.onRetry}>Coba kembali tindakan</Button>}
+      </div>}
+      {controls?.message && <p role="status">{controls.message}</p>}
+      {!entry && !data.selected?.allowedActions.length && <p className="text-muted-foreground">Tidak ada tindakan praktik yang tersedia pada kondisi saat ini.</p>}
+    </CardContent>
+  </Card>;
+}
+
+export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legacy, controls }: {
+  state: ViewState; fullName: string; onSelect: (id?: string) => void; onReload: () => void; legacy: React.ReactNode; controls?: Controls;
 }) {
-  if (state.kind === 'disabled') return <>{legacy}</>;
+  if (state.kind === 'disabled') return <>{controls?.message && <p role="status">{controls.message}</p>}{controls?.entry?.phase === 'uncertain' && <p role="alert">Hasil tindakan belum pasti. Hubungi petugas sebelum melanjutkan pelayanan.</p>}{legacy}</>;
   if (state.kind !== 'ready') {
     const messages = {
       loading: 'Memuat ruang kerja dokter…',
@@ -48,7 +100,7 @@ export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legac
     };
     return <Card><CardHeader><CardTitle>Ruang kerja dokter</CardTitle></CardHeader><CardContent>
       <p role={state.kind === 'loading' ? 'status' : 'alert'}>{messages[state.kind]}</p>
-      {state.kind !== 'loading' && <Button className="mt-3" variant="outline" onClick={() => onSelect()}>Muat ulang</Button>}
+      {controls?.message && <p role="status">{controls.message}</p>}{controls?.entry?.phase === 'pending' && <p role="status">Memproses tindakan praktik…</p>}{controls?.entry?.phase === 'uncertain' && <p role="alert">Hasil tindakan belum pasti. Muat ulang sesi asal untuk mencoba kembali.</p>}{state.kind !== 'loading' && <Button className="mt-3" variant="outline" onClick={onReload}>Muat ulang</Button>}
     </CardContent></Card>;
   }
   const { data } = state;
@@ -63,7 +115,7 @@ export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legac
           <p>{dateFormat.format(new Date(data.clinicDate))} · WIB</p>
           <p className="text-muted-foreground">{session?.polyclinic.name ?? 'Unit praktik belum dipilih'}</p>
         </div>
-        <Button variant="outline" onClick={onReload}>Muat ulang</Button>
+        <Button variant="outline" disabled={controls?.entry?.phase === 'pending'} onClick={onReload}>Muat ulang</Button>
       </CardContent>
     </Card>
     <Card>
@@ -73,7 +125,7 @@ export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legac
           <div className="grid gap-2 sm:grid-cols-2">
             {data.sessions.map(item => <button key={item.id} type="button" aria-pressed={item.id === data.selectedSessionId}
               className="rounded-lg border border-border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-muted"
-              onClick={() => onSelect(item.id)}>
+              disabled={controls?.entry?.phase === 'pending'} onClick={() => onSelect(item.id)}>
               <span className="block font-semibold">{item.polyclinic.name}</span>
               <span className="block">{item.startsAt} – {item.endsAt} WIB</span>
               <span className="block text-muted-foreground">{item.location?.name ?? 'Lokasi praktik belum tersedia'}</span>
@@ -84,15 +136,7 @@ export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legac
         {data.sessions.length > 0 && !session && <p role="status">Pilih sesi praktik untuk melihat antrean dan pemeriksaan.</p>}
       </CardContent>
     </Card>
-    <Card>
-      <CardHeader><CardTitle>Kontrol praktik</CardTitle></CardHeader>
-      <CardContent>
-        <div className="flex flex-wrap gap-2">
-          {actions.map(([action, label]) => <Button key={action} disabled variant={action === 'CLOSE' ? 'destructive' : snapshot?.allowedActions.includes(action) ? 'default' : 'outline'}>{label}</Button>)}
-        </div>
-        <p className="mt-2 text-muted-foreground text-fm-small">Kontrol pelayanan belum tersedia pada tahap tinjauan ini.</p>
-      </CardContent>
-    </Card>
+    <PracticeControls key={data.selectedSessionId ?? 'none'} data={data} controls={controls} />
     {session && snapshot && <>
       <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
         {[
@@ -130,18 +174,65 @@ export function DoctorWorkspaceView({ state, fullName, onSelect, onReload, legac
   </section>;
 }
 
-export function DoctorWorkspaceOverview({ token, fullName, legacy, revision }: { token: string; fullName: string; legacy: React.ReactNode; revision: number }) {
+const resultMessages: Record<CommandResult['kind'], string> = {
+  success: 'Tindakan berhasil. Memuat data terbaru.',
+  denied: 'Akses tindakan ditolak.',
+  unavailable: 'Sesi atau fitur praktik tidak tersedia.',
+  conflict: 'Kondisi sesi berubah atau tindakan bertentangan. Muat ulang data.',
+  invalid: 'Tindakan atau parameter tidak valid.',
+  uncertain: 'Hasil tindakan belum pasti. Gunakan percobaan ulang yang sama.',
+};
+
+export function DoctorWorkspaceOverview({ token, actorId, fullName, legacy, revision }: { token: string; actorId: string; fullName: string; legacy: React.ReactNode; revision: number }) {
   const [request, setRequest] = useState<{ sessionId?: string; revision: number }>({ revision: 0 });
-  const [result, setResult] = useState<{ token: string; request: typeof request; revision: number; state: WorkspaceResult } | null>(null);
+  const [result, setResult] = useState<{ token: string; actorId: string; request: typeof request; revision: number; commandVersion: number; state: WorkspaceResult } | null>(null);
+  const [notice, setNotice] = useState<{ context: CommandContext; kind: CommandResult['kind'] } | null>(null);
+  const commandVersion = useSyncExternalStore(subscribeCommands, () => commandRevision(actorId), () => 0);
+  const entry = currentCommand(actorId);
+  useEffect(() => restoreCommand(actorId), [actorId]);
   useEffect(() => {
+    if (entry?.phase === 'pending') return;
     const controller = new AbortController();
     void fetchDoctorWorkspace(token, request.sessionId, controller.signal).then(state => {
-      if (!controller.signal.aborted) setResult({ token, request, revision, state });
+      if (!controller.signal.aborted) setResult({ token, actorId, request, revision, commandVersion, state });
     });
     return () => controller.abort();
-  }, [token, request, revision]);
-  const state: ViewState = result?.token === token && result.request === request && result.revision === revision ? result.state : { kind: 'loading' };
-  const select = (sessionId?: string) => setRequest(previous => ({ sessionId, revision: previous.revision + 1 }));
+  }, [token, actorId, request, revision, commandVersion, entry?.phase]);
+  const state: ViewState = result?.token === token && result.actorId === actorId && result.request === request &&
+    result.revision === revision && result.commandVersion === commandVersion ? result.state : { kind: 'loading' };
+  const context = state.kind === 'ready' ? contextFor(actorId, state.data) : null;
+  const latest = useRef({ token, actorId, context, request, revision });
+  latest.current = { token, actorId, context, request, revision };
+  const select = (sessionId?: string) => {
+    if (currentCommand(actorId)?.phase === 'pending') return;
+    if (sessionId !== request.sessionId && sessionId !== context?.sessionId) setNotice(null);
+    setRequest(previous => ({ sessionId, revision: previous.revision + 1 }));
+  };
+  async function submit(action?: PracticeAction, reason?: PauseReason) {
+    if (!context || state.kind !== 'ready' || commandRevision(actorId) !== commandVersion ||
+        latest.current.token !== token || latest.current.actorId !== actorId || latest.current.request !== request ||
+        latest.current.revision !== revision || !latest.current.context || !sameContext(context, latest.current.context)) return;
+    const captured = latest.current;
+    // Pin the selected session before refreshing; auto-selection must not move a command to another session.
+    const command = action ? createCommand(state.data, action, reason) : entry?.command;
+    if (!command) return;
+    const pinnedRequest = { sessionId: context.sessionId, revision: request.revision + 1 };
+    const pending = executeCommand(token, context, command, !action);
+    setRequest(pinnedRequest);
+    const outcome = await pending;
+    if (!outcome || latest.current.actorId !== actorId || latest.current.token !== captured.token ||
+        (latest.current.request !== captured.request && latest.current.request !== pinnedRequest) || latest.current.revision !== captured.revision) return;
+    setNotice({ context, kind: outcome.kind });
+    // The command revision triggers an authoritative GET for the pinned session.
+  }
+  const visibleNotice = notice && notice.context.actorId === actorId &&
+    (context ? sameContext(notice.context, context) : request.sessionId === notice.context.sessionId) ? notice : null;
+  const message = visibleNotice ? visibleNotice.kind === 'success' && state.kind === 'ready'
+    ? 'Tindakan berhasil. Data terbaru telah dimuat.'
+    : visibleNotice.kind === 'success' && state.kind !== 'loading'
+      ? 'Tindakan berhasil, tetapi data terbaru gagal dimuat. Muat ulang sesi.'
+      : resultMessages[visibleNotice.kind] : '';
   return <DoctorWorkspaceView state={state} fullName={fullName} onSelect={select}
-    onReload={() => select(state.kind === 'ready' ? state.data.selectedSessionId ?? undefined : undefined)} legacy={legacy} />;
+    onReload={() => select(context?.sessionId ?? request.sessionId)} legacy={legacy}
+    controls={{ entry, context, message, onAction: (action, reason) => void submit(action, reason), onRetry: () => void submit() }} />;
 }

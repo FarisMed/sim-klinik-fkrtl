@@ -315,7 +315,7 @@ function ClinicDashboard({ token, roleCode, userId, fullName, logout }: { token:
           )}
 
           {activeTab === 'overview' && (roleCode === 'ADMIN' ? <AdminOverview token={token} onSelectTab={setActiveTab} openInventory={() => { if (canAccess(roleCode, 'inventory')) { setPharmacySection('inventory'); setActiveTab('pharmacy'); } }} /> : (
-            roleCode === 'DOCTOR' ? <DoctorWorkspaceOverview token={token} fullName={fullName} revision={doctorRefresh} legacy={legacyOverview} /> : legacyOverview
+            roleCode === 'DOCTOR' ? <DoctorWorkspaceOverview actorId={userId} token={token} fullName={fullName} revision={doctorRefresh} legacy={legacyOverview} /> : legacyOverview
           ))}
 
           {activeTab === 'patients' && roleCode && <PatientPanel token={token} roleCode={roleCode} />}
