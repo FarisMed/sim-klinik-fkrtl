@@ -124,7 +124,19 @@ export interface UltrasoundDraftInput {
     presentation?: string | null; placentaLocation?: string | null; amnioticFluidMethod?: string | null; amnioticFluidCm?: number | null }[];
 }
 
+export interface UltrasoundImage {
+  id: string;
+  fetusId: string | null;
+  examType: string;
+  sortOrder: number;
+  caption: string;
+  includeInPrint: boolean;
+}
+
 export interface UpsertEncounterPayload {
+  ultrasoundImage?: Omit<UltrasoundImage, 'id'|'fetusId'> & {
+    action: 'EDIT'|'REMOVE'; documentId: string; reportId: string; patientId: string; fetusId?: string;
+  };
   ultrasoundDraft?: UltrasoundDraftInput;
   finalizeUltrasoundId?: string;
   registrationId: string;
@@ -328,6 +340,7 @@ export interface SpecialtyContext {
   mode: 'SHARED_SOAP' | 'PREGNANCY_LINKED' | 'PEDIATRIC_LINKED';
   pediatric?: PediatricContext;
   pregnancy: {
+    imageLimit: number; imageBytes: number;
     id: string; status: string; verificationStatus: string;
     estimatedStartDate: string | null; endDate: string | null;
     dating: { id: string; method: string; referenceDate: string; gestationalAgeDays: number | null;
@@ -347,7 +360,12 @@ export interface SpecialtyContext {
       id: string; examType: string; examAt: string | null; indication: string | null; approach: string | null;
       uterusFindings: string | null; adnexaFindings: string | null; cervixLengthMm: ClinicalDecimal;
       fetalCount: number | null; chorionicity: string | null; amnionicity: string | null;
-      diagnosticReport: { id: string; encounterId: string; title: string; status: string; conclusion: string | null; supersedesId: string | null; verifiedAt: string | null; superseded: boolean };
+      images: UltrasoundImage[];
+      diagnosticReport: {
+        encounter: { encounterNumber: string; practitioner: PractitionerIdentity | null;
+          registration: { patient: { fullName: string; mrn: string; birthDate: string | null } } };
+        verifiedBy: PractitionerIdentity | null;
+        id: string; encounterId: string; title: string; status: string; conclusion: string | null; supersedesId: string | null; verifiedAt: string | null; superseded: boolean };
       measurements: { id: string; fetusId: string; measuredAt: string; gestationalAgeDays: number | null;
         bpdMm: ClinicalDecimal; hcMm: ClinicalDecimal; acMm: ClinicalDecimal; flMm: ClinicalDecimal;
         crlMm: ClinicalDecimal; efwGrams: ClinicalDecimal; efwFormula: string | null; efwFormulaVersion: string | null;
@@ -371,4 +389,42 @@ export async function fetchSpecialtyContext(token: string, patientId: string, re
     throw new Error('Konteks telah berubah. Muat ulang kunjungan.');
   }
   return result;
+}
+
+type PractitionerIdentity = { fullName: string; sipNumber: string | null };
+export type PregnancyData = NonNullable<SpecialtyContext['pregnancy']>;
+export type UltrasoundReport = PregnancyData['reports'][number];
+export type UltrasoundScope = { token: string; patientId: string; registrationId: string };
+export type ReportPreview = {
+  report: UltrasoundReport; official: boolean; clinic: { name: string; address?: string } | null;
+  dating: PregnancyData['dating'];
+};
+
+export async function ultrasoundResource(scope: UltrasoundScope, reportId: string, imageId?: string, official = false) {
+  const route = [scope.patientId, scope.registrationId, reportId, imageId].map(id => encodeURIComponent(id ?? ''));
+  const url = API_BASE + '/cln/patients/' + route[0] + '/registrations/' + route[1] + '/ultrasound/' + route[2];
+  const res = await fetch(url + (imageId ? '/images/' + route[3] : '/preview?official=' + official), {
+    method: imageId ? 'GET' : 'POST', cache: 'no-store', headers: { Authorization: 'Bearer ' + scope.token },
+  });
+  if (!res.ok) throw new Error('Akses ditolak atau laporan berubah. Muat ulang kunjungan.');
+  return res;
+}
+
+export async function uploadUltrasound(scope: UltrasoundScope, reportId: string, revision: string,
+  file: File, examType: string, fetusId: string): Promise<EncounterItem> {
+  const data = new FormData();
+  data.append('registrationId', scope.registrationId);
+  data.append('ultrasoundImage[patientId]', scope.patientId);
+  data.append('ultrasoundImage[reportId]', reportId);
+  data.append('ultrasoundImage[action]', 'ADD');
+  data.append('ultrasoundImage[examType]', examType);
+  if (fetusId) data.append('ultrasoundImage[fetusId]', fetusId);
+  data.append('image', file, 'usg');
+  const res = await fetch(API_BASE + '/cln/ultrasound/images', { method: 'POST', body: data,
+    headers: { Authorization: 'Bearer ' + scope.token, 'If-Match': revision, 'Idempotency-Key': crypto.randomUUID() } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(res.status === 413 ? 'Citra terlalu besar.' : body.message || 'Gagal mengunggah citra.');
+  }
+  return res.json();
 }

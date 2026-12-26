@@ -1,4 +1,5 @@
 import {
+  BadRequestException, Header, StreamableFile, UploadedFile, UseInterceptors,
   Body,
   Controller,
   Get,
@@ -11,6 +12,8 @@ import {
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { imageBytes, ImageUpload } from './ultrasound-images';
 import { ClnService } from './cln.service';
 import { UpsertEncounterDto } from './dto/upsert-encounter.dto';
 import { CreateAddendumDto } from './dto/create-addendum.dto';
@@ -68,6 +71,38 @@ export class ClnController {
   getPatientHistory(@Param('patientId') patientId: string, @Req() req: AuthenticatedRequest) {
     if (!req.user) throw new UnauthorizedException('Token tidak valid');
     return this.clnService.getPatientClinicalHistory(patientId, req.user.sub);
+  }
+
+  @Post('ultrasound/images')
+  @Roles('DOCTOR')
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: imageBytes + 1, files: 1, fields: 6, parts: 8, fieldSize: 128 } }))
+  uploadImage(@Req() req: AuthenticatedRequest, @UploadedFile() file: ImageUpload,
+    @Body() dto: UpsertEncounterDto, @Ip() ip: string, @Headers('if-match') version?: string, @Headers('idempotency-key') key?: string) {
+    if (!req.user) throw new UnauthorizedException();
+    if (!file || dto.ultrasoundImage?.action !== 'ADD') throw new BadRequestException('Citra diperlukan.');
+    return this.clnService.upsertEncounter(dto, req.user.sub, req.user.role, ip, version, key, file);
+  }
+
+  @Get('patients/:patientId/registrations/:registrationId/ultrasound/:reportId/images/:documentId')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles('DOCTOR')
+  async ultrasoundImage(@Param('patientId', ParseUUIDPipe) patientId: string, @Param('registrationId', ParseUUIDPipe) registrationId: string,
+    @Param('reportId', ParseUUIDPipe) reportId: string, @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException();
+    const result = await this.clnService.ultrasoundAccess(patientId, registrationId, req.user.sub, req.user.role, reportId, documentId, false, ip);
+    if (!result.content) throw new BadRequestException();
+    return new StreamableFile(Buffer.from(result.content), { type: result.mimeType, disposition: 'inline' });
+  }
+
+  @Post('patients/:patientId/registrations/:registrationId/ultrasound/:reportId/preview')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles('DOCTOR')
+  preview(@Param('patientId', ParseUUIDPipe) patientId: string, @Param('registrationId', ParseUUIDPipe) registrationId: string,
+    @Param('reportId', ParseUUIDPipe) reportId: string, @Query('official') official: string,
+    @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    if (!req.user) throw new UnauthorizedException();
+    return this.clnService.ultrasoundAccess(patientId, registrationId, req.user.sub, req.user.role, reportId, undefined, official === 'true', ip);
   }
 
   @Post('encounters')

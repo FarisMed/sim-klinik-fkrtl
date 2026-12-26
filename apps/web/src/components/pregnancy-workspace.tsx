@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Badge } from './ui/badge';
-import { PregnancyTrends, UltrasoundPreviewDemo } from './pregnancy-trends';
+import { HistoryGallery, UltrasoundGallery } from './ultrasound-gallery';
+import { PregnancyTrends } from './pregnancy-trends';
 import { PediatricWorkspace } from './pediatric-workspace';
 import { displayRecorded as display, orderedFetuses, orderByFetusNumber, reportStatusLabel } from '../lib/pregnancy-trends';
 import { Button } from './ui/button';
-import { fetchSpecialtyContext, upsertEncounter, type SpecialtyContext, type EncounterItem, type UpsertEncounterPayload, type UltrasoundDraftInput } from '../lib/cln-api';
+import { fetchSpecialtyContext, uploadUltrasound, upsertEncounter, type SpecialtyContext, type EncounterItem, type UpsertEncounterPayload, type UltrasoundDraftInput } from '../lib/cln-api';
 
 type Props = { readOnlyReason?: string; onDirty?: (dirty: boolean) => void; onLinked?: (linked: boolean) => void; onPediatric?: (pediatric: boolean) => void; blocked: boolean; token: string; patientId: string; registrationId: string; encounterId: string; revision: string; editable: boolean; onSaved: (encounter: EncounterItem) => void; onSaving: (saving: boolean) => void };
 type Loaded = { contextKey: string; token: string; result?: SpecialtyContext; error?: boolean };
@@ -26,11 +27,15 @@ function Field({ label, value }: { label: string; value?: string | number | null
 }
 
 export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediatric, blocked, token, patientId, registrationId, encounterId, revision, editable, onSaved, onSaving }: Props) {
+  const uploadContext = useRef({ blocked, token, patientId, registrationId, encounterId, reportId: '' });
+  uploadContext.current = { blocked, token, patientId, registrationId, encounterId, reportId: '' };
   const contextKey = [patientId, registrationId, encounterId, revision].join('|');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
+  const [mediaStatus, setMediaStatus] = useState('');
   const [selectedReport, setSelectedReport] = useState('');
   // The workspace is keyed by patient, registration and encounter. Keep edits
   // above the editor so temporary access checks and context loads cannot erase them.
@@ -73,6 +78,7 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
     try {
       const saved = await upsertEncounter(token, { registrationId, ...payload }, revision, crypto.randomUUID());
       if (payload.ultrasoundDraft) setChanges(null);
+      if (payload.ultrasoundImage) setMediaStatus(payload.ultrasoundImage.action === 'REMOVE' ? 'Citra dikeluarkan dari draft.' : 'Perubahan citra tersimpan.');
       if (group) setDrafts(prev => {
         const next = { ...prev };
         delete next[group];
@@ -96,7 +102,7 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
     return () => { active = false; controller.abort(); };
   }, [token, patientId, registrationId, encounterId, revision, contextKey, attempt]);
   const current = loaded?.contextKey === contextKey && loaded.token === token ? loaded : null;
-  if (blocked) return <p className="fm-ob-wait" data-section={section} role="status">Memverifikasi akses klinis…</p>;
+  if (blocked && !current?.result) return <p className="fm-ob-wait" data-section={section} role="status">Memverifikasi akses klinis…</p>;
   if (!current) return <p data-section={section} role="status" className={card + " fm-ob-wait"}>Memuat konteks spesialistik…</p>;
   if (current.error) return <div className={card} role="alert">Konteks spesialistik tidak dapat dimuat.
     <button type="button" className="ml-2 underline" onClick={() => { setLoaded(null); setAttempt(a => a + 1); }}>Coba lagi</button>
@@ -125,6 +131,39 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
   </section> : null;
   const reports = pregnancy.reports.filter(r => r.diagnosticReport.encounterId === encounterId);
   const selected = reports.find(r => r.id === selectedReport);
+  uploadContext.current.reportId = selected?.diagnosticReport.id ?? '';
+  const scope = { token, patientId, registrationId };
+  const draftImages = editable && selected?.diagnosticReport.status === 'DRAFT';
+  const mediaBlocked = blocked || busy || dirty || !editable;
+  async function upload(files: File[], examType: string, fetusId: string) {
+    if (!selected || mediaBlocked || !draftImages) return;
+    let saved: EncounterItem | undefined;
+    let count = 0;
+    setBusy(true);
+    onSaving(true);
+    setError('');
+    try {
+      for (const file of files) {
+        const live = uploadContext.current;
+        if (live.blocked || live.token !== token || live.patientId !== patientId ||
+            live.registrationId !== registrationId || live.encounterId !== encounterId ||
+            live.reportId !== selected.diagnosticReport.id) throw new Error('Unggah dihentikan karena akses atau konteks berubah.');
+        setProgress({ done: count, total: files.length });
+        setMediaStatus('Mengunggah citra ' + (count + 1) + ' dari ' + files.length + '...');
+        saved = await uploadUltrasound(scope, selected.diagnosticReport.id, saved?.updatedAt ?? revision, file, examType, fetusId);
+        count++;
+      }
+      setMediaStatus(count + ' citra tersimpan.');
+    } catch (err) {
+      setMediaStatus(count + ' dari ' + files.length + ' citra tersimpan.');
+      setError(err instanceof Error ? err.message : 'Unggah gagal. Muat ulang laporan.');
+    } finally {
+      setProgress(undefined);
+      if (saved) onSaved(saved);
+      setBusy(false);
+      onSaving(false);
+    }
+  }
   const stale = changes !== null && changes.revision !== revision;
   const staleGroups = Object.keys(drafts).filter(group => drafts[group].revision !== revision);
   const visit = pregnancy.visits.find(v => v.id === encounterId);
@@ -143,6 +182,7 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
     changes && 'USG',
   ].filter(Boolean);
   return <section aria-label="Workspace kehamilan" className="fm-ob" data-section={section}>
+    {blocked && <p role="status">Memverifikasi akses klinis. Pilihan citra menunggu konfirmasi akses.</p>}
     <header className="fm-ob-dashboard">
       <div className="flex flex-wrap items-center gap-2">
         <h2>Kehamilan</h2><span className="text-muted-foreground">Data tersimpan</span>
@@ -294,9 +334,10 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
     <div hidden={section !== 'USG Obstetri'} className={card}><h3 className="mb-3 font-semibold">USG obstetri terstruktur</h3>
       {editable && <div className="space-y-4">
         <div className="fm-report-picker"><div>
-        <label htmlFor="pregnancy-ultrasound-report">Laporan</label><select id="pregnancy-ultrasound-report" aria-label="Laporan USG tersimpan" className="block rounded-md border border-input bg-background p-2" value={selectedReport} onChange={event => {
+        <label htmlFor="pregnancy-ultrasound-report">Laporan</label><select id="pregnancy-ultrasound-report" aria-label="Laporan USG tersimpan" className="block rounded-md border border-input bg-background p-2" value={selectedReport} disabled={busy} onChange={event => {
           if (changes && !window.confirm('Buang perubahan USG yang belum disimpan?')) return;
           setChanges(null);
+          setMediaStatus('');
           setSelectedReport(event.target.value);
         }}>
           <option value="">Draft baru</option>
@@ -312,19 +353,34 @@ export function PregnancyWorkspace({ readOnlyReason, onDirty, onLinked, onPediat
         </p>}
         {selectedReport && !selected ? <p role="alert">Laporan yang dipilih tidak tersedia.</p> :
           <UltrasoundEditor key={selectedReport || 'new-draft'} pregnancy={pregnancy} report={selected}
-            edits={changes?.fields} busy={busy || stale} save={save}
+            edits={changes?.fields} busy={blocked || busy || stale} save={save}
             onEdit={(name, value) => setChanges(previous => ({
               revision: previous?.revision ?? revision, fields: { ...previous?.fields, [name]: value },
             }))}/>}
 
       </div>}
     </div>
-    {section === 'USG Obstetri' && <UltrasoundPreviewDemo/>}
+    {section === 'USG Obstetri' && <div className={card}>
+      {mediaStatus && <p role="status">{mediaStatus}</p>}
+      {progress && <progress className="w-full accent-primary" aria-label="Citra tersimpan" value={progress.done} max={progress.total}/>}
+      {!selected ? <p>Simpan draft lalu pilih laporan tersimpan untuk membuka galeri dan pratinjau.</p> : <>
+        {dirty && <p>Simpan perubahan klinis sebelum mengubah galeri. Pratinjau memakai laporan tersimpan.</p>}
+        <UltrasoundGallery key={selected.id + revision} scope={scope} pregnancy={pregnancy} report={selected}
+          authorizationPending={blocked} disabled={busy} upload={draftImages && !dirty ? upload : undefined}
+          change={draftImages && !dirty ? async (image, remove) => {
+            const { id, fetusId, ...fields } = image;
+            await save({ ultrasoundImage: { ...fields, action: remove ? 'REMOVE' : 'EDIT', documentId: id,
+              patientId, reportId: selected.diagnosticReport.id, fetusId: fetusId ?? undefined } });
+          } : undefined}/>
+      </>}
+    </div>}
     <div hidden={section !== 'USG Obstetri' && section !== 'Riwayat Kehamilan'} className={card + ' fm-ob-history'}>
       <h3>Riwayat USG terstruktur</h3>
       {!pregnancy.reports.length && <p>Belum ada laporan USG dalam cakupan ini.</p>}
       {pregnancy.reports.map(r => <details key={r.id} className="border-t py-3">
         <summary className="cursor-pointer font-medium" data-status={r.diagnosticReport.status} data-superseded={r.diagnosticReport.superseded === true}>{instant(r.examAt)} · {r.diagnosticReport.title} · {reportStatusLabel(r.diagnosticReport)}{r.diagnosticReport.supersedesId && r.diagnosticReport.status !== 'CORRECTED' ? ' (koreksi)' : ''}</summary>
+        <p>Versi {r.diagnosticReport.id} &middot; {r.images?.length ?? 0} citra</p>
+        <HistoryGallery scope={scope} pregnancy={pregnancy} report={r}/>
         <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
           <Field label="Jenis pemeriksaan" value={r.examType}/><Field label="Indikasi" value={r.indication}/><Field label="Pendekatan" value={r.approach}/>
           <Field label="Uterus" value={r.uterusFindings}/><Field label="Adneksa" value={r.adnexaFindings}/><Field label="Panjang serviks (mm)" value={r.cervixLengthMm}/>
@@ -368,18 +424,53 @@ function UltrasoundEditor({ pregnancy, report, edits, onEdit, busy, save }: {
     ['examType', 'Jenis pemeriksaan'], ['indication', 'Indikasi'], ['approach', 'Pendekatan'],
     ['uterusFindings', 'Uterus'], ['adnexaFindings', 'Adneksa'], ['chorionicity', 'Korionisitas'], ['amnionicity', 'Amnionisitas'],
   ] as const;
-  const numericFields = [
-    ['bpdMm', 'BPD (mm)'], ['hcMm', 'HC (mm)'], ['acMm', 'AC (mm)'], ['flMm', 'FL (mm)'],
-    ['crlMm', 'CRL (mm)'], ['efwGrams', 'EFW (g)'],
-    ['gestationalAgeDays', 'Usia gestasi (hari)'], ['heartRateBpm', 'DJJ (bpm)'], ['amnioticFluidCm', 'Air ketuban (cm)'],
+  const groups = [
+    {
+      title: 'Biometri janin',
+      numbers: [
+        ['bpdMm', 'BPD (mm)'], ['hcMm', 'HC (mm)'], ['acMm', 'AC (mm)'], ['flMm', 'FL (mm)'],
+        ['crlMm', 'CRL (mm)'], ['efwGrams', 'EFW (g)'],
+        ['gestationalAgeDays', 'Usia gestasi (hari)'], ['heartRateBpm', 'DJJ (bpm)'],
+      ],
+      texts: [],
+    },
+    {
+      title: 'Cairan ketuban, presentasi dan plasenta',
+      numbers: [['amnioticFluidCm', 'Air ketuban (cm)']],
+      texts: [['amnioticFluidMethod', 'Metode air ketuban'], ['presentation', 'Presentasi'], ['placentaLocation', 'Plasenta']],
+    },
+    {
+      title: 'Formula estimasi berat janin',
+      numbers: [],
+      texts: [['efwFormula', 'Formula EFW'], ['efwFormulaVersion', 'Versi formula']],
+    },
   ] as const;
-  const measurementTextFields = [
-    ['presentation', 'Presentasi'],
-    ['placentaLocation', 'Plasenta'], ['amnioticFluidMethod', 'Metode air ketuban'],
-    ['efwFormula', 'Formula EFW'], ['efwFormulaVersion', 'Versi formula'],
-  ] as const;
+  const numericFields = groups.flatMap(group => [...group.numbers]);
+  const measurementTextFields = groups.flatMap(group => [...group.texts]);
+  const fields = [...numericFields, ...measurementTextFields];
+  const prefix = React.useId();
+  const [selectedId, setSelectedId] = useState<string>();
+  const fetuses = orderedFetuses(pregnancy.fetuses).map(fetus => {
+    const measurement = report?.measurements.find(m => m.fetusId === fetus.id);
+    const filled = fields.filter(([field]) => fieldProps(fetus.id + field, measurement?.[field]).value.trim()).length;
+    return { ...fetus, measurement, filled, name: fetus.label?.trim() || 'Janin ' + fetus.fetusNumber };
+  });
+  const activeId = fetuses.find(fetus => fetus.id === selectedId)?.id ?? fetuses[0]?.id;
+
+  function navigateTabs(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const count = fetuses.length;
+    const destinations: Record<string, number> = {
+      ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1,
+    };
+    const next = fetuses[destinations[event.key]];
+    if (!next) return;
+    event.preventDefault();
+    setSelectedId(next.id);
+    document.getElementById(prefix + '-tab-' + next.id)?.focus();
+  }
+
   const inputClass = 'block w-full rounded-md border border-input bg-background p-2';
-  return <form aria-label="Editor USG" data-report-id={report?.id ?? ''} className="space-y-3" onSubmit={event => {
+  return <form aria-label="Editor USG" data-report-id={report?.id ?? ''} className="fm-usg-editor space-y-3" onSubmit={event => {
     event.preventDefault();
     if (busy) return;
     const data = new FormData(event.currentTarget);
@@ -405,19 +496,44 @@ function UltrasoundEditor({ pregnancy, report, edits, onEdit, busy, save }: {
       {textFields.map(([field, label]) => <label key={field}>{label}<input {...fieldProps(field, report?.[field])} required={field === 'examType'} maxLength={field === 'examType' ? 100 : 4000} className={inputClass}/></label>)}
       <label>Panjang serviks (mm)<input {...fieldProps('cervixLengthMm', report?.cervixLengthMm)} type="number" min="0" max="999" step="0.0001" className={inputClass}/></label>
     </div>
-    {orderedFetuses(pregnancy.fetuses).map(fetus => {
-      const measurement = report?.measurements.find(m => m.fetusId === fetus.id);
-      return <fieldset key={fetus.id} className="fm-ob-biometry grid gap-3 md:grid-cols-3 border border-border rounded-lg p-3">
-        <legend className="font-medium">{fetus.label ?? 'Janin ' + fetus.fetusNumber}</legend>
-        {numericFields.map(([field, label]) => <React.Fragment key={field}>
-          {field === 'bpdMm' && <strong>Biometri</strong>}
-          {field === 'amnioticFluidCm' && <strong>Cairan, presentasi dan plasenta</strong>}
-          <label>{label}<input {...fieldProps(fetus.id + field, measurement?.[field])} type="number" min="0" max={field === 'gestationalAgeDays' ? 315 : field === 'heartRateBpm' ? 300 : 999999} step={field === 'gestationalAgeDays' || field === 'heartRateBpm' ? 1 : 0.0001} className={inputClass}/></label></React.Fragment>)}
-        {measurementTextFields.map(([field, label]) => <React.Fragment key={field}>
-          {field === 'efwFormula' && <strong>Formula estimasi berat janin</strong>}
-          <label>{label}<input {...fieldProps(fetus.id + field, measurement?.[field])} maxLength={1000} className={inputClass}/></label></React.Fragment>)}
-      </fieldset>;
-    })}
+    {fetuses.length > 0 && <div className="fm-usg-fetuses">
+      <div role="tablist" aria-label="Pemeriksaan janin">
+        {fetuses.map(({ id, name, filled }, index) => <button key={id} id={prefix + '-tab-' + id}
+          type="button" role="tab" aria-selected={id === activeId} aria-controls={prefix + '-panel-' + id}
+          tabIndex={id === activeId ? 0 : -1} onClick={() => setSelectedId(id)}
+          onKeyDown={event => navigateTabs(event, index)}>
+          {name}<span>{filled} dari {fields.length} kolom terisi</span>
+        </button>)}
+      </div>
+      {/* Keep inactive controls in FormData and reveal the first invalid input on submit. */}
+      {fetuses.map(({ id, measurement }) => <div key={id} role="tabpanel" id={prefix + '-panel-' + id}
+        aria-labelledby={prefix + '-tab-' + id} hidden={id !== activeId}
+        onInvalidCapture={event => {
+          const input = event.target;
+          if (id === activeId || !(input instanceof HTMLInputElement) || input.form?.querySelector('input:invalid, textarea:invalid, select:invalid') !== input) return;
+          event.preventDefault();
+          setSelectedId(id);
+          requestAnimationFrame(() => {
+            input.focus();
+            input.scrollIntoView({ block: 'center' });
+            input.reportValidity();
+          });
+        }}>
+        {groups.map(group => <fieldset key={group.title}>
+          <legend>{group.title}</legend>
+          <div className="fm-ob-biometry">
+            {group.numbers.map(([field, label]) => <label key={field}>{label}
+              <input {...fieldProps(id + field, measurement?.[field])} type="number" min="0"
+                max={field === 'gestationalAgeDays' ? 315 : field === 'heartRateBpm' ? 300 : 999999}
+                step={field === 'gestationalAgeDays' || field === 'heartRateBpm' ? 1 : 0.0001} className={inputClass}/>
+            </label>)}
+            {group.texts.map(([field, label]) => <label key={field}>{label}
+              <input {...fieldProps(id + field, measurement?.[field])} maxLength={1000} className={inputClass}/>
+            </label>)}
+          </div>
+        </fieldset>)}
+      </div>)}
+    </div>}
     <h4>Kesimpulan dan pengesahan</h4>
     <label>Kesimpulan<textarea {...fieldProps('conclusion', report?.diagnosticReport.conclusion)} maxLength={4000} className={inputClass}/></label>
     {report && !draft && <label>Alasan koreksi<textarea {...fieldProps('correctionReason', '')} required maxLength={2000} className={inputClass}/></label>}

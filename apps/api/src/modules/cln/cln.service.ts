@@ -1,3 +1,4 @@
+import { changeImage, checksum, imageBytes, imageLimit, ImageUpload, validateImage } from './ultrasound-images';
 import { createHash } from 'node:crypto';
 import { UnitAccessService } from '../core/unit-access.service';
 import { assertAdmitted, issueServiceTicket } from '../reg/queue-flow';
@@ -241,9 +242,21 @@ export class ClnService {
   // EMR-05B: specialty and episode are independently resolved.
   // or a specialty assignment. Never infer ANC from sex or unit name.
   async getSpecialtyContext(patientId: string, registrationId: string, actorId: string, role: string) {
-    if (role !== 'DOCTOR') throw new ForbiddenException('Otoritas dokter diperlukan');
-    const unit = this.unitAccess.unitScope({ sub: actorId, role });
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async tx => {
+      const result = await this.specialtyContext(tx, patientId, registrationId, actorId, role);
+      if (result.pregnancy?.reports.length) {
+        await this.auditService.record({ actorId, moduleCode: 'CLN', action: 'USG_HISTORY_READ',
+          entityType: 'ClnPregnancyEpisode', entityId: result.pregnancy.id,
+          metadata: { registrationId, reportCount: result.pregnancy.reports.length } }, tx);
+      }
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private async specialtyContext(tx: Prisma.TransactionClient, patientId: string, registrationId: string, actorId: string,
+    role: string, requestedReportId?: string) {
+      if (role !== 'DOCTOR') throw new ForbiddenException('Otoritas dokter diperlukan');
+      const unit = this.unitAccess.unitScope({ sub: actorId, role });
       const actor = await tx.coreUser.findFirst({
         where: { id: actorId, isActive: true, role: { code: role } }, select: { id: true, isDummy: true, username: true },
       });
@@ -315,14 +328,18 @@ export class ClnService {
             leopoldFindings: true, edema: true, obstetricExam: true, dangerSigns: true, counseling: true } } },
       });
       const reports = await tx.clnUltrasoundReport.findMany({
-        where: { diagnosticReport: { encounter: visitScope,
+        where: { diagnosticReport: { id: requestedReportId, reportType: 'OBSTETRIC_ULTRASOUND', encounter: visitScope,
           OR: [{ encounterId: encounter.id, status: { in: ['DRAFT', 'PRELIMINARY', 'FINAL', 'CORRECTED'] } },
             { status: { in: ['FINAL', 'CORRECTED'] }, verifiedAt: { not: null } }] } },
         orderBy: [{ examAt: 'desc' }, { id: 'asc' }], take: 51,
         select: { id: true, examType: true, examAt: true, indication: true, approach: true,
           uterusFindings: true, adnexaFindings: true, cervixLengthMm: true, fetalCount: true,
           chorionicity: true, amnionicity: true,
-          diagnosticReport: { select: { id: true, encounterId: true, title: true, status: true, conclusion: true, supersedesId: true, verifiedAt: true,
+          diagnosticReport: { select: {
+            verifiedBy: { select: { fullName: true, sipNumber: true } },
+            encounter: { select: { encounterNumber: true, practitioner: { select: { fullName: true, sipNumber: true } },
+              registration: { select: { patient: { select: { fullName: true, mrn: true, birthDate: true } } } } } },
+            id: true, encounterId: true, title: true, status: true, conclusion: true, supersedesId: true, verifiedAt: true,
             // Check approved successors in the same authorized scope, independently
             // of the limited history page. A pending correction does not replace a final report.
             e02ClnDiagnosticReportSupersedesId: { where: { encounter: visitScope,
@@ -339,8 +356,15 @@ export class ClnService {
           },
         },
       });
+      const images = await tx.clnUltrasoundImage.findMany({
+        where: { removed: false, document: { patientId, documentType: 'USG_IMAGE', status: { in: ['DRAFT', 'FINAL'] },
+          reportId: { in: reports.map(r => r.diagnosticReport.id) }, encounter: visitScope } },
+        select: { documentId: true, fetusId: true, examType: true, sortOrder: true, includeInPrint: true,
+          document: { select: { reportId: true, encounterId: true, title: true } } },
+        orderBy: [{ sortOrder: 'asc' }, { documentId: 'asc' }],
+      });
       return { context, specialty, episodes, mode: 'PREGNANCY_LINKED' as const, pregnancy: {
-        id: episode.id, status: episode.status, verificationStatus: episode.verificationStatus,
+        imageLimit, imageBytes, id: episode.id, status: episode.status, verificationStatus: episode.verificationStatus,
         estimatedStartDate: episode.estimatedStartDate, endDate: episode.endDate,
         dating: episode.e02ClnPregnancyDatingPregnancyEpisodeId.length === 1
           ? episode.e02ClnPregnancyDatingPregnancyEpisodeId[0] : null,
@@ -348,11 +372,44 @@ export class ClnService {
         visits: visits.slice(0, 50),
         reports: reports.slice(0, 50).map(({ e02ClnFetalBiometryUltrasoundReportId: measurements, diagnosticReport, ...report }) => {
           const { e02ClnDiagnosticReportSupersedesId: successors, ...diagnostic } = diagnosticReport;
-          return { ...report, diagnosticReport: { ...diagnostic, superseded: successors.length > 0 },
+          const attached = images.filter(i => i.document.reportId === diagnostic.id && i.document.encounterId === diagnostic.encounterId &&
+            (!i.fetusId || measurements.some(m => m.fetusId === i.fetusId)));
+          return { ...report, images: attached.map(({ documentId, document, ...image }) =>
+            ({ ...image, id: documentId, caption: document.title })), diagnosticReport: { ...diagnostic, superseded: successors.length > 0 },
             measurements: measurements.slice(0, 30), measurementsTruncated: measurements.length > 30 };
         }),
         truncated: episode.e02ClnFetusPregnancyEpisodeId.length > 30 || visits.length > 50 || reports.length > 50,
       } };
+  }
+
+  async ultrasoundAccess(patientId: string, registrationId: string, actorId: string, role: string,
+    reportId: string, documentId?: string, official = false, ip?: string) {
+    return this.prisma.$transaction(async tx => {
+      const { pregnancy } = await this.specialtyContext(tx, patientId, registrationId, actorId, role, reportId);
+      const report = pregnancy?.reports.find(item => item.diagnosticReport.id === reportId);
+      if (!pregnancy || !report) throw new NotFoundException('Laporan tidak tersedia.');
+      const diagnostic = report.diagnosticReport;
+      const authorized = ['FINAL', 'CORRECTED'].includes(diagnostic.status) && diagnostic.verifiedAt &&
+        diagnostic.verifiedBy && !diagnostic.superseded && !report.measurementsTruncated;
+      if (official && !authorized) throw new ForbiddenException('Cetak memerlukan laporan final aktif.');
+      const object = documentId ? report.images.find(image => image.id === documentId) : undefined;
+      if (documentId && !object) throw new NotFoundException('Citra tidak tersedia.');
+      await this.auditService.record({ actorId, moduleCode: 'CLN',
+        action: documentId ? 'USG_IMAGE_READ' : official ? 'USG_PRINT_REQUEST' : 'USG_PREVIEW',
+        entityType: 'ClnDiagnosticReport', entityId: reportId, metadata: { documentId: documentId ?? null }, ipAddress: ip }, tx);
+      if (object) {
+        const doc = await tx.clnClinicalDocument.findUniqueOrThrow({ where: { id: object.id } });
+        if (!doc.objectKey || !/^[a-f0-9-]{36}$/.test(doc.objectKey) || !['image/jpeg','image/png'].includes(doc.mimeType ?? ''))
+          throw new NotFoundException('Citra tidak tersedia.');
+        const bytes = await tx.clnPrivateObject.findUnique({ where: { key: doc.objectKey } });
+        if (!bytes || checksum(bytes.content) !== doc.contentSha256) throw new ConflictException('Integritas citra tidak sesuai.');
+        return { content: bytes.content, mimeType: doc.mimeType! };
+      }
+      const profile = await tx.coreMasterRecord.findUnique({ where: { catalog_code: { catalog: 'profile', code: 'PROFILE' } } });
+      if (official && (!profile?.isActive || !profile.name.trim())) throw new ConflictException('Profil klinik aktif diperlukan.');
+      const details = profile?.details as Prisma.JsonObject | null;
+      return { report, dating: pregnancy.dating, clinic: profile?.isActive ? {
+        name: profile.name, address: typeof details?.address === 'string' ? details.address : null } : null, official };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
@@ -385,11 +442,18 @@ export class ClnService {
     });
   }
 
-  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string, expectedVersion?: string, idempotencyKey?: string) {
+  async upsertEncounter(dto: UpsertEncounterDto, actorId: string, roleCode: string, ip?: string, expectedVersion?: string, idempotencyKey?: string, file?: ImageUpload) {
+    if (dto.ultrasoundImage) {
+      if (roleCode !== 'DOCTOR' || !expectedVersion || !idempotencyKey ||
+          Object.entries(dto).some(([name, value]) => value !== undefined && !['registrationId', 'ultrasoundImage'].includes(name)))
+        throw new BadRequestException('Simpan perubahan citra secara terpisah dengan versi kunjungan.');
+      if ((dto.ultrasoundImage.action === 'ADD') !== !!file) throw new BadRequestException('Berkas dan tindakan tidak sesuai.');
+      if (file) await validateImage(file);
+    }
     if (idempotencyKey !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) throw new BadRequestException('Idempotency-Key harus UUID');
     const key = idempotencyKey?.toLowerCase();
     const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])) : value;
-    const requestHash = createHash('sha256').update(JSON.stringify(canonical(dto))).digest('hex');
+    const requestHash = createHash('sha256').update(JSON.stringify(canonical(file ? { ...dto, sha256: checksum(file.buffer), mime: file.mimetype } : dto))).digest('hex');
     return this.prisma.$transaction(async (tx) => {
       await lockDoctorWorkspace(tx);
       if (key) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'cln-save:'+key}))::text`;
@@ -409,7 +473,7 @@ export class ClnService {
         dto.followUpPlan !== undefined ||
         dto.diagnoses !== undefined ||
         dto.procedures !== undefined ||
-        dto.obstetricAssessment != null || dto.pregnancyLink != null || dto.pregnancyDating != null || dto.fetalAssessment != null || dto.fetusCount !== undefined || dto.ultrasoundDraft != null || dto.finalizeUltrasoundId !== undefined;
+        dto.obstetricAssessment != null || dto.pregnancyLink != null || dto.pregnancyDating != null || dto.fetalAssessment != null || dto.fetusCount !== undefined || dto.ultrasoundImage != null || dto.ultrasoundDraft != null || dto.finalizeUltrasoundId !== undefined;
       if (roleCode === 'NURSE' && includesDoctorOwnedFields) {
         throw new ForbiddenException('Perawat hanya dapat mencatat TTV. SOAP, asesmen obstetri, diagnosis, dan tindakan merupakan kewenangan dokter');
       }
@@ -515,7 +579,7 @@ export class ClnService {
         }
       }
 
-      if (dto.ultrasoundDraft || dto.finalizeUltrasoundId || dto.pregnancyLink || dto.pregnancyDating || dto.fetalAssessment || dto.fetusCount !== undefined || (registration.encounter?.pregnancyEpisodeId && dto.obstetricAssessment)) {
+      if (dto.ultrasoundImage || dto.ultrasoundDraft || dto.finalizeUltrasoundId || dto.pregnancyLink || dto.pregnancyDating || dto.fetalAssessment || dto.fetusCount !== undefined || (registration.encounter?.pregnancyEpisodeId && dto.obstetricAssessment)) {
         if (!await this.hasObstetricAssignment(tx, actorId, registration.polyclinicId) || registration.encounter?.practitionerId !== actorId || registration.registrationDate > clinicDate()) throw new ForbiddenException('Penugasan dokter obstetri aktif diperlukan');
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'pregnancy:'+registration.patientId}))::text`;
         let episodeId = registration.encounter?.pregnancyEpisodeId;
@@ -566,6 +630,10 @@ export class ClnService {
             else await tx.clnFetalAssessment.create({ data: { encounterId, fetusId, ...assessment, assessedAt: new Date(), createdById: actorId } });
           }
         }
+        if (dto.ultrasoundImage) {
+          if (!episodeId || dto.ultrasoundImage.patientId !== registration.patientId) throw new ConflictException('Episode tidak tersedia');
+          await changeImage(tx, this.auditService, actorId, registration.patientId, encounterId, episodeId, dto.ultrasoundImage, file, ip);
+        }
         if (dto.ultrasoundDraft || dto.finalizeUltrasoundId) {
           if (!episodeId) throw new ConflictException('Hubungkan episode terlebih dahulu');
           if (dto.ultrasoundDraft && dto.finalizeUltrasoundId) throw new BadRequestException('Simpan draft sebelum finalisasi');
@@ -609,6 +677,8 @@ export class ClnService {
             const report = await tx.clnDiagnosticReport.findFirst({ where: { id: dto.finalizeUltrasoundId, encounterId,
               reportType: 'OBSTETRIC_ULTRASOUND', status: 'DRAFT', verifiedAt: null }, include: { e02ClnUltrasoundReportDiagnosticReportId: true } });
             if (!report?.e02ClnUltrasoundReportDiagnosticReportId || !report.conclusion?.trim()) throw new ConflictException('Lengkapi kesimpulan draft sebelum finalisasi');
+            await tx.clnClinicalDocument.updateMany({ where: { reportId: report.id, documentType: 'USG_IMAGE', status: 'DRAFT',
+              ultrasoundImage: { removed: false } }, data: { status: 'FINAL', issuedAt: new Date(), updatedById: actorId } });
             await tx.clnDiagnosticReport.update({ where: { id: report.id }, data: { status: report.supersedesId ? 'CORRECTED' : 'FINAL',
               verifiedAt: new Date(), verifiedById: actorId, issuedAt: new Date(), updatedById: actorId } });
             await this.auditService.record({ actorId, moduleCode: 'CLN', action: 'ULTRASOUND_FINALIZE', entityType: 'ClnDiagnosticReport',

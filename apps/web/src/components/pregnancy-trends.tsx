@@ -82,24 +82,3 @@ export function PregnancyTrends({ pregnancy }: { pregnancy: Pregnancy }) {
     </div>
   </section>;
 }
-
-/** No current-patient data, no document persistence, no upload or print action. */
-export function UltrasoundPreviewDemo() {
-  return <details className="fm-ob-card rounded-xl border border-border bg-card p-4 fm-usg-demo">
-    <summary className="cursor-pointer font-medium">Pratinjau laporan dan galeri USG (simulasi)</summary>
-    <p><strong>DEMO · Data sintetis, bukan dokumen pasien.</strong> Penyimpanan gambar dan cetak resmi belum tersedia.</p>
-    <div className="fm-trend-panels">
-      <section className="fm-trend-panel" aria-label="Contoh laporan sintetis">
-        <h4>Contoh format laporan</h4>
-        <dl><dt>Identitas</dt><dd>DEMO-001</dd><dt>Status</dt><dd>Simulasi — tidak disahkan</dd>
-          <dt>Temuan dan biometri</dt><dd>Belum diisi (contoh format)</dd><dt>Kesimpulan</dt><dd>Contoh format, tanpa interpretasi klinis</dd></dl>
-      </section>
-      <section className="fm-trend-panel" aria-label="Contoh galeri sintetis">
-        <h4>Contoh format galeri</h4>
-        <div className="fm-demo-gallery">
-          {['Slot citra 1', 'Slot citra 2'].map(slot => <div key={slot}><strong>{slot}</strong><span>Placeholder · tidak memuat citra USG</span></div>)}
-        </div>
-      </section>
-    </div>
-  </details>;
-}

@@ -59,7 +59,18 @@ export function expectedMigrationExecutables(directory) {
       columns: columns ? columns.replaceAll('"', '').split(', ') : [],
       args: args ? args.split(',').map(arg => arg.trim().slice(1, -1)) : [] };
   }).sort(compareTrigger);
-  if (routines.length !== 22 || triggers.length !== 84) reject();
+  // The document guards use WHEN. Keep the generic parser limited to
+  // unconditional triggers and pin both conditional definitions separately.
+  for (const [name, events, type, condition] of [
+    ['usg_document_identity', 'UPDATE', 19, "OLD.document_type='USG_IMAGE' AND NEW.document_type IS DISTINCT FROM OLD.document_type"],
+    ['usg_document_scope', 'INSERT OR UPDATE', 23, "NEW.document_type='USG_IMAGE'"],
+  ]) {
+    const declaration = `CREATE TRIGGER ${name} BEFORE ${events} ON cln_clinical_documents FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION cln_guard_usg_image();`;
+    if (!migration.replace(/\s+/g, ' ').includes(declaration)) reject();
+    triggers.push({ name, type, table: 'cln_clinical_documents', routine: 'cln_guard_usg_image', columns: [], args: [] });
+  }
+  triggers.sort(compareTrigger);
+  if (routines.length !== 23 || triggers.length !== 88) reject();
   return { routines, triggers };
 }
 
@@ -87,7 +98,14 @@ async function verifyMigrationExecutables(tx, directory) {
            ARRAY(SELECT a.attname::text FROM unnest(t.tgattr) WITH ORDINALITY AS attr(n, ord)
              JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = attr.n ORDER BY attr.ord) AS columns,
            encode(t.tgargs, 'escape') AS args,
-           t.tgenabled <> 'O' OR t.tgqual IS NOT NULL OR t.tgconstraint <> 0
+           t.tgenabled <> 'O' OR t.tgconstraint <> 0
+             OR CASE t.tgname
+               WHEN 'usg_document_identity' THEN pg_get_triggerdef(t.oid, true) <>
+                 'CREATE TRIGGER usg_document_identity BEFORE UPDATE ON public.cln_clinical_documents FOR EACH ROW WHEN (old.document_type = ''USG_IMAGE''::text AND new.document_type IS DISTINCT FROM old.document_type) EXECUTE FUNCTION public.cln_guard_usg_image()'
+               WHEN 'usg_document_scope' THEN pg_get_triggerdef(t.oid, true) <>
+                 'CREATE TRIGGER usg_document_scope BEFORE INSERT OR UPDATE ON public.cln_clinical_documents FOR EACH ROW WHEN (new.document_type = ''USG_IMAGE''::text) EXECUTE FUNCTION public.cln_guard_usg_image()'
+               ELSE t.tgqual IS NOT NULL
+             END
              OR p.pronamespace <> 'public'::regnamespace AS unexpected
     FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
     WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace

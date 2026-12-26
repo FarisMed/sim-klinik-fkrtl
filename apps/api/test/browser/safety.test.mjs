@@ -32,8 +32,10 @@ test('Integrated mode requires its own marked target and refuses cross-mode iden
 
 test('Schema verification includes EMR and patient master executable objects', () => {
   const { routines, triggers } = expectedMigrationExecutables(directory);
-  assert.equal(routines.length, 22);
-  assert.equal(triggers.length, 84);
+  assert.equal(routines.length, 23);
+  assert.equal(triggers.length, 88);
+  assert.deepEqual(triggers.filter(t => t.routine === 'cln_guard_usg_image').map(t => t.name).sort(),
+    ['usg_document_identity', 'usg_document_scope', 'usg_image_scope', 'usg_private_retention']);
   assert.deepEqual(routines.find(r => r.name === 'e02_check_scope').config, ['search_path=pg_catalog, public']);
   assert.deepEqual(triggers.find(t => t.name === 'pat_check_jkn_member_number').columns, ['payer_id', 'member_number']);
   assert.deepEqual(triggers.find(t => t.name === 'e02_scope' && t.table === 'cln_pregnancy_datings').args,

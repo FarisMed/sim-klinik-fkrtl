@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   ArrayMaxSize,
   IsDateString,
   IsObject,
@@ -450,7 +451,40 @@ export class UltrasoundDraftDto {
   measurements!: FetalBiometryDto[];
 }
 
+export class ImageChangeDto {
+  @IsUUID()
+  patientId!: string;
+  @IsUUID()
+  reportId!: string;
+
+  @IsIn(['ADD', 'EDIT', 'REMOVE'])
+  action!: 'ADD' | 'EDIT' | 'REMOVE';
+
+  @IsOptional() @IsUUID()
+  documentId?: string;
+
+  @IsOptional() @IsUUID()
+  fetusId?: string;
+
+  @IsOptional() @IsString() @MaxLength(300)
+  caption?: string;
+
+  @IsIn(['2D', '3D', '4D', 'DOPPLER', 'OTHER'])
+  examType!: string;
+
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsInt() @Min(1) @Max(9999)
+  sortOrder?: number;
+
+  @IsBoolean()
+  includeInPrint = false;
+}
+
 export class UpsertEncounterDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject() @ValidateNested() @Type(() => ImageChangeDto)
+  ultrasoundImage?: ImageChangeDto;
+
   @ValidateIf((_object, value) => value !== undefined)
   @IsObject()
   @ValidateNested()

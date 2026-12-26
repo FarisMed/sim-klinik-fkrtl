@@ -3571,6 +3571,7 @@ model ClnDiagnosticResult {
 
 
 model ClnClinicalDocument {
+  ultrasoundImage ClnUltrasoundImage?
   id String @id @default(uuid())
   patient PatPatient @relation("E02_ClnClinicalDocument_patientId", fields: [patientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_clinical_documents_patient_id_fk")
   patientId String @map("patient_id")
@@ -3751,6 +3752,7 @@ model ClnPregnancyRisk {
 
 
 model ClnFetus {
+  ultrasoundImages ClnUltrasoundImage[]
   id String @id @default(uuid())
   pregnancyEpisode ClnPregnancyEpisode @relation("E02_ClnFetus_pregnancyEpisodeId", fields: [pregnancyEpisodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "e02_cln_fetuses_pregnancy_episode_id_fk")
   pregnancyEpisodeId String @map("pregnancy_episode_id")
@@ -4140,4 +4142,24 @@ model RegDoctorSessionCommand {
 
   @@index([sessionId, createdAt])
   @@map("reg_doctor_session_commands")
+}
+
+model ClnUltrasoundImage {
+  documentId String @id @map("document_id")
+  document ClnClinicalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fetusId String? @map("fetus_id")
+  fetus ClnFetus? @relation(fields: [fetusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  examType String @map("exam_type")
+  sortOrder Int @map("sort_order")
+  includeInPrint Boolean @default(false) @map("include_in_print")
+  removed Boolean @default(false)
+  @@index([fetusId])
+  @@map("cln_ultrasound_images")
+}
+
+// Private, write-once binaries. Keep bytes out of clinical metadata projections.
+model ClnPrivateObject {
+  key String @id
+  content Bytes
+  @@map("cln_private_objects")
 }

@@ -7,6 +7,7 @@ import { PatientProfileLayout, type ProfileTab } from './patient-profile-layout'
 import { ClinicalPatientBanner } from './clinical-patient-banner';
 import { PediatricRecordedVitals, PediatricVitalHistory } from './pediatric-workspace';
 import { registrationStatusLabel, diagnosisTypeLabel } from '../lib/pediatric-trends';
+import { UltrasoundDocuments } from './ultrasound-gallery';
 import { PregnancyWorkspace } from './pregnancy-workspace';
 import { ObstetricFields, readObstetricFields } from './obstetric-fields';
 import { fetchQueues, QueueItem, type QueueStatus, updateQueueStatus } from '../lib/reg-api';
@@ -494,6 +495,9 @@ export function ClinicalEmrPanel({ token, roleCode, userId, medicines,onDraftSta
       ) : (
         selectedQueue && summaryReady && summary.data && loadedRegistrationId === selectedRegId && (!encounter || (encounter.registration.patient.id===patientId&&encounter.registrationId===selectedRegId)) && (
           <PatientProfileLayout key={patientId+'|'+selectedRegId} summary={summary.data} encounter={encounter} tab={profileTab} onTab={setProfileTab}
+            documents={profileTab === 'documents' && roleCode === 'DOCTOR' && encounter && !writesBlocked ?
+              <UltrasoundDocuments key={encounter.id + encounter.updatedAt} scope={{ token, patientId, registrationId: selectedRegId }}
+                encounterId={encounter.id} revision={encounter.updatedAt}/> : undefined}
             locked={saving || sendingPrescription || dirty}
             banner={<ClinicalPatientBanner queue={selectedQueue} encounter={encounter} contextReady={true} summary={summary.data}/>}>
             {roleCode === 'DOCTOR' && canSign && encounter && (

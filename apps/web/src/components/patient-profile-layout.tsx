@@ -22,7 +22,7 @@ function Overview(){
   <div className="emr-card emr-wide"><h3>Informasi longitudinal</h3><p>Riwayat lintas kunjungan, obat rutin, daftar masalah dan consent belum dimuat pada ringkasan ini. Tidak adanya data di sini bukan berarti tidak ada riwayat.</p></div>
  </section>;
 }
-export function PatientProfileLayout({summary,encounter,tab,onTab,locked,children,banner}:{summary:ClinicalSummary;encounter:EncounterItem|null;tab:ProfileTab;onTab:(tab:ProfileTab)=>void;locked:boolean;children:ReactNode;banner:ReactNode}){
+export function PatientProfileLayout({summary,encounter,tab,onTab,locked,children,banner,documents}:{summary:ClinicalSummary;encounter:EncounterItem|null;tab:ProfileTab;onTab:(tab:ProfileTab)=>void;locked:boolean;children:ReactNode;banner:ReactNode;documents?:ReactNode}){
  const header = useRef<HTMLDivElement>(null);
  useEffect(() => {
    const element = header.current;
@@ -49,7 +49,7 @@ export function PatientProfileLayout({summary,encounter,tab,onTab,locked,childre
  return <PatientContextProvider summary={summary}><EncounterContextProvider summary={summary} encounter={encounter}>
  <div ref={header} className="emr-profile-header">{banner}</div><nav aria-label="Bagian profil pasien" className="emr-tabs">{tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined} disabled={locked&&tab!==t.id} onClick={()=>onTab(t.id)}>{t.label}</button>)}</nav>
  {tab==='overview'&&<Overview/>}
- {tab==='documents'&&<section className="emr-card"><h3>Penunjang &amp; Dokumen</h3><p>Data penunjang dan dokumen belum terhubung ke workspace ini.</p></section>}
+ {tab==='documents'&&<section className="emr-card"><h3>Penunjang &amp; Dokumen</h3>{documents ?? <p>Belum ada dokumen dalam konteks ini.</p>}</section>}
  {tab==='family'&&<section className="emr-card"><h3>Keluarga &amp; Neonatus</h3><p>Relasi pasien dan neonatus belum terhubung ke workspace ini.</p></section>}
  <div hidden={tab!=='encounter'} className="emr-encounter-body">{children}</div>
  </EncounterContextProvider></PatientContextProvider>;
